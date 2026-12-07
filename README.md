@@ -13,10 +13,10 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 | **Project Constitution & Privacy Rules** | Complete | [`AGENTS.md`](AGENTS.md) |
 | **Product Requirements (`v0.4.1`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
 | **Architecture Decisions (`ADR-001`, `ADR-002`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
-| **OpenSpec Proposals & Milestone 1 App** | Initialized | [`openspec/config.yaml`](openspec/config.yaml) *(next: `m1-core-backend-and-skeleton`)* |
+| **OpenSpec Proposals & Milestone 1 App** | Initialized | [`openspec/config.yaml`](openspec/config.yaml) *(active blueprint: [`m1-core-tree-mvp`](openspec/changes/m1-core-tree-mvp/proposal.md))* |
 | **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Planned | `ADR-003` + `evals/` |
 
-> **Note:** Application source code has not been scaffolded yet. Local setup, run, and test commands will be added here as Milestone 1 Slice 1 lands.
+> **Note:** Application source code has not been scaffolded yet. Local setup, run, and test commands will be added here as Milestone 1 Wave 1 lands.
 
 ---
 
@@ -44,4 +44,4 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 - [`docs/adr/README.md`](docs/adr/README.md) — Architecture Decision Records index
   - [`ADR-001`](docs/adr/ADR-001-domain-invariants-storage-and-api.md) — Universal DAG Schema, Graph Invariants, Local SQLite Snapshot Storage & API Security Boundary
   - [`ADR-002`](docs/adr/ADR-002-deterministic-layout-engine.md) — Deterministic Layout Engine Selection & Benchmark Spike
-- [`openspec/config.yaml`](openspec/config.yaml) — OpenSpec workflow configuration & Milestone 1 3-slice roadmap
+- [`openspec/config.yaml`](openspec/config.yaml) — OpenSpec workflow configuration & unified Milestone 1 blueprint (Wave 1 & Wave 2)
