@@ -1,0 +1,64 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Personal Family Data & Local Exports (Never Commit Real PII)
+data/*
+!data/demo/
+exports/
+backups/
+*.ged
+*.gedcom
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.jsonl
+*.ndjson
+*.bak
+*.sql
+*.csv
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Build & Runtime Outputs
+dist/
+build/
+.vite/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Logs & Temp Files
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+tmp/
+temp/
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
