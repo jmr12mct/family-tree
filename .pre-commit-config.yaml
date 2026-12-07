@@ -1,0 +1,9 @@
+repos:
+  - repo: local
+    hooks:
+      - id: familytree-repo-hygiene
+        name: FamilyTree repo hygiene guard
+        entry: python scripts/check_hygiene.py --staged
+        language: python
+        pass_filenames: false
+        always_run: true
