@@ -67,10 +67,12 @@ This repository may transition from **private to public** in the future as a por
 - **Zero real personal family data in Git:** Never commit real names, birthdates, photos, local DB dumps, or exports of the owner's actual family. Use clearly synthetic fixtures (e.g., *Alice, Bob, Carol* or fictional test families) in all tests, docs, seeds, and evals.
 - **Zero secrets in Git:** Never commit `.env` files, API keys, or tokens. Provide `.env.example` with empty placeholders only.
 - **Local-First Persistence & Repo Hygiene:** Persist personal family data strictly in gitignored local SQLite under `data/personal/` (never browser `localStorage`), paired with user-controlled JSON backup/export and CI checks blocking banned extensions and leaked secrets.
+- **Public-Release Gate:** Complete GitHub Issue `#10` (`chore: Public-Release Security Audit & Main Branch Protection Checklist`) before switching this repository from private to public.
 
 ---
 
 ## 7. Key Document Map (Update as Files Are Created)
+- **Doc-Sync Rule:** Every PR adding, updating, or archiving major docs (`docs/PRD.md`, `docs/adr/`, `openspec/`) must update both `AGENTS.md` (this map) and `README.md` in the same PR.
 - `README.md` — Front-door project overview and live milestone status.
 - `AGENTS.md` — Project constitution, timeless engineering standards & branching rules (this file).
 - `docs/PRD.md` — Product Requirements Document (`v0.4.1 — ADRs Accepted; Ready for M1 OpenSpec`).

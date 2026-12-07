@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  ci:
+    name: CI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run repository hygiene guard
+        run: python scripts/check_hygiene.py --tracked
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync
+
+      - name: Run hygiene guard unit tests
+        run: uv run --project backend pytest scripts/tests/test_check_hygiene.py
+
+      - name: Run backend ruff check
+        working-directory: backend
+        run: uv run ruff check
+
+      - name: Run backend pyright check
+        working-directory: backend
+        run: uv run pyright
+
+      - name: Run backend tests
+        working-directory: backend
+        run: uv run pytest
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Export backend OpenAPI schema
+        working-directory: backend
+        run: uv run python scripts/export_openapi.py
+
+      - name: Generate frontend TypeScript API types
+        working-directory: frontend
+        run: npx openapi-typescript ../backend/openapi.json -o src/api/schema.d.ts
+
+      - name: Verify zero OpenAPI to TypeScript schema drift
+        run: git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts
+
+      - name: Run frontend typecheck
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Run frontend lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Run frontend build
+        working-directory: frontend
+        run: npm run build
