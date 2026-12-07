@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | v0.4.1 (Synced with Accepted ADR-001 — Ready for ADR-002) |
+| **Status** | v0.4.1 (ADRs Accepted — Ready for Milestone 1 OpenSpec) |
 | **Repository** | `https://github.com/jmr12mct/family-tree.git` |
 | **Project Constitution** | [`AGENTS.md`](../AGENTS.md) |
 | **Target Stack** | React + Vite (TypeScript) UI · Python (FastAPI + Pydantic) Backend · Local SQLite Storage · Local Ollama (100% Local Runtime) + Offline CLI Evals (Gemini API / Optional One-Time Claude API Frontier Baselines Only) |
