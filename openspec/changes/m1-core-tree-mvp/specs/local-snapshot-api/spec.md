@@ -1,0 +1,69 @@
+# Spec Delta
+
+## Purpose
+
+Defines local SQLite WAL append-only snapshot persistence, stack-pop multi-step Undo, the uniform 14-endpoint REST API contract, OpenAPI-to-TypeScript schema parity, loopback-only browser security, and PII-safe logging.
+
+## ADDED Requirements
+
+### Requirement: Local SQLite WAL Snapshot Persistence
+The backend SHALL persist whole-graph JSON snapshots in gitignored `data/personal/personal.db` (overrideable via `FAMILYTREE_DB_PATH`) using SQLite WAL mode (`synchronous=FULL`, `busy_timeout=5000`), an empty `init` baseline on startup, closed-enum PII-free `action_type` metadata, and a rolling `100`-snapshot retention cap.
+
+#### Scenario: Initialize fresh database and persist across restarts
+- **WHEN** the backend starts against a new database file and commits a person creation
+- **THEN** it MUST insert the empty `init` baseline row first, append a `person_create` snapshot, and return the saved person after restarting the store
+
+#### Scenario: Enforce rolling 100-snapshot cap and zero partial writes
+- **WHEN** more than `100` valid mutations occur OR a mutation fails validation
+- **THEN** the database MUST retain only the most recent `100` snapshots and failed validations MUST create zero new snapshot rows
+
+### Requirement: Stack-Pop Multi-Step Undo
+The backend SHALL implement `POST /api/graph/undo` (with `application/json` body `{}`) as an atomic stack-pop that deletes the head snapshot and restores the immediately preceding snapshot, supporting consecutive undo steps including undoing JSON imports.
+
+#### Scenario: Undo multiple consecutive mutations
+- **WHEN** a user performs three valid mutations and calls `POST /api/graph/undo` twice
+- **THEN** each undo MUST pop the current head row and restore the prior snapshot state with `canUndo=true` until only the baseline row remains
+
+#### Scenario: Reject undo at baseline snapshot
+- **WHEN** `POST /api/graph/undo` is called with only the baseline snapshot remaining
+- **THEN** the API MUST return HTTP `409` with `ERR_NOTHING_TO_UNDO`
+
+### Requirement: Uniform REST API Surface and Envelopes
+The API SHALL expose all 14 Milestone 1 endpoints covering health, graph state/undo/export/import, person CRUD/merge/delete-impact, and union CRUD/delete-impact, returning authoritative graph envelopes and standardized errors.
+
+#### Scenario: Expose complete Milestone 1 endpoint surface
+- **WHEN** callers invoke `GET /api/health`, `GET /api/graph`, `POST/PATCH/DELETE` and `/delete-impact` on `/api/people` and `/api/unions`, `POST /api/people/merge`, `POST /api/graph/undo`, `GET /api/graph/export`, or `POST /api/graph/import`
+- **THEN** every endpoint MUST route cleanly and return its documented HTTP status codes (`200`, `201`, `403`, `404`, `409`, `413`, `415`, or `422`)
+
+#### Scenario: Return uniform mutation envelope with affected IDs
+- **WHEN** any mutating endpoint (`POST`, `PATCH`, or `DELETE`) succeeds
+- **THEN** the response MUST return `snapshotId`, `canUndo`, canonical `graph`, computed `warnings`, and `affected` (`createdPersonId`, `createdUnionId`, `updatedPersonIds`, `updatedUnionIds`, `deletedPersonIds`, `deletedUnionIds`, `prunedUnionIds`)
+
+#### Scenario: Return 404 on unknown entity identifier
+- **WHEN** `PATCH`, `DELETE`, `delete-impact`, or `merge` targets a non-existent UUID
+- **THEN** the API MUST return HTTP `404` with `ERR_NOT_FOUND`
+
+### Requirement: OpenAPI-to-TypeScript Type Parity
+The backend OpenAPI specification SHALL deterministically generate `frontend/src/api/schema.d.ts` via `openapi-typescript`, maintaining zero schema drift between backend Pydantic models and frontend TypeScript API types.
+
+#### Scenario: Regenerate TypeScript schema without drift
+- **WHEN** the OpenAPI export and `openapi-typescript` codegen run against the committed backend and frontend
+- **THEN** generated `schema.d.ts` MUST match the committed file with zero diff
+
+### Requirement: Loopback-Only Local Security Boundary
+The backend SHALL bind strictly to a loopback host (default `127.0.0.1:8000`), restrict CORS and mutating request `Origin`/`Referer` checks to loopback origins, require `application/json` on `POST`/`PATCH`, and enforce `256 KiB` CRUD and `10 MiB` import payload caps.
+
+#### Scenario: Reject non-loopback host bind on startup
+- **WHEN** the backend server configuration specifies a non-loopback host such as `0.0.0.0`
+- **THEN** startup MUST refuse to bind and exit with an error
+
+#### Scenario: Enforce Content-Type, Origin CSRF, and payload caps
+- **WHEN** a mutating request arrives with non-JSON `Content-Type`, a non-allowlisted `Origin`, or a body exceeding `256 KiB` (or `10 MiB` for import)
+- **THEN** the API MUST reject it with HTTP `415 ERR_UNSUPPORTED_MEDIA_TYPE`, `403 ERR_FORBIDDEN_ORIGIN`, or `413 ERR_PAYLOAD_TOO_LARGE` respectively, while permitting headerless local CLI requests
+
+### Requirement: PII-Safe Error Handling and Logging
+Validation errors, unhandled exceptions, and HTTP server logs SHALL strip raw Pydantic `input` values, query-parameter values, request/response bodies, and SQLite parameter traces, recording only route path, HTTP status, error code, and latency.
+
+#### Scenario: Scrub canary PII across validation and server errors
+- **WHEN** a malformed or invalid payload containing a canary personal name triggers a `422` validation error or an internal error
+- **THEN** neither the HTTP error envelope (`{ error: { code, message, details } }`) nor server logs MUST contain the canary personal name

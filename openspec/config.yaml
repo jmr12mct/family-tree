@@ -14,7 +14,6 @@ context: |
   - Strictly 100% local runtime (127.0.0.1 bind, loopback CORS/Origin checks, zero cloud SDKs/keys in web backend, zero real family PII or secrets in Git).
   - Workflow: GitHub Flow — branch from up-to-date main (docs/..., feat/..., fix/..., chore/...) and merge via Pull Request; never commit directly to main.
 
-  Milestone 1 Roadmap (3 Slices):
-  1. m1-core-backend-and-skeleton (US-101, US-102, US-105 backend + minimal React/TS OpenAPI sync) — Next
-  2. m1-layout-and-canvas (US-103, US-104, US-106)
-  3. m1-backup-ui-and-ci-gates (US-105 UI + pre-commit/CI PII, secret, and schema-drift gates)
+  Milestone 1 Blueprint (Unified OpenSpec Change: m1-core-tree-mvp, US-101–US-106):
+  - Wave 1 (Backend, Layout Engine, CI/Hygiene): US-101, US-102, US-103, US-105 backend + OpenAPI-to-TS sync + pre-commit/CI PII, secret, and schema-drift gates.
+  - Wave 2 (Canvas, Inspector, Demo, Backup UI, QA): US-104, US-105 UI, US-106 + full-stack integration, UX verification, and Milestone 1 release gate QA.
