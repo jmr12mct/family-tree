@@ -1,0 +1,856 @@
+{
+  "simple": {
+    "schemaVersion": 1,
+    "people": [
+      {
+        "id": "3cf2eb5e-b258-4b2e-979b-0a8f786b6271",
+        "displayName": "Rohan Rao",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 2002,
+          "month": 12,
+          "day": 21,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Mullaiyur",
+        "notes": null
+      },
+      {
+        "id": "8e389570-2108-4ab3-9307-2ddd3ac98dc3",
+        "displayName": "Arun Prakash",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1945,
+          "month": 3,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": {
+          "year": 2018,
+          "month": 11,
+          "day": 12,
+          "circa": false,
+          "dateNote": null
+        },
+        "isLiving": false,
+        "nativePlace": "Kurinji Nagar",
+        "notes": "Retired schoolteacher and family chronicler."
+      },
+      {
+        "id": "bb3d59c8-0577-468f-83f5-3873bc38337d",
+        "displayName": "Vikram Prakash",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1974,
+          "month": 1,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Kurinji Nagar",
+        "notes": null
+      },
+      {
+        "id": "ca1ccd9c-e7fa-4507-9e18-a8749bb0800e",
+        "displayName": "Kiran Prakash",
+        "aliases": [
+          "Kiku"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1970,
+          "month": 8,
+          "day": 19,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Kurinji Nagar",
+        "notes": null
+      },
+      {
+        "id": "cc2fb02a-bb41-47c1-9a7e-34d6bf40e92a",
+        "displayName": "Ananya Rao",
+        "aliases": [
+          "Anu"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1998,
+          "month": 9,
+          "day": 4,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Mullaiyur",
+        "notes": null
+      },
+      {
+        "id": "d263cd24-6342-4ce0-9ad4-d90d272691de",
+        "displayName": "Meena Prakash",
+        "aliases": [
+          "Meenu"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1949,
+          "month": null,
+          "day": null,
+          "circa": true,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Marudham",
+        "notes": null
+      },
+      {
+        "id": "ec0ad3a1-d6c8-43c2-b69d-59340bbee17a",
+        "displayName": "Nikhil Rao",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1969,
+          "month": 4,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Mullaiyur",
+        "notes": null
+      }
+    ],
+    "unions": [
+      {
+        "id": "3bdb5545-0bfb-4305-853a-ca61dd464ca1",
+        "partnerIds": [
+          "8e389570-2108-4ab3-9307-2ddd3ac98dc3",
+          "d263cd24-6342-4ce0-9ad4-d90d272691de"
+        ],
+        "childIds": [
+          "ca1ccd9c-e7fa-4507-9e18-a8749bb0800e",
+          "bb3d59c8-0577-468f-83f5-3873bc38337d"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "marriage",
+        "unionStatus": "widowed",
+        "startDate": {
+          "year": 1968,
+          "month": null,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "endDate": {
+          "year": 2018,
+          "month": 11,
+          "day": 12,
+          "circa": false,
+          "dateNote": null
+        },
+        "notes": null
+      },
+      {
+        "id": "faaa2dd7-c628-4bf5-a17c-977eb4d1b554",
+        "partnerIds": [
+          "ca1ccd9c-e7fa-4507-9e18-a8749bb0800e",
+          "ec0ad3a1-d6c8-43c2-b69d-59340bbee17a"
+        ],
+        "childIds": [
+          "cc2fb02a-bb41-47c1-9a7e-34d6bf40e92a",
+          "3cf2eb5e-b258-4b2e-979b-0a8f786b6271"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "marriage",
+        "unionStatus": "active",
+        "startDate": {
+          "year": 1995,
+          "month": 5,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "endDate": null,
+        "notes": null
+      }
+    ]
+  },
+  "tamil": {
+    "schemaVersion": 1,
+    "people": [
+      {
+        "id": "0852d8dc-9fa7-40a1-8ca8-f40196b8dd91",
+        "displayName": "S. Iniyan",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 2006,
+          "month": 2,
+          "day": 22,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Kurinji Nagar",
+        "notes": null
+      },
+      {
+        "id": "1897fbd0-3d34-4903-a3f8-7744328ada71",
+        "displayName": "R. Senthil",
+        "aliases": [
+          "Senthil"
+        ],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1975,
+          "month": 6,
+          "day": 25,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Neythal Puram",
+        "notes": null
+      },
+      {
+        "id": "23f93427-44be-4ba1-9bd2-cf23e33f8ed6",
+        "displayName": "M. Kavin",
+        "aliases": [
+          "Kavi"
+        ],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1994,
+          "month": 5,
+          "day": 18,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Marudham",
+        "notes": null
+      },
+      {
+        "id": "2fd58f14-1757-435a-a7c2-1eb2db615517",
+        "displayName": "R. Aravind",
+        "aliases": [
+          "Avi"
+        ],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1988,
+          "month": 8,
+          "day": 7,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Marudham",
+        "notes": null
+      },
+      {
+        "id": "333c4657-8801-48a3-ae58-41ec370ddbbe",
+        "displayName": "Unknown Father",
+        "aliases": [],
+        "isPlaceholder": true,
+        "gender": "male",
+        "birthDate": null,
+        "deathDate": null,
+        "isLiving": null,
+        "nativePlace": "Neythal Puram",
+        "notes": "Placeholder parent awaiting older parish records."
+      },
+      {
+        "id": "48772dec-beaa-47c3-8f21-c61adef638bc",
+        "displayName": "K. Sundaram",
+        "aliases": [
+          "Thatha"
+        ],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1925,
+          "month": null,
+          "day": null,
+          "circa": true,
+          "dateNote": "Harvest season"
+        },
+        "deathDate": {
+          "year": 1998,
+          "month": 4,
+          "day": 10,
+          "circa": false,
+          "dateNote": null
+        },
+        "isLiving": false,
+        "nativePlace": "Marudham",
+        "notes": "Founding elder of the Marudham branch."
+      },
+      {
+        "id": "4dd02eb8-8f5a-47a4-96a6-7dcaaaf2ea9e",
+        "displayName": "R. Ilakkiya",
+        "aliases": [
+          "Ilaki"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1980,
+          "month": 1,
+          "day": 14,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Marudham",
+        "notes": null
+      },
+      {
+        "id": "52b48c35-9eaa-4809-bcfe-31f037d1ee29",
+        "displayName": "M. Yazhini",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1997,
+          "month": 12,
+          "day": 9,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Marudham",
+        "notes": null
+      },
+      {
+        "id": "57f982d6-b6c2-4a51-a7a1-b6d4a71350a4",
+        "displayName": "S. Rajaraman",
+        "aliases": [
+          "Raja"
+        ],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1954,
+          "month": 5,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Marudham",
+        "notes": null
+      },
+      {
+        "id": "587b1d81-e31b-40f5-9b17-6df6f4d16628",
+        "displayName": "K. Nilan",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 2022,
+          "month": 6,
+          "day": 3,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Marudham",
+        "notes": null
+      },
+      {
+        "id": "61d0f14d-64ea-4765-bcdc-0531533f59ad",
+        "displayName": "V. Thenmozhi",
+        "aliases": [
+          "Then"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1978,
+          "month": 9,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Neythal Puram",
+        "notes": null
+      },
+      {
+        "id": "759fec09-a237-4ef1-b5e9-56b9e26256af",
+        "displayName": "R. Ponni",
+        "aliases": [
+          "Chinna Amma"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1965,
+          "month": null,
+          "day": null,
+          "circa": true,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Mullaiyur",
+        "notes": null
+      },
+      {
+        "id": "8aa14e95-c343-4dd3-a072-2002a98f59c2",
+        "displayName": "S. Kavitha",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1962,
+          "month": 10,
+          "day": 8,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Palai Kudi",
+        "notes": null
+      },
+      {
+        "id": "8adb61cb-08d2-44db-8483-fef389dc74ad",
+        "displayName": "T. Oviya",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1996,
+          "month": 7,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Palai Kudi",
+        "notes": null
+      },
+      {
+        "id": "9358dbb9-8d74-4434-98af-df85047f8bc0",
+        "displayName": "R. Tamilarasi",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1958,
+          "month": null,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Kurinji Nagar",
+        "notes": null
+      },
+      {
+        "id": "a3dcb852-bc29-452c-8862-c4b0c3e3d790",
+        "displayName": "P. Velmurugan",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1947,
+          "month": 7,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": {
+          "year": 2015,
+          "month": 1,
+          "day": 20,
+          "circa": false,
+          "dateNote": null
+        },
+        "isLiving": false,
+        "nativePlace": "Neythal Puram",
+        "notes": null
+      },
+      {
+        "id": "a67243b1-0907-4e96-a6c1-783e6f289703",
+        "displayName": "R. Nila",
+        "aliases": [],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1993,
+          "month": 4,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Mullaiyur",
+        "notes": null
+      },
+      {
+        "id": "b636d3fc-3c31-4bda-b38b-4b454cdbfa03",
+        "displayName": "S. Karpagam",
+        "aliases": [
+          "Akka"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1950,
+          "month": 2,
+          "day": 15,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Marudham",
+        "notes": "Eldest sibling in the second generation."
+      },
+      {
+        "id": "c24e20f7-50fd-4cfc-acd3-2cd6fab23196",
+        "displayName": "K. Murugan",
+        "aliases": [
+          "Kutty",
+          "Chinna"
+        ],
+        "isPlaceholder": false,
+        "gender": "male",
+        "birthDate": {
+          "year": 1958,
+          "month": 11,
+          "day": 3,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Marudham",
+        "notes": "Younger maternal uncle (Thai Mama)."
+      },
+      {
+        "id": "c91a8083-c5da-458d-8399-49d5b9cea6b1",
+        "displayName": "S. Mullai",
+        "aliases": [
+          "Malli"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 2010,
+          "month": 10,
+          "day": 1,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Kurinji Nagar",
+        "notes": null
+      },
+      {
+        "id": "d264a385-35e0-4c72-8b72-fc7c84deeab2",
+        "displayName": "S. Alamelu",
+        "aliases": [
+          "Ammu"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1930,
+          "month": null,
+          "day": null,
+          "circa": true,
+          "dateNote": null
+        },
+        "deathDate": {
+          "year": 2006,
+          "month": 9,
+          "day": 2,
+          "circa": false,
+          "dateNote": null
+        },
+        "isLiving": false,
+        "nativePlace": "Mullaiyur",
+        "notes": null
+      },
+      {
+        "id": "d9ed4d1c-4e13-43a9-b013-c7b8c8410fd3",
+        "displayName": "V. Meenakshi",
+        "aliases": [
+          "Meenu"
+        ],
+        "isPlaceholder": false,
+        "gender": "female",
+        "birthDate": {
+          "year": 1972,
+          "month": 3,
+          "day": 11,
+          "circa": false,
+          "dateNote": null
+        },
+        "deathDate": null,
+        "isLiving": true,
+        "nativePlace": "Neythal Puram",
+        "notes": null
+      }
+    ],
+    "unions": [
+      {
+        "id": "15600335-647c-4f1c-b7be-ca61e1a9d159",
+        "partnerIds": [
+          "1897fbd0-3d34-4903-a3f8-7744328ada71",
+          "4dd02eb8-8f5a-47a4-96a6-7dcaaaf2ea9e"
+        ],
+        "childIds": [
+          "0852d8dc-9fa7-40a1-8ca8-f40196b8dd91",
+          "c91a8083-c5da-458d-8399-49d5b9cea6b1"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "marriage",
+        "unionStatus": "active",
+        "startDate": {
+          "year": 2004,
+          "month": 2,
+          "day": 14,
+          "circa": false,
+          "dateNote": null
+        },
+        "endDate": null,
+        "notes": "Cross-cousin union."
+      },
+      {
+        "id": "26053f54-dc87-49d5-83db-bbd7a4c9546c",
+        "partnerIds": [
+          "c24e20f7-50fd-4cfc-acd3-2cd6fab23196",
+          "d9ed4d1c-4e13-43a9-b013-c7b8c8410fd3"
+        ],
+        "childIds": [
+          "23f93427-44be-4ba1-9bd2-cf23e33f8ed6",
+          "52b48c35-9eaa-4809-bcfe-31f037d1ee29"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "marriage",
+        "unionStatus": "active",
+        "startDate": {
+          "year": 1992,
+          "month": null,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "endDate": null,
+        "notes": "Maternal uncle-niece union."
+      },
+      {
+        "id": "2af10dc9-eb07-434d-b52c-867bdb0c40a2",
+        "partnerIds": [
+          "23f93427-44be-4ba1-9bd2-cf23e33f8ed6",
+          "8adb61cb-08d2-44db-8483-fef389dc74ad"
+        ],
+        "childIds": [
+          "587b1d81-e31b-40f5-9b17-6df6f4d16628"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "marriage",
+        "unionStatus": "active",
+        "startDate": {
+          "year": 2020,
+          "month": 11,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "endDate": null,
+        "notes": null
+      },
+      {
+        "id": "8998f635-8769-4489-a07d-35623f72a7c2",
+        "partnerIds": [
+          "57f982d6-b6c2-4a51-a7a1-b6d4a71350a4",
+          "9358dbb9-8d74-4434-98af-df85047f8bc0"
+        ],
+        "childIds": [
+          "4dd02eb8-8f5a-47a4-96a6-7dcaaaf2ea9e"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "marriage",
+        "unionStatus": "divorced",
+        "startDate": {
+          "year": 1978,
+          "month": null,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "endDate": {
+          "year": 1984,
+          "month": null,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "notes": null
+      },
+      {
+        "id": "90a33140-faca-4589-87af-eaa0a6fb7197",
+        "partnerIds": [
+          "57f982d6-b6c2-4a51-a7a1-b6d4a71350a4",
+          "8aa14e95-c343-4dd3-a072-2002a98f59c2"
+        ],
+        "childIds": [
+          "2fd58f14-1757-435a-a7c2-1eb2db615517"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "marriage",
+        "unionStatus": "active",
+        "startDate": {
+          "year": 1986,
+          "month": null,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "endDate": null,
+        "notes": null
+      },
+      {
+        "id": "d4332c07-da40-4bda-8f79-1c8452b78d52",
+        "partnerIds": [
+          "b636d3fc-3c31-4bda-b38b-4b454cdbfa03",
+          "a3dcb852-bc29-452c-8862-c4b0c3e3d790"
+        ],
+        "childIds": [
+          "d9ed4d1c-4e13-43a9-b013-c7b8c8410fd3",
+          "1897fbd0-3d34-4903-a3f8-7744328ada71",
+          "61d0f14d-64ea-4765-bcdc-0531533f59ad"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "marriage",
+        "unionStatus": "widowed",
+        "startDate": {
+          "year": 1970,
+          "month": 6,
+          "day": null,
+          "circa": false,
+          "dateNote": null
+        },
+        "endDate": {
+          "year": 2015,
+          "month": 1,
+          "day": 20,
+          "circa": false,
+          "dateNote": null
+        },
+        "notes": null
+      },
+      {
+        "id": "d51e4cbb-af53-4532-ad22-914b186942a2",
+        "partnerIds": [
+          "333c4657-8801-48a3-ae58-41ec370ddbbe"
+        ],
+        "childIds": [
+          "a3dcb852-bc29-452c-8862-c4b0c3e3d790"
+        ],
+        "birthOrderKnown": false,
+        "unionType": "unknown",
+        "unionStatus": "unknown",
+        "startDate": null,
+        "endDate": null,
+        "notes": null
+      },
+      {
+        "id": "dd138347-8fe8-48a4-a65e-a2aad9e53ea4",
+        "partnerIds": [
+          "57f982d6-b6c2-4a51-a7a1-b6d4a71350a4",
+          "759fec09-a237-4ef1-b5e9-56b9e26256af"
+        ],
+        "childIds": [
+          "a67243b1-0907-4e96-a6c1-783e6f289703"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "partnership",
+        "unionStatus": "active",
+        "startDate": {
+          "year": 1991,
+          "month": null,
+          "day": null,
+          "circa": true,
+          "dateNote": null
+        },
+        "endDate": null,
+        "notes": null
+      },
+      {
+        "id": "fe82c401-912a-4b85-8b3b-c14ae5ff0c0b",
+        "partnerIds": [
+          "48772dec-beaa-47c3-8f21-c61adef638bc",
+          "d264a385-35e0-4c72-8b72-fc7c84deeab2"
+        ],
+        "childIds": [
+          "b636d3fc-3c31-4bda-b38b-4b454cdbfa03",
+          "57f982d6-b6c2-4a51-a7a1-b6d4a71350a4",
+          "c24e20f7-50fd-4cfc-acd3-2cd6fab23196"
+        ],
+        "birthOrderKnown": true,
+        "unionType": "marriage",
+        "unionStatus": "widowed",
+        "startDate": {
+          "year": 1948,
+          "month": null,
+          "day": null,
+          "circa": true,
+          "dateNote": null
+        },
+        "endDate": {
+          "year": 1998,
+          "month": 4,
+          "day": 10,
+          "circa": false,
+          "dateNote": null
+        },
+        "notes": null
+      }
+    ]
+  }
+}
