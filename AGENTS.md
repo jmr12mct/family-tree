@@ -50,7 +50,8 @@ Follow a structured workflow that maps cleanly to GitHub Projects and OpenSpec:
 - `docs/PRD.md` holds product scope, behavioral requirements, and release gates only (no REST routes, HTTP status codes, or SQL DDL).
 - `docs/adr/` holds technical trade-offs, hardware/model configurations, and empirical spike benchmarks (`ADR-002` layout spike runs throwaway benchmark code before M1 app implementation).
 - `openspec/` holds concrete per-change schemas, API contracts, and test matrices.
-- GitHub Issues link to `docs/PRD.md` and `openspec/` rather than duplicating spec text.
+- `GitHub Issues` link to `docs/PRD.md` and `openspec/` rather than duplicating spec text.
+- **Branching & PR Discipline (GitHub Flow):** All changes (docs, OpenSpec proposals, features, fixes) must use short-lived feature branches (`docs/...`, `feat/...`, `fix/...`, `chore/...`) branched from up-to-date `main` and merged via Pull Request (Squash & Merge)—never commit directly to `main`.
 
 ---
 
@@ -70,8 +71,9 @@ This repository may transition from **private to public** in the future as a por
 ---
 
 ## 7. Key Document Map (Update as Files Are Created)
-- `AGENTS.md` — Project constitution & timeless engineering standards (this file).
-- `docs/PRD.md` — Product Requirements Document (`v0.4 — Frozen Step-1 Baseline`).
+- `README.md` — Front-door project overview and live milestone status.
+- `AGENTS.md` — Project constitution, timeless engineering standards & branching rules (this file).
+- `docs/PRD.md` — Product Requirements Document (`v0.4.1 — ADRs Accepted; Ready for M1 OpenSpec`).
 - `docs/adr/` — Architecture Decision Records (`docs/adr/README.md`, `ADR-001` *Accepted*, `ADR-002` *Accepted*; `ADR-003` in M2).
-- `openspec/` — Spec-driven change proposals & technical contracts *(planned)*.
+- `openspec/` — Spec-driven change proposals & technical contracts (`openspec/config.yaml` initialized; next change: `m1-core-backend-and-skeleton`).
 - `evals/` — Synthetic golden dataset & deterministic benchmark runner *(M2)*.
