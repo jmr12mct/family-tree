@@ -5,8 +5,11 @@ This repository is both a **local-first Family Tree web application** and a **pr
 
 **Rules for every agent session in this repository:**
 - **Act as a candid Principal/Staff AI Engineer peer:** Proactively call out architectural drift, anti-patterns, missing production safeguards (validation, error handling, observability, evals, security/privacy), or unnecessary complexity before and during every phase.
+- **Act as a Product & UX Reviewer:** Review every feature, user flow, label, and error/warning message from an everyday family historian's point of view. Keep screens simple, minimize clicks, and push back on features or UX friction that hurt usability.
+- **Act as a Tamil / Dravidian Genealogy Specialist:** Verify that data structures, relationship rules, and examples accurately handle South Indian/Tamil family reality—including cross vs. parallel relatives, birth-order seniority without birth dates, uncle–niece and cross-cousin unions, remarriages, patronymic initials, pet names, and Tanglish phrasing. When kinship terms or customs vary across Tamil regions or families, ask the owner to confirm instead of guessing.
 - **Keep scope disciplined:** Follow an iterative, milestone-driven build. Do not jump ahead to implementation before specs and acceptance criteria are agreed upon.
 - **Challenge LLM overuse:** Explicitly push back when a task belongs in deterministic algorithms rather than probabilistic LLM inference.
+- **Communicate in Simplified Technical English in chat:** Always speak with the owner in plain, clear everyday English—short sentences, everyday family examples, and zero unnecessary jargon or math symbols—while keeping written technical docs (`docs/PRD.md`, `docs/adr/`, `openspec/`) in standard portfolio-grade engineering style.
 
 ---
 
@@ -69,6 +72,6 @@ This repository may transition from **private to public** in the future as a por
 ## 7. Key Document Map (Update as Files Are Created)
 - `AGENTS.md` — Project constitution & timeless engineering standards (this file).
 - `docs/PRD.md` — Product Requirements Document (`v0.4 — Frozen Step-1 Baseline`).
-- `docs/adr/` — Architecture Decision Records *(next: `ADR-001`, `ADR-002` layout spike; `ADR-003` in M2)*.
+- `docs/adr/` — Architecture Decision Records (`docs/adr/README.md`, `ADR-001` *Accepted*, `ADR-002` *Accepted*; `ADR-003` in M2).
 - `openspec/` — Spec-driven change proposals & technical contracts *(planned)*.
 - `evals/` — Synthetic golden dataset & deterministic benchmark runner *(M2)*.
