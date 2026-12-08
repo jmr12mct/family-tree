@@ -337,5 +337,27 @@ def test_canary_pii_never_leaks_in_errors_or_logs(
             assert query_canary not in r_500.text
             assert r_500.json()["error"]["code"] == "ERR_INTERNAL_ERROR"
 
+            # 5. Invalid UUID path param + merge notes overflow with canary PII
+            r_bad_uuid = client.patch(
+                f"/api/people/not-a-valid-uuid?q={query_canary}",
+                json={"displayName": canary},
+            )
+            assert r_bad_uuid.status_code == 422
+            assert canary not in r_bad_uuid.text
+            assert query_canary not in r_bad_uuid.text
+
+            p_a = client.post("/api/people", json={"displayName": "A", "notes": "A" * 2500}).json()[
+                "affected"
+            ]["createdPersonId"]
+            p_b = client.post(
+                "/api/people", json={"displayName": "B", "notes": canary + ("B" * 2500)}
+            ).json()["affected"]["createdPersonId"]
+            r_merge_overflow = client.post(
+                "/api/people/merge",
+                json={"sourceId": p_a, "targetId": p_b},
+            )
+            assert r_merge_overflow.status_code == 422
+            assert canary not in r_merge_overflow.text
+
     assert canary not in caplog.text
     assert query_canary not in caplog.text
