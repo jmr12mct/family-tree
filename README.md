@@ -13,44 +13,97 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 | **Project Constitution & Privacy Rules** | Complete | [`AGENTS.md`](AGENTS.md) |
 | **Product Requirements (`v0.4.1`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
 | **Architecture Decisions (`ADR-001`, `ADR-002`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
-| **OpenSpec Proposals & Milestone 1 App** | Wave 1 Complete / Wave 2 Pending | [`openspec/config.yaml`](openspec/config.yaml) *(active blueprint: [`m1-core-tree-mvp`](openspec/changes/m1-core-tree-mvp/proposal.md))* |
+| **OpenSpec Proposals & Milestone 1 App** | Wave 1 & Wave 2 Implemented — PR Pending Review | [`openspec/config.yaml`](openspec/config.yaml) *(active blueprint: [`m1-core-tree-mvp`](openspec/changes/m1-core-tree-mvp/proposal.md))* |
 | **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Planned | `ADR-003` + `evals/` |
 
 ---
 
-## Local Setup & Verification (Wave 1)
+## Local Setup & Runbook (Milestone 1)
 
-All Wave 1 backend, deterministic layout engine, OpenAPI-to-TypeScript codegen, and repository hygiene checks run locally with zero external cloud services:
+All backend APIs, deterministic pedigree layout math, interactive UI, Demo Mode presets, OpenAPI-to-TypeScript codegen, and repository hygiene checks run 100% locally with zero external cloud services.
 
-### Repository Hygiene & Pre-Commit (Repo Root)
+### 1. Repository Hygiene & Pre-Commit (Repo Root)
+
+Install the pre-commit hooks once so staged commits are automatically scanned for banned file extensions, secret patterns, and forbidden cloud AI imports in `backend/`:
 
 ```bash
+# Install pre-commit (if not already installed globally): pip install pre-commit / uv tool install pre-commit
 pre-commit install
+
+# Run tracked-file hygiene guard & its unit tests (works on Windows PowerShell & macOS/Linux)
 python scripts/check_hygiene.py --tracked
 uv run --project backend pytest scripts/tests/test_check_hygiene.py
 ```
 
-### Backend (`backend/`)
+### 2. Install Dependencies
+
+```bash
+# Backend (Python 3.12 + uv)
+cd backend
+uv sync
+
+# Frontend (Node 24 + npm)
+cd ../frontend
+npm install
+```
+
+### 3. Run the Application Locally
+
+Start the local FastAPI backend and Vite frontend in two terminals from the **repo root**:
+
+**Terminal 1 — FastAPI Backend (`127.0.0.1:8000`):**
+
+```bash
+# Runs from repo root so personal SQLite defaults to ./data/personal/personal.db
+uv run --project backend python -m familytree.main
+```
+
+- Optional database override (`FAMILYTREE_DB_PATH`):
+  - **Windows PowerShell:** `$env:FAMILYTREE_DB_PATH = "C:\temp\familytree-test.db"; uv run --project backend python -m familytree.main`
+  - **macOS / Linux:** `FAMILYTREE_DB_PATH=/tmp/familytree-test.db uv run --project backend python -m familytree.main`
+
+**Terminal 2 — Vite Frontend (`127.0.0.1:5173`):**
+
+```bash
+cd frontend
+npm run dev
+```
+
+Open `http://127.0.0.1:5173` in your browser.
+
+### 4. Demo Mode vs. Personal Workspace & JSON Backups
+
+- **Personal Workspace (`data/personal/personal.db`):** The app boots in Personal Mode, persisting every change to local SQLite with **1-click Undo** (up to 100 snapshots) and automatic deletion-impact previews.
+- **In-Memory Demo Mode:** Click **Demo Mode** in the top toolbar (or **Try Demo Family** on an empty tree) to explore the **Simple Family** and **Tamil Multi-Generation** presets purely in memory. Demo Mode is read-only, issues zero backend requests, leaves `personal.db` untouched, and lets you download sample JSON files client-side.
+- **JSON Backup Export & Undoable Import:**
+  - Click **Export JSON** to download a full snapshot (`family-tree-export.json`).
+  - Click **Import JSON** to upload a `.json` backup (up to 10 MiB), inspect the schema/entity count preview, and replace your Personal Tree in one atomic, undoable step (with structured `422`/`413` validation feedback if rejected).
+
+### 5. Verification, Codegen & Drift Checks
+
+**Backend (`backend/`):**
 
 ```bash
 cd backend
-uv sync
 uv run ruff check
 uv run pyright
 uv run pytest
 uv run python scripts/export_openapi.py
 ```
 
-### Frontend & Schema Codegen (`frontend/`)
+**Frontend & OpenAPI-to-TS Schema Drift (`frontend/` and Repo Root):**
 
 ```bash
 cd frontend
-npm install
 npx openapi-typescript ../backend/openapi.json -o src/api/schema.d.ts
 npm run typecheck
 npm run lint
 npm test
 npm run build
+
+# From repo root: confirm zero OpenAPI <-> TypeScript schema drift
+cd ..
+git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts
 ```
 
 ---
