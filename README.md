@@ -13,7 +13,7 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 | **Project Constitution & Privacy Rules** | Complete | [`AGENTS.md`](AGENTS.md) |
 | **Product Requirements (`v0.4.1`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
 | **Architecture Decisions (`ADR-001`, `ADR-002`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
-| **OpenSpec Proposals & Milestone 1 App** | Wave 1 & Wave 2 Implemented — PR Pending Review | [`openspec/config.yaml`](openspec/config.yaml) *(active blueprint: [`m1-core-tree-mvp`](openspec/changes/m1-core-tree-mvp/proposal.md))* |
+| **OpenSpec Proposals & Milestone 1 App** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-08-m1-core-tree-mvp`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md))* |
 | **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Planned | `ADR-003` + `evals/` |
 
 ---
@@ -132,8 +132,6 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts
 - [`docs/adr/README.md`](docs/adr/README.md) — Architecture Decision Records index
   - [`ADR-001`](docs/adr/ADR-001-domain-invariants-storage-and-api.md) — Universal DAG Schema, Graph Invariants, Local SQLite Snapshot Storage & API Security Boundary
   - [`ADR-002`](docs/adr/ADR-002-deterministic-layout-engine.md) — Deterministic Layout Engine Selection & Benchmark Spike
-- [`openspec/config.yaml`](openspec/config.yaml) — OpenSpec workflow configuration & unified Milestone 1 blueprint (Wave 1 & Wave 2)
-  - [`proposal.md`](openspec/changes/m1-core-tree-mvp/proposal.md) — Milestone 1 scope, capabilities, and release gates
-  - [`design.md`](openspec/changes/m1-core-tree-mvp/design.md) — Milestone 1 technical architecture, module boundaries, and API/layout contracts
-  - [`tasks.md`](openspec/changes/m1-core-tree-mvp/tasks.md) — Wave 1 & Wave 2 implementation checklist
-  - [`specs/`](openspec/changes/m1-core-tree-mvp/specs/) — Detailed Milestone 1 capability specifications
+- [`openspec/config.yaml`](openspec/config.yaml) — OpenSpec workflow configuration & milestone status
+  - [`openspec/specs/`](openspec/specs/) — Canonical v1 capability specifications (`family-graph-domain`, `local-snapshot-api`, `pedigree-layout-engine`, `tree-canvas-and-inspector`, `json-backup-and-repo-hygiene`, `synthetic-demo-mode`)
+  - [`openspec/changes/archive/2026-12-08-m1-core-tree-mvp/`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md) — Archived Milestone 1 blueprint (`proposal.md`, `design.md`, `tasks.md`)
