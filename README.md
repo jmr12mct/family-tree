@@ -14,7 +14,7 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 | **Product Requirements (`v0.4.1`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
 | **Architecture Decisions (`ADR-001`, `ADR-002`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
 | **OpenSpec Proposals & Milestone 1 App** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-08-m1-core-tree-mvp`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md))* |
-| **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | `ADR-003` Accepted (Ready for M2 OpenSpec) | [`docs/adr/ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) + `evals/` |
+| **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | OpenSpec Ready (`m2-kinship-ingestion-evals`) | [`m2-kinship-ingestion-evals`](openspec/changes/m2-kinship-ingestion-evals/proposal.md) + [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) |
 
 ---
 
@@ -136,3 +136,4 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts
 - [`openspec/config.yaml`](openspec/config.yaml) — OpenSpec workflow configuration & milestone status
   - [`openspec/specs/`](openspec/specs/) — Canonical v1 capability specifications (`family-graph-domain`, `local-snapshot-api`, `pedigree-layout-engine`, `tree-canvas-and-inspector`, `json-backup-and-repo-hygiene`, `synthetic-demo-mode`)
   - [`openspec/changes/archive/2026-12-08-m1-core-tree-mvp/`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md) — Archived Milestone 1 blueprint (`proposal.md`, `design.md`, `tasks.md`)
+  - [`openspec/changes/m2-kinship-ingestion-evals/`](openspec/changes/m2-kinship-ingestion-evals/proposal.md) — Active Milestone 2 blueprint (`proposal.md`, `design.md`, `tasks.md`, 6 capability delta specs)
