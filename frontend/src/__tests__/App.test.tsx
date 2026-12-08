@@ -422,8 +422,8 @@ describe("App black-box integration", () => {
 
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Display Name")).toHaveValue("Alice");
     });
-    expect(screen.getByLabelText("Display Name")).toHaveValue("Alice");
 
     // 3. Delete Union via /delete-impact clears stale union selection
     vi.mocked(mockClient.getUnionDeleteImpact).mockResolvedValueOnce({
