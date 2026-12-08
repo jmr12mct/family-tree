@@ -1,0 +1,47 @@
+# Spec Delta
+
+## Purpose
+
+Defines the provider-agnostic local LLM adapter, strict loopback-only Ollama URL enforcement, single-GPU VRAM/status checks, single-flight concurrency lock, and single same-model validation retry behavior.
+
+## ADDED Requirements
+
+### Requirement: Strict Loopback-Only Local Ollama Boundary
+The live web backend SHALL invoke local models solely through a provider-agnostic adapter enforcing loopback-only `FAMILYTREE_OLLAMA_BASE_URL` validation (`127.0.0.1`, `localhost`, or `::1`), HTTP redirects disabled, and zero cloud AI SDKs or credentials in runtime code.
+
+#### Scenario: Reject non-loopback Ollama base URL
+- **WHEN** configuration sets `FAMILYTREE_OLLAMA_BASE_URL` to a non-loopback host, non-HTTP scheme, or URL with credentials
+- **THEN** validation or invocation MUST fail with `ERR_LOOPBACK_VIOLATION` and make zero outbound network requests
+
+### Requirement: Configurable On-Demand Single-GPU Execution Controls
+The Ollama adapter SHALL configure `temperature=0`, capped `num_ctx` (`2048..8192`, default `4096`), capped `num_predict` (`256..2048`, default `1024`), request timeout (`15..120 s`, default `75`), `keep_alive` (`"5m"` default), `think=false`, and structured JSON schema `format`.
+
+#### Scenario: Strip residual reasoning tags and enforce schema format
+- **WHEN** an Ollama model responds with `<think>...</think>` reasoning text or markdown fences around valid JSON
+- **THEN** the adapter MUST strip the wrapper deterministically before validating against the flat extraction schema
+
+### Requirement: Manual Daemon Prerequisite and Automated Status/VRAM Check
+The backend SHALL never spawn or manage the local Ollama server process and SHALL expose `GET /api/ingestion/status` checking `/api/tags` and `/api/ps` to report availability, missing model tags, and `WARN_VRAM_OFFLOAD` when `size_vram < size`.
+
+#### Scenario: Report Ollama offline or model missing cleanly
+- **WHEN** `GET /api/ingestion/status` runs while Ollama is stopped or the configured model tag is not pulled
+- **THEN** the endpoint MUST return HTTP `200` with explicit availability state (`ollamaReachable`, `modelAvailable`) and actionable pull/start guidance without raising a 500 error
+
+#### Scenario: Surface partial RAM offload warning from /api/ps
+- **WHEN** `/api/ps` reports the active model loaded with `size_vram < size`
+- **THEN** `GET /api/ingestion/status` MUST set `vramFullyResident=false` and emit `WARN_VRAM_OFFLOAD`
+
+### Requirement: Single-Flight Lock and Same-Model Retry Recovery
+The extraction endpoint SHALL serialize GPU calls via a single-flight lock (`max_concurrent=1`, rejecting concurrent calls with `429 ERR_INGESTION_BUSY`), perform at most 1 retry on the same loaded model on JSON/schema errors (`502 ERR_LLM_SCHEMA_FAILED` after retry), and degrade gracefully on unavailability (`503 ERR_OLLAMA_UNAVAILABLE`).
+
+#### Scenario: Recover on second attempt with validation feedback
+- **WHEN** Attempt 1 returns invalid JSON or fails schema validation and Attempt 2 (same model, injected sanitized field errors) returns valid schema JSON
+- **THEN** extraction MUST succeed with `retryTriggered=true` without swapping VRAM models
+
+#### Scenario: Reject concurrent extraction while GPU call is in flight
+- **WHEN** a second `POST /api/ingestion/extract` arrives while an extraction request holds the single-flight lock
+- **THEN** the backend MUST immediately return HTTP `429` with `ERR_INGESTION_BUSY`
+
+#### Scenario: Fail cleanly when Ollama is unreachable or retry is exhausted
+- **WHEN** Ollama is unreachable/times out OR Attempt 2 still fails schema validation
+- **THEN** the backend MUST return HTTP `503 ERR_OLLAMA_UNAVAILABLE` or `502 ERR_LLM_SCHEMA_FAILED` while leaving all stored graph data untouched
