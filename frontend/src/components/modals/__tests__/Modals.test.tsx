@@ -123,6 +123,45 @@ describe("MergeDuplicateModal", () => {
     // Error stays visible because parent controls modal closing
     expect(screen.getByText("Server conflict check")).toBeInTheDocument();
   });
+
+  it("allows clearing target notes via source override when source notes is null", async () => {
+    const onConfirmMerge = vi.fn().mockResolvedValue(undefined);
+    const targetWithNotes: Person = {
+      ...LIVING_TARGET,
+      isLiving: false,
+      notes: "Target existing notes",
+    };
+    render(
+      <MergeDuplicateModal
+        isOpen={true}
+        sourcePerson={SOURCE_PERSON}
+        graph={{
+          schemaVersion: 1,
+          people: [SOURCE_PERSON, targetWithNotes],
+          unions: [],
+        }}
+        isSubmitting={false}
+        errorMessage={null}
+        onClose={vi.fn()}
+        onConfirmMerge={onConfirmMerge}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("radio", { name: /Senthil R\./i }));
+    fireEvent.change(screen.getByLabelText("Override Notes"), {
+      target: { value: "source" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Merge" }));
+
+    await waitFor(() => {
+      expect(onConfirmMerge).toHaveBeenCalledTimes(1);
+    });
+    expect(onConfirmMerge.mock.calls[0][0]).toEqual({
+      sourceId: SOURCE_PERSON.id,
+      targetId: targetWithNotes.id,
+      fieldOverrides: { notes: null },
+    });
+  });
 });
 
 describe("DeleteImpactModal", () => {
@@ -276,5 +315,39 @@ describe("BackupModals", () => {
     expect(
       screen.getByText("schemaVersion: Unsupported schemaVersion; expected 1."),
     ).toBeInTheDocument();
+  });
+
+  it("rejects string JSON root client-side and allows exact 10 MiB boundary", async () => {
+    const onConfirmImport = vi.fn().mockResolvedValue(undefined);
+    render(
+      <BackupModals
+        isImportOpen={true}
+        isImporting={false}
+        importError={null}
+        onCloseImport={vi.fn()}
+        onConfirmImport={onConfirmImport}
+      />,
+    );
+
+    const fileInput = screen.getByLabelText("Backup JSON File");
+    const stringFile = new File(['"hello"'], "str.json", {
+      type: "application/json",
+    });
+    fireEvent.change(fileInput, { target: { files: [stringFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/must be an object/i);
+    });
+
+    const exact10MiBFile = new File(
+      [JSON.stringify({ schemaVersion: 2, people: [], unions: [] })],
+      "exact-10mib.json",
+      { type: "application/json" },
+    );
+    Object.defineProperty(exact10MiBFile, "size", { value: 10 * 1024 * 1024 });
+    fireEvent.change(fileInput, { target: { files: [exact10MiBFile] } });
+    await waitFor(() => {
+      expect(screen.getByText("exact-10mib.json")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

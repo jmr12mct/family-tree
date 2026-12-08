@@ -444,7 +444,6 @@ export function InspectorPanel({
       setNativePlace("");
       setNotes("");
       setFormValidationError(null);
-      setActiveSwitcherUnionId(null);
       return;
     }
 
@@ -462,12 +461,21 @@ export function InspectorPanel({
       setNativePlace(selectedPerson.nativePlace ?? "");
       setNotes(selectedPerson.notes ?? "");
       setFormValidationError(null);
-      const firstPartnerUnion = unions.find((u) =>
-        u.partnerIds.includes(selectedPerson.id),
-      );
-      setActiveSwitcherUnionId(firstPartnerUnion?.id ?? null);
     }
-  }, [isCreatingPerson, selectedPerson, unions]);
+  }, [isCreatingPerson, selectedPerson]);
+
+  useEffect(() => {
+    if (isCreatingPerson || !selectedPerson?.id) {
+      setActiveSwitcherUnionId(null);
+      return;
+    }
+
+    setActiveSwitcherUnionId((prev) =>
+      prev !== null && partnerUnions.some((u) => u.id === prev)
+        ? prev
+        : (partnerUnions[0]?.id ?? null),
+    );
+  }, [isCreatingPerson, selectedPerson?.id, partnerUnions]);
 
   const activeSwitcherUnion = useMemo(() => {
     if (partnerUnions.length === 0) {

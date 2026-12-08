@@ -94,6 +94,19 @@ function toQuickAddInput(draft: PersonDraftState): QuickAddPersonInput {
   };
 }
 
+function filterPartnerCandidates(candidates: Person[], filterText: string): Person[] {
+  const query = filterText.trim().toLowerCase();
+  if (!query) {
+    return candidates;
+  }
+  return candidates.filter((p) => {
+    if (p.displayName.toLowerCase().includes(query)) {
+      return true;
+    }
+    return (p.aliases ?? []).some((alias) => alias.toLowerCase().includes(query));
+  });
+}
+
 function formatUnionOptionLabel(
   union: Union,
   anchorPersonId: string,
@@ -179,18 +192,18 @@ export function QuickActions({
     setFormError(null);
   }, [anchorPersonId]);
 
-  const filteredExistingPartners = useMemo(() => {
-    const query = partnerFilter.trim().toLowerCase();
-    if (!query) {
-      return existingPartnerCandidates;
-    }
-    return existingPartnerCandidates.filter((p) => {
-      if (p.displayName.toLowerCase().includes(query)) {
-        return true;
-      }
-      return (p.aliases ?? []).some((alias) => alias.toLowerCase().includes(query));
-    });
-  }, [existingPartnerCandidates, partnerFilter]);
+  const filteredExistingPartners = useMemo(
+    () => filterPartnerCandidates(existingPartnerCandidates, partnerFilter),
+    [existingPartnerCandidates, partnerFilter],
+  );
+
+  const effectiveExistingPartnerId = useMemo(
+    () =>
+      filteredExistingPartners.some((p) => p.id === existingPartnerId)
+        ? existingPartnerId
+        : (filteredExistingPartners[0]?.id ?? ""),
+    [filteredExistingPartners, existingPartnerId],
+  );
 
   const openAction = (kind: Exclude<ActionKind, null>) => {
     setFormError(null);
@@ -264,7 +277,9 @@ export function QuickActions({
     setFormError(null);
 
     if (spouseMode === "existing") {
-      const selected = existingPartnerCandidates.find((p) => p.id === existingPartnerId);
+      const selected = filteredExistingPartners.find(
+        (p) => p.id === effectiveExistingPartnerId,
+      );
       if (!selected) {
         setFormError("Please select an existing person.");
         return;
@@ -542,20 +557,36 @@ export function QuickActions({
                 type="text"
                 placeholder="Search by name or alias..."
                 value={partnerFilter}
-                onChange={(event) => setPartnerFilter(event.target.value)}
+                disabled={controlsDisabled}
+                onChange={(event) => {
+                  const nextFilter = event.target.value;
+                  setPartnerFilter(nextFilter);
+                  const nextFiltered = filterPartnerCandidates(
+                    existingPartnerCandidates,
+                    nextFilter,
+                  );
+                  if (!nextFiltered.some((p) => p.id === existingPartnerId)) {
+                    setExistingPartnerId(nextFiltered[0]?.id ?? "");
+                  }
+                }}
               />
               <label htmlFor="qa-existing-partner">Select existing person</label>
               <select
                 id="qa-existing-partner"
-                value={existingPartnerId}
+                value={effectiveExistingPartnerId}
+                disabled={controlsDisabled}
                 onChange={(event) => setExistingPartnerId(event.target.value)}
               >
-                {filteredExistingPartners.map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {person.displayName}
-                    {person.nativePlace ? ` (${person.nativePlace})` : ""}
-                  </option>
-                ))}
+                {filteredExistingPartners.length === 0 ? (
+                  <option value="">No matching people</option>
+                ) : (
+                  filteredExistingPartners.map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {person.displayName}
+                      {person.nativePlace ? ` (${person.nativePlace})` : ""}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           ) : (
@@ -602,7 +633,13 @@ export function QuickActions({
           ) : null}
 
           <div className="ft-form-actions">
-            <button type="submit" disabled={controlsDisabled}>
+            <button
+              type="submit"
+              disabled={
+                controlsDisabled ||
+                (spouseMode === "existing" && filteredExistingPartners.length === 0)
+              }
+            >
               Confirm Add Spouse/Partner
             </button>
             <button type="button" onClick={() => setActiveAction(null)}>

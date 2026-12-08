@@ -170,4 +170,55 @@ describe("QuickActions", () => {
       expect(onAddSibling).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("syncs filtered existing partner selection when typing in Filter existing people", async () => {
+    const onAddSpouse = vi.fn().mockResolvedValue(undefined);
+    render(<QuickActions {...makeProps({ anchorPersonId: CHILD_B.id, onAddSpouse })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Spouse/Partner" }));
+    fireEvent.click(screen.getByRole("button", { name: "Existing Person" }));
+
+    const filterInput = screen.getByLabelText("Filter existing people");
+    const select = screen.getByLabelText("Select existing person") as HTMLSelectElement;
+    expect(select.value).toBe(PARENT_A.id);
+
+    fireEvent.change(filterInput, { target: { value: "Carol" } });
+    expect(select.value).toBe(SIBLING_C.id);
+
+    const submitBtn = screen.getByRole("button", { name: "Confirm Add Spouse/Partner" });
+    expect(submitBtn).toBeEnabled();
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(onAddSpouse).toHaveBeenCalledTimes(1);
+      expect(onAddSpouse).toHaveBeenCalledWith(
+        expect.objectContaining({
+          anchorPersonId: CHILD_B.id,
+          existingPartnerId: SIBLING_C.id,
+          partner: expect.objectContaining({ displayName: "Carol" }),
+        }),
+      );
+    });
+  });
+
+  it("disables submit and blocks submission when filter matches no existing partners", () => {
+    const onAddSpouse = vi.fn().mockResolvedValue(undefined);
+    render(<QuickActions {...makeProps({ anchorPersonId: CHILD_B.id, onAddSpouse })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Spouse/Partner" }));
+    fireEvent.click(screen.getByRole("button", { name: "Existing Person" }));
+
+    const filterInput = screen.getByLabelText("Filter existing people");
+    fireEvent.change(filterInput, { target: { value: "ZzzNoMatch" } });
+
+    const submitBtn = screen.getByRole("button", { name: "Confirm Add Spouse/Partner" });
+    expect(submitBtn).toBeDisabled();
+
+    const form = submitBtn.closest("form");
+    expect(form).not.toBeNull();
+    fireEvent.submit(form!);
+
+    expect(onAddSpouse).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Please select an existing person.");
+  });
 });

@@ -80,4 +80,83 @@ describe("PartialDateInput", () => {
     expect(screen.getByLabelText("Date note")).toBeDisabled();
     expect(screen.getByText("Disabled while status is set to Living.")).toBeInTheDocument();
   });
+
+  it("enforces UI boundary cases for circa-empty, year 0/10000, leap day 02/29, and blank dateNote", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <PartialDateInput
+        idPrefix="boundary"
+        label="Boundary Date"
+        value={null}
+        onChange={onChange}
+      />,
+    );
+
+    // Whitespace-only dateNote normalizes to null
+    fireEvent.change(screen.getByLabelText("Date note"), { target: { value: "   " } });
+    expect(onChange).toHaveBeenLastCalledWith(null);
+
+    // Checking circa with empty fields emits circa=true and shows validation alert on rerender
+    fireEvent.click(screen.getByLabelText("Approximate (circa)"));
+    expect(onChange).toHaveBeenLastCalledWith({
+      year: null,
+      month: null,
+      day: null,
+      circa: true,
+      dateNote: null,
+    });
+    rerender(
+      <PartialDateInput
+        idPrefix="boundary"
+        label="Boundary Date"
+        value={{ year: null, month: null, day: null, circa: true, dateNote: null }}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/Approximate \(circa\)/i);
+
+    // year=0 and year=10000 are rejected
+    for (const badYear of [0, 10000]) {
+      rerender(
+        <PartialDateInput
+          idPrefix="boundary"
+          label="Boundary Date"
+          value={{ year: badYear, month: null, day: null, circa: false, dateNote: null }}
+          onChange={onChange}
+        />,
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(/1 and 9999/);
+    }
+
+    // 02/29 allowed without year and in leap year 2024, rejected in 2023
+    rerender(
+      <PartialDateInput
+        idPrefix="boundary"
+        label="Boundary Date"
+        value={{ year: null, month: 2, day: 29, circa: false, dateNote: null }}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    rerender(
+      <PartialDateInput
+        idPrefix="boundary"
+        label="Boundary Date"
+        value={{ year: 2024, month: 2, day: 29, circa: false, dateNote: null }}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    rerender(
+      <PartialDateInput
+        idPrefix="boundary"
+        label="Boundary Date"
+        value={{ year: 2023, month: 2, day: 29, circa: false, dateNote: null }}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/valid calendar date/i);
+  });
 });

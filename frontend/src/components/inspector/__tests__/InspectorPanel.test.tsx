@@ -342,4 +342,137 @@ describe("InspectorPanel", () => {
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Delete Person" })).toBeDisabled();
   });
+
+  it("clears nativePlace and notes whitespace to null and reorders 3-child union", async () => {
+    const onUpdatePerson = vi.fn().mockResolvedValue(undefined);
+    const onUpdateUnion = vi.fn().mockResolvedValue(undefined);
+
+    const thirdChild: Person = {
+      id: "66666666-6666-4666-8666-666666666666",
+      displayName: "S. Kavin",
+      aliases: [],
+      isPlaceholder: false,
+      gender: "male",
+      birthDate: { year: 1998, month: null, day: null, circa: false, dateNote: null },
+      deathDate: null,
+      isLiving: true,
+      nativePlace: null,
+      notes: null,
+    };
+    const threeChildUnion: Union = {
+      ...U1,
+      childIds: [C1.id, C2.id, thirdChild.id],
+      notes: "Existing union notes",
+    };
+    const graph3: FamilyGraph = {
+      schemaVersion: 1,
+      people: [P1, P2, C1, C2, thirdChild],
+      unions: [threeChildUnion],
+    };
+
+    const { rerender } = render(
+      <InspectorPanel
+        {...makeProps({
+          graph: graph3,
+          selectedPersonId: P1.id,
+          onUpdatePerson,
+          onUpdateUnion,
+        })}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Native Place (Ooru)"), {
+      target: { value: "   " },
+    });
+    fireEvent.change(screen.getByLabelText("Notes"), {
+      target: { value: "   " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => {
+      expect(onUpdatePerson).toHaveBeenCalledTimes(1);
+    });
+    expect(onUpdatePerson.mock.calls[0][1]).toMatchObject({
+      nativePlace: null,
+      notes: null,
+    });
+
+    rerender(
+      <InspectorPanel
+        {...makeProps({
+          graph: graph3,
+          selectedUnionId: threeChildUnion.id,
+          onUpdatePerson,
+          onUpdateUnion,
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Move S. Kavin up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move S. Kavin up" }));
+    fireEvent.change(screen.getByLabelText("Union Notes"), {
+      target: { value: "   " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Union" }));
+
+    await waitFor(() => {
+      expect(onUpdateUnion).toHaveBeenCalledTimes(1);
+    });
+    expect(onUpdateUnion).toHaveBeenCalledWith(threeChildUnion.id, {
+      unionType: "marriage",
+      unionStatus: "active",
+      startDate: null,
+      endDate: null,
+      notes: null,
+      birthOrderKnown: false,
+      childIds: [thirdChild.id, C1.id, C2.id],
+    });
+  });
+
+  it("preserves unsaved person draft edits and selected switcher union when unions update for the same person", () => {
+    const { rerender } = render(
+      <InspectorPanel
+        {...makeProps({
+          graph: GRAPH,
+          selectedPersonId: P1.id,
+        })}
+      />,
+    );
+
+    const personNotes = screen.getByLabelText("Notes");
+    fireEvent.change(personNotes, {
+      target: { value: "Unsaved draft notes for Senthil" },
+    });
+
+    const unionSwitcher = screen.getByLabelText("Select Union");
+    expect(unionSwitcher).toHaveValue(U1.id);
+    fireEvent.change(unionSwitcher, { target: { value: U2.id } });
+    expect(unionSwitcher).toHaveValue(U2.id);
+
+    const updatedU2: Union = {
+      ...U2,
+      notes: "Updated prior union notes",
+    };
+    const updatedGraph: FamilyGraph = {
+      ...GRAPH,
+      unions: [U1, updatedU2],
+    };
+
+    rerender(
+      <InspectorPanel
+        {...makeProps({
+          graph: updatedGraph,
+          selectedPersonId: P1.id,
+        })}
+      />,
+    );
+
+    expect(screen.getByLabelText("Select Union")).toHaveValue(U2.id);
+    expect(screen.getByLabelText("Union Notes")).toHaveValue(
+      "Updated prior union notes",
+    );
+    expect(screen.getByLabelText("Notes")).toHaveValue(
+      "Unsaved draft notes for Senthil",
+    );
+  });
 });

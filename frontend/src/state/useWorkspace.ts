@@ -108,6 +108,8 @@ export type UseWorkspaceReturn = WorkspaceState & WorkspaceActions;
 
 export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn {
   const [mode, setMode] = useState<WorkspaceMode>("personal");
+  const modeRef = useRef<WorkspaceMode>("personal");
+  const modeEpochRef = useRef<number>(0);
   const [demoPresetId, setDemoPresetId] = useState<DemoPresetId>("tamil");
   const [personalData, setPersonalData] = useState<PersonalWorkspaceData>({
     snapshotId: null,
@@ -117,7 +119,9 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   });
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const loadSeqRef = useRef<number>(0);
   const [isMutating, setIsMutating] = useState<boolean>(false);
+  const isMutatingRef = useRef<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
 
@@ -210,22 +214,40 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   }, []);
 
   const refreshPersonalGraph = useCallback(async () => {
+    const requestEpoch = modeEpochRef.current;
+    const loadSeq = loadSeqRef.current + 1;
+    loadSeqRef.current = loadSeq;
     setIsLoading(true);
-    setErrorMessage(null);
+    if (modeRef.current === "personal") {
+      setErrorMessage(null);
+    }
     try {
       const response = await client.getGraph();
       applyPersonalResponse(response);
     } catch (error) {
-      setErrorMessage(
-        formatApiErrorMessage(error, "Could not load your personal family tree."),
-      );
+      if (
+        modeEpochRef.current === requestEpoch &&
+        modeRef.current === "personal"
+      ) {
+        setErrorMessage(
+          formatApiErrorMessage(
+            error,
+            "Could not load your personal family tree.",
+          ),
+        );
+      }
     } finally {
-      setIsLoading(false);
+      if (loadSeqRef.current === loadSeq) {
+        setIsLoading(false);
+      }
     }
   }, [client, applyPersonalResponse]);
 
   useEffect(() => {
     let cancelled = false;
+    const requestEpoch = modeEpochRef.current;
+    const loadSeq = loadSeqRef.current + 1;
+    loadSeqRef.current = loadSeq;
     setIsLoading(true);
     client
       .getGraph()
@@ -235,7 +257,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
+        if (
+          !cancelled &&
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
           setErrorMessage(
             formatApiErrorMessage(
               error,
@@ -245,7 +271,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         }
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!cancelled && loadSeqRef.current === loadSeq) {
           setIsLoading(false);
         }
       });
@@ -256,7 +282,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   }, [client, applyPersonalResponse]);
 
   const rollbackCreatedPeople = useCallback(
-    async (createdCount: number) => {
+    async (createdCount: number, requestEpoch?: number) => {
       if (createdCount <= 0) {
         return;
       }
@@ -267,13 +293,25 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         }
         if (latestUndoResponse) {
           applyPersonalResponse(latestUndoResponse);
-          reconcileSelectionWithGraph(latestUndoResponse.graph);
+          if (
+            requestEpoch === undefined ||
+            (modeEpochRef.current === requestEpoch &&
+              modeRef.current === "personal")
+          ) {
+            reconcileSelectionWithGraph(latestUndoResponse.graph);
+          }
         }
       } catch {
         try {
           const refreshed = await client.getGraph();
           applyPersonalResponse(refreshed);
-          reconcileSelectionWithGraph(refreshed.graph);
+          if (
+            requestEpoch === undefined ||
+            (modeEpochRef.current === requestEpoch &&
+              modeRef.current === "personal")
+          ) {
+            reconcileSelectionWithGraph(refreshed.graph);
+          }
         } catch {
           // Preserve original action error message for the caller.
         }
@@ -309,7 +347,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   }, []);
 
   const startCreatePerson = useCallback(() => {
-    if (isDemoMode) {
+    if (modeRef.current === "demo") {
       return;
     }
     setErrorMessage(null);
@@ -317,7 +355,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     setIsCreatingPerson(true);
     setSelectedPersonId(null);
     setSelectedUnionId(null);
-  }, [isDemoMode]);
+  }, []);
 
   const cancelCreatePerson = useCallback(() => {
     setIsCreatingPerson(false);
@@ -356,39 +394,54 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
 
   const createPerson = useCallback(
     async (payload: PersonCreate) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
       setIsMutating(true);
       setErrorMessage(null);
       setNoticeMessage(null);
       try {
         const response = await client.createPerson(payload);
         applyPersonalResponse(response);
-        setIsCreatingPerson(false);
-        const createdId = response.affected.createdPersonId ?? null;
-        if (createdId && findPersonInGraph(response.graph, createdId)) {
-          setSelectedPersonId(createdId);
-          setSelectedUnionId(null);
-          focusNonceRef.current += 1;
-          setFocusRequest({ entityId: createdId, nonce: focusNonceRef.current });
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setIsCreatingPerson(false);
+          const createdId = response.affected.createdPersonId ?? null;
+          if (createdId && findPersonInGraph(response.graph, createdId)) {
+            setSelectedPersonId(createdId);
+            setSelectedUnionId(null);
+            focusNonceRef.current += 1;
+            setFocusRequest({ entityId: createdId, nonce: focusNonceRef.current });
+          }
         }
       } catch (error) {
-        setErrorMessage(
-          formatApiErrorMessage(error, "Could not create person."),
-        );
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setErrorMessage(
+            formatApiErrorMessage(error, "Could not create person."),
+          );
+        }
       } finally {
+        isMutatingRef.current = false;
         setIsMutating(false);
       }
     },
-    [isDemoMode, client, applyPersonalResponse],
+    [client, applyPersonalResponse],
   );
 
   const updatePerson = useCallback(
     async (personId: string, payload: PersonUpdate) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
       setIsMutating(true);
       setErrorMessage(null);
       setNoticeMessage(null);
@@ -396,21 +449,29 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         const response = await client.updatePerson(personId, payload);
         applyPersonalResponse(response);
       } catch (error) {
-        setErrorMessage(
-          formatApiErrorMessage(error, "Could not save person changes."),
-        );
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setErrorMessage(
+            formatApiErrorMessage(error, "Could not save person changes."),
+          );
+        }
       } finally {
+        isMutatingRef.current = false;
         setIsMutating(false);
       }
     },
-    [isDemoMode, client, applyPersonalResponse],
+    [client, applyPersonalResponse],
   );
 
   const updateUnion = useCallback(
     async (unionId: string, payload: UnionUpdate) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
       setIsMutating(true);
       setErrorMessage(null);
       setNoticeMessage(null);
@@ -418,21 +479,29 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         const response = await client.updateUnion(unionId, payload);
         applyPersonalResponse(response);
       } catch (error) {
-        setErrorMessage(
-          formatApiErrorMessage(error, "Could not save union changes."),
-        );
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setErrorMessage(
+            formatApiErrorMessage(error, "Could not save union changes."),
+          );
+        }
       } finally {
+        isMutatingRef.current = false;
         setIsMutating(false);
       }
     },
-    [isDemoMode, client, applyPersonalResponse],
+    [client, applyPersonalResponse],
   );
 
   const addSpouse = useCallback(
     async (params: AddSpouseParams) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
       setIsMutating(true);
       setErrorMessage(null);
       setNoticeMessage(null);
@@ -470,23 +539,31 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         applyPersonalResponse(unionRes);
       } catch (error) {
         if (createdPersonCount > 0) {
-          await rollbackCreatedPeople(createdPersonCount);
+          await rollbackCreatedPeople(createdPersonCount, requestEpoch);
         }
-        setErrorMessage(
-          formatApiErrorMessage(error, "Could not add spouse or partner."),
-        );
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setErrorMessage(
+            formatApiErrorMessage(error, "Could not add spouse or partner."),
+          );
+        }
       } finally {
+        isMutatingRef.current = false;
         setIsMutating(false);
       }
     },
-    [isDemoMode, client, applyPersonalResponse, rollbackCreatedPeople],
+    [client, applyPersonalResponse, rollbackCreatedPeople],
   );
 
   const addChild = useCallback(
     async (params: AddChildParams) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
       setIsMutating(true);
       setErrorMessage(null);
       setNoticeMessage(null);
@@ -524,21 +601,29 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         }
       } catch (error) {
         if (createdPersonCount > 0) {
-          await rollbackCreatedPeople(createdPersonCount);
+          await rollbackCreatedPeople(createdPersonCount, requestEpoch);
         }
-        setErrorMessage(formatApiErrorMessage(error, "Could not add child."));
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setErrorMessage(formatApiErrorMessage(error, "Could not add child."));
+        }
       } finally {
+        isMutatingRef.current = false;
         setIsMutating(false);
       }
     },
-    [isDemoMode, client, applyPersonalResponse, rollbackCreatedPeople],
+    [client, applyPersonalResponse, rollbackCreatedPeople],
   );
 
   const addParents = useCallback(
     async (params: AddParentsParams) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
       setIsMutating(true);
       setErrorMessage(null);
       setNoticeMessage(null);
@@ -576,21 +661,29 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         applyPersonalResponse(unionRes);
       } catch (error) {
         if (createdPersonCount > 0) {
-          await rollbackCreatedPeople(createdPersonCount);
+          await rollbackCreatedPeople(createdPersonCount, requestEpoch);
         }
-        setErrorMessage(formatApiErrorMessage(error, "Could not add parents."));
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setErrorMessage(formatApiErrorMessage(error, "Could not add parents."));
+        }
       } finally {
+        isMutatingRef.current = false;
         setIsMutating(false);
       }
     },
-    [isDemoMode, client, applyPersonalResponse, rollbackCreatedPeople],
+    [client, applyPersonalResponse, rollbackCreatedPeople],
   );
 
   const addSibling = useCallback(
     async (params: AddSiblingParams) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
       setIsMutating(true);
       setErrorMessage(null);
       setNoticeMessage(null);
@@ -657,15 +750,20 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         applyPersonalResponse(unionRes);
       } catch (error) {
         if (createdPersonCount > 0) {
-          await rollbackCreatedPeople(createdPersonCount);
+          await rollbackCreatedPeople(createdPersonCount, requestEpoch);
         }
-        setErrorMessage(formatApiErrorMessage(error, "Could not add sibling."));
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setErrorMessage(formatApiErrorMessage(error, "Could not add sibling."));
+        }
       } finally {
+        isMutatingRef.current = false;
         setIsMutating(false);
       }
     },
     [
-      isDemoMode,
       personalData.graph.unions,
       client,
       applyPersonalResponse,
@@ -673,16 +771,13 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     ],
   );
 
-  const openMergeModal = useCallback(
-    (sourcePersonId: string) => {
-      if (isDemoMode) {
-        return;
-      }
-      setMergeSourcePersonId(sourcePersonId);
-      setMergeError(null);
-    },
-    [isDemoMode],
-  );
+  const openMergeModal = useCallback((sourcePersonId: string) => {
+    if (modeRef.current === "demo") {
+      return;
+    }
+    setMergeSourcePersonId(sourcePersonId);
+    setMergeError(null);
+  }, []);
 
   const closeMergeModal = useCallback(() => {
     setMergeSourcePersonId(null);
@@ -691,9 +786,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
 
   const confirmMerge = useCallback(
     async (request: MergePeopleRequest) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
       setIsMutating(true);
       setMergeError(null);
       setErrorMessage(null);
@@ -701,31 +798,43 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       try {
         const response = await client.mergePeople(request);
         applyPersonalResponse(response);
-        setSelectedPersonId(request.targetId);
-        setSelectedUnionId(null);
-        setIsCreatingPerson(false);
-        setMergeSourcePersonId(null);
-        setMergeError(null);
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setSelectedPersonId(request.targetId);
+          setSelectedUnionId(null);
+          setIsCreatingPerson(false);
+          setMergeSourcePersonId(null);
+          setMergeError(null);
+        }
       } catch (error) {
-        setMergeError(
-          formatApiErrorMessage(error, "Could not merge selected profiles."),
-        );
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setMergeError(
+            formatApiErrorMessage(error, "Could not merge selected profiles."),
+          );
+        }
       } finally {
+        isMutatingRef.current = false;
         setIsMutating(false);
       }
     },
-    [isDemoMode, client, applyPersonalResponse],
+    [client, applyPersonalResponse],
   );
 
   const requestDeletePerson = useCallback(
     async (personId: string) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo") {
         return;
       }
       const person = findPersonInGraph(personalData.graph, personId);
       if (!person) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
       const requestSeq = deleteImpactSeqRef.current + 1;
       deleteImpactSeqRef.current = requestSeq;
 
@@ -739,7 +848,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
 
       try {
         const impact = await client.getPersonDeleteImpact(personId);
-        if (deleteImpactSeqRef.current !== requestSeq) {
+        if (
+          deleteImpactSeqRef.current !== requestSeq ||
+          modeEpochRef.current !== requestEpoch ||
+          modeRef.current !== "personal"
+        ) {
           return;
         }
         setDeleteTarget({
@@ -750,7 +863,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
           error: null,
         });
       } catch (error) {
-        if (deleteImpactSeqRef.current !== requestSeq) {
+        if (
+          deleteImpactSeqRef.current !== requestSeq ||
+          modeEpochRef.current !== requestEpoch ||
+          modeRef.current !== "personal"
+        ) {
           return;
         }
         setDeleteTarget({
@@ -765,18 +882,19 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         });
       }
     },
-    [isDemoMode, personalData.graph, client],
+    [personalData.graph, client],
   );
 
   const requestDeleteUnion = useCallback(
     async (unionId: string) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo") {
         return;
       }
       const union = findUnionInGraph(personalData.graph, unionId);
       if (!union) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
       const requestSeq = deleteImpactSeqRef.current + 1;
       deleteImpactSeqRef.current = requestSeq;
 
@@ -790,7 +908,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
 
       try {
         const impact = await client.getUnionDeleteImpact(unionId);
-        if (deleteImpactSeqRef.current !== requestSeq) {
+        if (
+          deleteImpactSeqRef.current !== requestSeq ||
+          modeEpochRef.current !== requestEpoch ||
+          modeRef.current !== "personal"
+        ) {
           return;
         }
         setDeleteTarget({
@@ -801,7 +923,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
           error: null,
         });
       } catch (error) {
-        if (deleteImpactSeqRef.current !== requestSeq) {
+        if (
+          deleteImpactSeqRef.current !== requestSeq ||
+          modeEpochRef.current !== requestEpoch ||
+          modeRef.current !== "personal"
+        ) {
           return;
         }
         setDeleteTarget({
@@ -816,7 +942,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         });
       }
     },
-    [isDemoMode, personalData.graph, client],
+    [personalData.graph, client],
   );
 
   const cancelDelete = useCallback(() => {
@@ -826,7 +952,8 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
 
   const confirmDelete = useCallback(async () => {
     if (
-      isDemoMode ||
+      modeRef.current === "demo" ||
+      isMutatingRef.current ||
       !deleteTarget ||
       deleteTarget.loading ||
       deleteTarget.error !== null ||
@@ -834,6 +961,8 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     ) {
       return;
     }
+    const requestEpoch = modeEpochRef.current;
+    isMutatingRef.current = true;
     setIsMutating(true);
     setErrorMessage(null);
     setNoticeMessage(null);
@@ -843,26 +972,36 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
           ? await client.deletePerson(deleteTarget.person.id)
           : await client.deleteUnion(deleteTarget.union.id);
       applyPersonalResponse(response);
-      reconcileSelectionWithGraph(response.graph);
-      deleteImpactSeqRef.current += 1;
-      setDeleteTarget(null);
+      if (
+        modeEpochRef.current === requestEpoch &&
+        modeRef.current === "personal"
+      ) {
+        reconcileSelectionWithGraph(response.graph);
+        deleteImpactSeqRef.current += 1;
+        setDeleteTarget(null);
+      }
     } catch (error) {
-      setDeleteTarget((prev) =>
-        prev
-          ? {
-              ...prev,
-              error: formatApiErrorMessage(
-                error,
-                "Could not delete the selected item.",
-              ),
-            }
-          : null,
-      );
+      if (
+        modeEpochRef.current === requestEpoch &&
+        modeRef.current === "personal"
+      ) {
+        setDeleteTarget((prev) =>
+          prev
+            ? {
+                ...prev,
+                error: formatApiErrorMessage(
+                  error,
+                  "Could not delete the selected item.",
+                ),
+              }
+            : null,
+        );
+      }
     } finally {
+      isMutatingRef.current = false;
       setIsMutating(false);
     }
   }, [
-    isDemoMode,
     deleteTarget,
     client,
     applyPersonalResponse,
@@ -870,24 +1009,36 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   ]);
 
   const undoGraph = useCallback(async () => {
-    if (isDemoMode) {
+    if (modeRef.current === "demo" || isMutatingRef.current) {
       return;
     }
+    const requestEpoch = modeEpochRef.current;
+    isMutatingRef.current = true;
     setIsMutating(true);
     setErrorMessage(null);
     setNoticeMessage(null);
     try {
       const response = await client.undoGraph();
       applyPersonalResponse(response);
-      reconcileSelectionWithGraph(response.graph);
-      closeAllModals();
+      if (
+        modeEpochRef.current === requestEpoch &&
+        modeRef.current === "personal"
+      ) {
+        reconcileSelectionWithGraph(response.graph);
+        closeAllModals();
+      }
     } catch (error) {
-      setErrorMessage(formatApiErrorMessage(error, "Nothing to undo."));
+      if (
+        modeEpochRef.current === requestEpoch &&
+        modeRef.current === "personal"
+      ) {
+        setErrorMessage(formatApiErrorMessage(error, "Nothing to undo."));
+      }
     } finally {
+      isMutatingRef.current = false;
       setIsMutating(false);
     }
   }, [
-    isDemoMode,
     client,
     applyPersonalResponse,
     reconcileSelectionWithGraph,
@@ -895,33 +1046,46 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   ]);
 
   const exportPersonalJson = useCallback(async () => {
-    if (isDemoMode) {
+    if (modeRef.current === "demo" || isMutatingRef.current) {
       return;
     }
+    const requestEpoch = modeEpochRef.current;
+    isMutatingRef.current = true;
     setIsMutating(true);
     setErrorMessage(null);
     setNoticeMessage(null);
     try {
       const exported = await client.exportGraph();
-      triggerJsonDownload("family-tree-export.json", exported);
-      setNoticeMessage("Exported personal tree to family-tree-export.json.");
+      if (
+        modeEpochRef.current === requestEpoch &&
+        modeRef.current === "personal"
+      ) {
+        triggerJsonDownload("family-tree-export.json", exported);
+        setNoticeMessage("Exported personal tree to family-tree-export.json.");
+      }
     } catch (error) {
-      setErrorMessage(
-        formatApiErrorMessage(error, "Could not export personal tree."),
-      );
+      if (
+        modeEpochRef.current === requestEpoch &&
+        modeRef.current === "personal"
+      ) {
+        setErrorMessage(
+          formatApiErrorMessage(error, "Could not export personal tree."),
+        );
+      }
     } finally {
+      isMutatingRef.current = false;
       setIsMutating(false);
     }
-  }, [isDemoMode, client]);
+  }, [client]);
 
   const openImportModal = useCallback(() => {
-    if (isDemoMode) {
+    if (modeRef.current === "demo") {
       return;
     }
     setImportError(null);
     setImportErrorDetails([]);
     setIsImportOpen(true);
-  }, [isDemoMode]);
+  }, []);
 
   const closeImportModal = useCallback(() => {
     setIsImportOpen(false);
@@ -931,9 +1095,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
 
   const importPersonalJson = useCallback(
     async (rawGraph: unknown) => {
-      if (isDemoMode) {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
         return;
       }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
       setIsMutating(true);
       setImportError(null);
       setImportErrorDetails([]);
@@ -942,22 +1108,32 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       try {
         const response = await client.importGraph(rawGraph as FamilyGraph);
         applyPersonalResponse(response);
-        reconcileSelectionWithGraph(response.graph, true);
-        closeAllModals();
-        setNoticeMessage(
-          "Imported JSON backup into your Personal Tree. You can revert with 1-click Undo.",
-        );
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          reconcileSelectionWithGraph(response.graph, true);
+          closeAllModals();
+          setNoticeMessage(
+            "Imported JSON backup into your Personal Tree. You can revert with 1-click Undo.",
+          );
+        }
       } catch (error) {
-        setImportError(
-          formatApiErrorMessage(error, "Could not import backup JSON."),
-        );
-        setImportErrorDetails(extractApiErrorDetails(error));
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          setImportError(
+            formatApiErrorMessage(error, "Could not import backup JSON."),
+          );
+          setImportErrorDetails(extractApiErrorDetails(error));
+        }
       } finally {
+        isMutatingRef.current = false;
         setIsMutating(false);
       }
     },
     [
-      isDemoMode,
       client,
       applyPersonalResponse,
       reconcileSelectionWithGraph,
@@ -967,6 +1143,8 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
 
   const enterDemoMode = useCallback(
     (presetId?: DemoPresetId) => {
+      modeEpochRef.current += 1;
+      modeRef.current = "demo";
       if (presetId) {
         setDemoPresetId(presetId);
       }
@@ -983,6 +1161,8 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   );
 
   const exitDemoMode = useCallback(() => {
+    modeEpochRef.current += 1;
+    modeRef.current = "personal";
     setMode("personal");
     setSelectedPersonId(null);
     setSelectedUnionId(null);
@@ -997,15 +1177,16 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   }, [closeAllModals, personalData.snapshotId, refreshPersonalGraph]);
 
   const toggleDemoMode = useCallback(() => {
-    if (isDemoMode) {
+    if (modeRef.current === "demo") {
       exitDemoMode();
     } else {
       enterDemoMode();
     }
-  }, [isDemoMode, exitDemoMode, enterDemoMode]);
+  }, [exitDemoMode, enterDemoMode]);
 
   const selectDemoPreset = useCallback(
     (presetId: DemoPresetId) => {
+      modeEpochRef.current += 1;
       setDemoPresetId(presetId);
       setSelectedPersonId(null);
       setSelectedUnionId(null);
