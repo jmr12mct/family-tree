@@ -76,6 +76,6 @@ This repository may transition from **private to public** in the future as a por
 - `README.md` — Front-door project overview and live milestone status.
 - `AGENTS.md` — Project constitution, timeless engineering standards & branching rules (this file).
 - `docs/PRD.md` — Product Requirements Document (`v0.4.1 — ADRs Accepted; Ready for M1 OpenSpec`).
-- `docs/adr/` — Architecture Decision Records (`docs/adr/README.md`, `ADR-001` *Accepted*, `ADR-002` *Accepted*; `ADR-003` in M2).
+- `docs/adr/` — Architecture Decision Records (`docs/adr/README.md`, `ADR-001` *Accepted*, `ADR-002` *Accepted*, `ADR-003` *Accepted*).
 - `openspec/` — Spec-driven change proposals & technical contracts (`openspec/config.yaml` initialized; Milestone 1 canonical specs synced to `openspec/specs/` and archived at `openspec/changes/archive/2026-12-08-m1-core-tree-mvp/`).
 - `evals/` — Synthetic golden dataset & deterministic benchmark runner *(M2)*.

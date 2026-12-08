@@ -4,9 +4,10 @@ context: |
   Authoritative Docs:
   - Project constitution, coaching roles, and privacy boundaries: AGENTS.md
   - Frozen product scope and user stories (v0.4.1): docs/PRD.md
-  - Accepted Milestone 1 ADRs:
+  - Accepted Architecture Decision Records:
     - docs/adr/ADR-001-domain-invariants-storage-and-api.md (Schema, invariants, SQLite WAL snapshots, REST API, local security)
     - docs/adr/ADR-002-deterministic-layout-engine.md (d3-dag v2.0.0 with pedigree layering and birth-order-preserving decrossing)
+    - docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md (Canonical kinship path engine, bilingual ta-IN pack, loopback Ollama adapter, two-stage ingestion + stateless re-compile, deterministic golden evals, PII-safe telemetry)
 
   Stack & Non-Negotiable Constraints:
   - Backend: Python 3.12 (uv), FastAPI, Pydantic v2, SQLite (data/personal/personal.db, gitignored), pytest, ruff, pyright.
@@ -16,4 +17,4 @@ context: |
 
   Milestone 1 Status (Complete & Archived):
   - Milestone 1 (m1-core-tree-mvp, US-101–US-106) shipped via Wave 1 (PR #11) and Wave 2 (PR #12); canonical specs live in openspec/specs/ and archive in openspec/changes/archive/2026-12-08-m1-core-tree-mvp/.
-  - Next Up: Milestone 2 (ADR-003, US-201–US-206 — canonical kinship path engine, bilingual ta-IN pack, local Ollama ingestion, and deterministic evals).
+  - Next Up: Milestone 2 OpenSpec change proposal (US-201–US-206, governed by accepted ADR-003).
