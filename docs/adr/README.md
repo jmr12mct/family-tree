@@ -18,4 +18,4 @@ This directory records key architectural decisions, technical trade-offs, concre
 |---|---|---|---|
 | [`ADR-001`](ADR-001-domain-invariants-storage-and-api.md) | Universal DAG Schema, Graph Invariants, Local SQLite Snapshot Storage & API Security Boundary | M1 | Accepted |
 | [`ADR-002`](ADR-002-deterministic-layout-engine.md) | Deterministic Layout Engine Selection *(spike verified across 8 topologies + 180-person benchmark)* | M1 | Accepted |
-| `ADR-003` | Local Ollama Adapter, Canonical Kinship Path Engine & Deterministic Eval Harness | M2 | Deferred to M2 |
+| [`ADR-003`](ADR-003-kinship-ollama-ingestion-and-evals.md) | Kinship Path Engine, Local Ollama Adapter, Two-Stage Ingestion & Deterministic Evals | M2 | Accepted |
