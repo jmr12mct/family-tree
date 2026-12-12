@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ApiClientError,
   apiClient,
   type ApiClient,
   type ErrorDetail,
   type FamilyGraph,
   type GraphMutationResponse,
   type GraphStateResponse,
+  type KinshipAnchorLabel,
+  type LanguagePack,
   type MergePeopleRequest,
   type Person,
   type PersonCreate,
@@ -66,6 +69,11 @@ export interface WorkspaceState {
   isImportOpen: boolean;
   importError: string | null;
   importErrorDetails: ErrorDetail[];
+  anchorPersonId: string | null;
+  languagePack: LanguagePack;
+  kinshipLabelsByPersonId: Record<string, KinshipAnchorLabel>;
+  isKinshipLoading: boolean;
+  isRelationshipFinderOpen: boolean;
 }
 
 export interface WorkspaceActions {
@@ -102,6 +110,12 @@ export interface WorkspaceActions {
   toggleDemoMode: () => void;
   selectDemoPreset: (presetId: DemoPresetId) => void;
   downloadDemoSampleJson: () => void;
+  setAnchorPerson: (personId: string | null) => void;
+  clearAnchor: () => void;
+  setLanguagePack: (pack: LanguagePack) => void;
+  toggleLanguagePack: () => void;
+  openRelationshipFinder: () => void;
+  closeRelationshipFinder: () => void;
 }
 
 export type UseWorkspaceReturn = WorkspaceState & WorkspaceActions;
@@ -145,6 +159,18 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     [],
   );
 
+  const [anchorPersonId, setAnchorPersonId] = useState<string | null>(null);
+  const anchorPersonIdRef = useRef<string | null>(null);
+  const [languagePack, setLanguagePackState] =
+    useState<LanguagePack>("en-generic");
+  const [kinshipLabelsByPersonId, setKinshipLabelsByPersonId] = useState<
+    Record<string, KinshipAnchorLabel>
+  >({});
+  const [isKinshipLoading, setIsKinshipLoading] = useState<boolean>(false);
+  const [isRelationshipFinderOpen, setIsRelationshipFinderOpen] =
+    useState<boolean>(false);
+  const kinshipSeqRef = useRef<number>(0);
+
   const isDemoMode = mode === "demo";
 
   const activeGraph = useMemo(
@@ -173,6 +199,28 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     return Array.from(ids);
   }, [warnings, activeGraph]);
 
+  const resetAnchorState = useCallback(() => {
+    kinshipSeqRef.current += 1;
+    anchorPersonIdRef.current = null;
+    setAnchorPersonId(null);
+    setKinshipLabelsByPersonId((prev) =>
+      Object.keys(prev).length === 0 ? prev : {},
+    );
+    setIsKinshipLoading(false);
+  }, []);
+
+  const reconcileAnchorWithGraph = useCallback(
+    (nextGraph: FamilyGraph) => {
+      if (
+        anchorPersonIdRef.current !== null &&
+        !findPersonInGraph(nextGraph, anchorPersonIdRef.current)
+      ) {
+        resetAnchorState();
+      }
+    },
+    [resetAnchorState],
+  );
+
   const applyPersonalResponse = useCallback(
     (response: GraphStateResponse | GraphMutationResponse) => {
       setPersonalData({
@@ -181,13 +229,15 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         graph: response.graph,
         warnings: response.warnings ?? [],
       });
+      reconcileAnchorWithGraph(response.graph);
     },
-    [],
+    [reconcileAnchorWithGraph],
   );
 
   const reconcileSelectionWithGraph = useCallback(
     (nextGraph: FamilyGraph, clearAll = false) => {
       setIsCreatingPerson(false);
+      reconcileAnchorWithGraph(nextGraph);
       if (clearAll) {
         setSelectedPersonId(null);
         setSelectedUnionId(null);
@@ -200,7 +250,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         findUnionInGraph(nextGraph, prev) ? prev : null,
       );
     },
-    [],
+    [reconcileAnchorWithGraph],
   );
 
   const closeAllModals = useCallback(() => {
@@ -211,6 +261,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     setIsImportOpen(false);
     setImportError(null);
     setImportErrorDetails([]);
+    setIsRelationshipFinderOpen(false);
   }, []);
 
   const refreshPersonalGraph = useCallback(async () => {
@@ -1155,9 +1206,10 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       setFocusRequest(null);
       setErrorMessage(null);
       setNoticeMessage(null);
+      resetAnchorState();
       closeAllModals();
     },
-    [closeAllModals],
+    [closeAllModals, resetAnchorState],
   );
 
   const exitDemoMode = useCallback(() => {
@@ -1170,11 +1222,17 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     setFocusRequest(null);
     setErrorMessage(null);
     setNoticeMessage(null);
+    resetAnchorState();
     closeAllModals();
     if (personalData.snapshotId === null) {
       void refreshPersonalGraph();
     }
-  }, [closeAllModals, personalData.snapshotId, refreshPersonalGraph]);
+  }, [
+    closeAllModals,
+    personalData.snapshotId,
+    refreshPersonalGraph,
+    resetAnchorState,
+  ]);
 
   const toggleDemoMode = useCallback(() => {
     if (modeRef.current === "demo") {
@@ -1205,6 +1263,117 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     triggerJsonDownload(filename, activePreset.graph);
     setNoticeMessage(`Downloaded sample tree: ${filename}.`);
   }, [demoPresetId]);
+
+  const setAnchorPerson = useCallback(
+    (personId: string | null) => {
+      if (modeRef.current === "demo") {
+        return;
+      }
+      if (personId === null) {
+        resetAnchorState();
+        return;
+      }
+      anchorPersonIdRef.current = personId;
+      setAnchorPersonId(personId);
+    },
+    [resetAnchorState],
+  );
+
+  const clearAnchor = useCallback(() => {
+    resetAnchorState();
+  }, [resetAnchorState]);
+
+  const setLanguagePack = useCallback((pack: LanguagePack) => {
+    setLanguagePackState(pack);
+  }, []);
+
+  const toggleLanguagePack = useCallback(() => {
+    setLanguagePackState((prev) =>
+      prev === "en-generic" ? "ta-IN" : "en-generic",
+    );
+  }, []);
+
+  const openRelationshipFinder = useCallback(() => {
+    if (modeRef.current === "demo") {
+      return;
+    }
+    setIsRelationshipFinderOpen(true);
+  }, []);
+
+  const closeRelationshipFinder = useCallback(() => {
+    setIsRelationshipFinderOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (mode !== "personal" || anchorPersonId === null) {
+      kinshipSeqRef.current += 1;
+      setIsKinshipLoading(false);
+      setKinshipLabelsByPersonId((prev) =>
+        Object.keys(prev).length === 0 ? prev : {},
+      );
+      return;
+    }
+
+    if (!findPersonInGraph(personalData.graph, anchorPersonId)) {
+      resetAnchorState();
+      return;
+    }
+
+    let cancelled = false;
+    const requestEpoch = modeEpochRef.current;
+    const requestSeq = kinshipSeqRef.current + 1;
+    kinshipSeqRef.current = requestSeq;
+    setIsKinshipLoading(true);
+
+    client
+      .getKinshipFrom(anchorPersonId, languagePack)
+      .then((response) => {
+        if (
+          cancelled ||
+          kinshipSeqRef.current !== requestSeq ||
+          modeEpochRef.current !== requestEpoch ||
+          modeRef.current !== "personal"
+        ) {
+          return;
+        }
+        setKinshipLabelsByPersonId(response.labels ?? {});
+        setIsKinshipLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (
+          cancelled ||
+          kinshipSeqRef.current !== requestSeq ||
+          modeEpochRef.current !== requestEpoch ||
+          modeRef.current !== "personal"
+        ) {
+          return;
+        }
+        if (
+          error instanceof ApiClientError &&
+          (error.status === 404 || error.code === "ERR_NOT_FOUND")
+        ) {
+          resetAnchorState();
+        } else {
+          setKinshipLabelsByPersonId({});
+          setIsKinshipLoading(false);
+          setErrorMessage(
+            formatApiErrorMessage(error, "Could not compute kinship labels."),
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    anchorPersonId,
+    languagePack,
+    personalData.snapshotId,
+    personalData.graph,
+    mode,
+    client,
+    resetAnchorState,
+  ]);
 
   const mergeSourcePerson = useMemo(
     () =>
@@ -1240,6 +1409,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     isImportOpen,
     importError,
     importErrorDetails,
+    anchorPersonId,
+    languagePack,
+    kinshipLabelsByPersonId,
+    isKinshipLoading,
+    isRelationshipFinderOpen,
     refreshPersonalGraph,
     dismissError,
     dismissNotice,
@@ -1273,5 +1447,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     toggleDemoMode,
     selectDemoPreset,
     downloadDemoSampleJson,
+    setAnchorPerson,
+    clearAnchor,
+    setLanguagePack,
+    toggleLanguagePack,
+    openRelationshipFinder,
+    closeRelationshipFinder,
   };
 }

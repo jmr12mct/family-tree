@@ -12,6 +12,10 @@ from familytree.errors import WarningCode
 Gender = Literal["male", "female", "non_binary", "unknown"]
 UnionType = Literal["marriage", "partnership", "unknown"]
 UnionStatus = Literal["active", "divorced", "widowed", "unknown"]
+LanguagePack = Literal["en-generic", "ta-IN"]
+EdgeType = Literal["up", "down", "sibling", "spouse"]
+Seniority = Literal["elder", "younger", "unknown"]
+SiblingKind = Literal["full", "half"]
 ActionType = Literal[
     "init",
     "person_create",
@@ -500,3 +504,85 @@ class HealthResponse(BaseModel):
     status: Literal["ok"]
     dbReachable: bool
     schemaVersion: Literal[1]
+
+
+class KinshipHop(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    edgeType: EdgeType
+    targetGender: Gender
+    seniority: Seniority = "unknown"
+    siblingKind: SiblingKind | None = None
+    unionStatus: UnionStatus | None = None
+    nodeId: UUID
+
+
+class KinshipPath(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    egoId: UUID
+    targetId: UUID
+    egoGender: Gender
+    targetGender: Gender
+    egoVsTargetSeniority: Seniority
+    hops: list[KinshipHop]
+    hopCount: int
+    affinalHopCount: int
+    isConsanguineal: bool
+
+
+class ResolvedKinshipLabel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    primaryLabel: str
+    romanized: str | None = None
+    tamilScript: str | None = None
+    englishGloss: str
+    hopCount: int
+    isConsanguineal: bool
+    fallbackApplied: bool
+
+
+class KinshipPathSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    primaryLabel: str
+    romanized: str | None = None
+    tamilScript: str | None = None
+    englishGloss: str
+    hopCount: int
+    affinalHopCount: int
+    isConsanguineal: bool
+    fallbackApplied: bool
+    hops: list[KinshipHop]
+
+
+class KinshipBetweenResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    egoId: UUID
+    targetId: UUID
+    pack: LanguagePack
+    primary: KinshipPathSummary | None = None
+    secondary: list[KinshipPathSummary] = Field(default_factory=list)
+    message: str | None = None
+
+
+class KinshipAnchorLabel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    primaryLabel: str
+    romanized: str | None = None
+    tamilScript: str | None = None
+    englishGloss: str
+    hopCount: int
+    isConsanguineal: bool
+    fallbackApplied: bool
+
+
+class KinshipFromResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    egoId: UUID
+    pack: LanguagePack
+    labels: dict[str, KinshipAnchorLabel] = Field(default_factory=dict)

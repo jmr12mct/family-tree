@@ -8,7 +8,12 @@ import {
   type PointerEvent,
   type WheelEvent,
 } from "react";
-import type { FamilyGraph, Person, Union } from "../../api/client";
+import type {
+  FamilyGraph,
+  KinshipAnchorLabel,
+  Person,
+  Union,
+} from "../../api/client";
 import { computeFamilyLayout } from "../../layout/pedigreeLayout";
 import {
   clampScale,
@@ -32,6 +37,8 @@ export interface TreeCanvasProps {
   graph: FamilyGraph;
   selectedPersonId: string | null;
   selectedUnionId: string | null;
+  anchorPersonId?: string | null;
+  kinshipLabelsByPersonId?: Record<string, KinshipAnchorLabel>;
   highlightedEntityIds?: readonly string[];
   focusRequest?: FocusRequest | null;
   isDemoMode: boolean;
@@ -55,6 +62,8 @@ export function TreeCanvas({
   graph,
   selectedPersonId,
   selectedUnionId,
+  anchorPersonId = null,
+  kinshipLabelsByPersonId = {},
   highlightedEntityIds = [],
   focusRequest = null,
   isDemoMode,
@@ -352,6 +361,10 @@ export function TreeCanvas({
             if (!person) return null;
             const isSelected = selectedPersonId === person.id;
             const isHighlighted = highlightedSet.has(person.id);
+            const isAnchor = !isDemoMode && anchorPersonId === person.id;
+            const kinshipLabel = !isDemoMode
+              ? (kinshipLabelsByPersonId[person.id] ?? null)
+              : null;
 
             if (node.kind === "placeholder" || person.isPlaceholder) {
               return (
@@ -361,6 +374,8 @@ export function TreeCanvas({
                   person={person}
                   isSelected={isSelected}
                   isHighlighted={isHighlighted}
+                  isAnchor={isAnchor}
+                  kinshipLabel={kinshipLabel}
                   onSelect={onSelectPerson}
                 />
               );
@@ -373,6 +388,8 @@ export function TreeCanvas({
                 person={person}
                 isSelected={isSelected}
                 isHighlighted={isHighlighted}
+                isAnchor={isAnchor}
+                kinshipLabel={kinshipLabel}
                 onSelect={onSelectPerson}
               />
             );

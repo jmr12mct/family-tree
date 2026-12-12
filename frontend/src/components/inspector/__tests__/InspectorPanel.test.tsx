@@ -475,4 +475,62 @@ describe("InspectorPanel", () => {
       "Unsaved draft notes for Senthil",
     );
   });
+
+  it("supports Set as Anchor / Clear Anchor in Personal Mode and disables Anchor Kinship in Demo Mode", () => {
+    const onSetAnchorPerson = vi.fn();
+    const { rerender } = render(
+      <InspectorPanel
+        {...makeProps({
+          selectedPersonId: P1.id,
+          anchorPersonId: null,
+          onSetAnchorPerson,
+        })}
+      />,
+    );
+
+    const setAnchorBtn = screen.getByRole("button", { name: "Set as Anchor" });
+    expect(setAnchorBtn).toBeEnabled();
+    fireEvent.click(setAnchorBtn);
+    expect(onSetAnchorPerson).toHaveBeenCalledWith(P1.id);
+
+    rerender(
+      <InspectorPanel
+        {...makeProps({
+          selectedPersonId: P1.id,
+          anchorPersonId: P1.id,
+          onSetAnchorPerson,
+        })}
+      />,
+    );
+
+    const clearAnchorBtn = screen.getByRole("button", { name: "Clear Anchor" });
+    expect(clearAnchorBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(clearAnchorBtn);
+    expect(onSetAnchorPerson).toHaveBeenCalledWith(null);
+
+    rerender(
+      <InspectorPanel
+        {...makeProps({
+          selectedPersonId: P1.id,
+          anchorPersonId: P1.id,
+          isDemoMode: true,
+          onSetAnchorPerson,
+        })}
+      />,
+    );
+
+    const disabledAnchorBtn = screen.getByRole("button", {
+      name: "Set as Anchor",
+    });
+    expect(disabledAnchorBtn).toBeDisabled();
+    expect(disabledAnchorBtn).toHaveAttribute(
+      "title",
+      "Anchor Kinship is disabled in Demo Mode (read-only offline mode).",
+    );
+    expect(
+      screen.getByText(
+        "Anchor Kinship is disabled in Demo Mode (read-only offline mode).",
+      ),
+    ).toBeInTheDocument();
+  });
 });
