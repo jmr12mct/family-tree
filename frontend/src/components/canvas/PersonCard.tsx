@@ -1,4 +1,4 @@
-import type { Person } from "../../api/client";
+import type { KinshipAnchorLabel, Person } from "../../api/client";
 import { LAYOUT_CONSTANTS, type LayoutNode } from "../../layout/types";
 import { formatLifeSpanSummary, getLivenessBadge } from "./canvasUtils";
 
@@ -7,6 +7,8 @@ export interface PersonCardProps {
   person: Person;
   isSelected: boolean;
   isHighlighted: boolean;
+  isAnchor?: boolean;
+  kinshipLabel?: KinshipAnchorLabel | null;
   onSelect: (personId: string) => void;
 }
 
@@ -15,6 +17,8 @@ export function PersonCard({
   person,
   isSelected,
   isHighlighted,
+  isAnchor = false,
+  kinshipLabel = null,
   onSelect,
 }: PersonCardProps) {
   const liveness = getLivenessBadge(person.isLiving);
@@ -27,6 +31,7 @@ export function PersonCard({
     "person-card-btn",
     isSelected ? "is-selected" : "",
     isHighlighted ? "is-highlighted" : "",
+    isAnchor ? "is-anchor" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -60,7 +65,25 @@ export function PersonCard({
         </div>
 
         <div className="person-card-dates">
-          {lifeSpan || "\u00A0"}
+          <span className="person-card-dates-text">
+            {lifeSpan || "\u00A0"}
+          </span>
+          {isAnchor ? (
+            <span
+              className="kinship-badge kinship-badge-anchor"
+              data-testid={`kinship-badge-${person.id}`}
+            >
+              Anchor
+            </span>
+          ) : kinshipLabel ? (
+            <span
+              className="kinship-badge"
+              data-testid={`kinship-badge-${person.id}`}
+              title={`${kinshipLabel.primaryLabel} — ${kinshipLabel.englishGloss}`}
+            >
+              {kinshipLabel.primaryLabel}
+            </span>
+          ) : null}
         </div>
 
         <div className="person-card-footer">

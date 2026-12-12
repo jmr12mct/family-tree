@@ -10,6 +10,12 @@ export type FamilyGraph = components["schemas"]["FamilyGraph"];
 export type GraphMutationResponse = components["schemas"]["GraphMutationResponse"];
 export type GraphStateResponse = components["schemas"]["GraphStateResponse"];
 export type HealthResponse = components["schemas"]["HealthResponse"];
+export type KinshipAnchorLabel = components["schemas"]["KinshipAnchorLabel"];
+export type KinshipBetweenResponse = components["schemas"]["KinshipBetweenResponse"];
+export type KinshipFromResponse = components["schemas"]["KinshipFromResponse"];
+export type KinshipHop = components["schemas"]["KinshipHop"];
+export type KinshipPathSummary = components["schemas"]["KinshipPathSummary"];
+export type LanguagePack = KinshipBetweenResponse["pack"];
 export type MergeFieldOverrides = components["schemas"]["MergeFieldOverrides"];
 export type MergePeopleRequest = components["schemas"]["MergePeopleRequest"];
 export type PartialDate = components["schemas"]["PartialDate"];
@@ -64,6 +70,12 @@ export interface ApiClient {
   updateUnion(unionId: string, payload: UnionUpdate): Promise<GraphMutationResponse>;
   getUnionDeleteImpact(unionId: string): Promise<UnionDeleteImpactResponse>;
   deleteUnion(unionId: string): Promise<GraphMutationResponse>;
+  getKinshipBetween(
+    egoId: string,
+    targetId: string,
+    pack: LanguagePack,
+  ): Promise<KinshipBetweenResponse>;
+  getKinshipFrom(egoId: string, pack: LanguagePack): Promise<KinshipFromResponse>;
 }
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
@@ -251,6 +263,33 @@ export function createApiClient(baseUrl?: string, fetchImpl?: typeof fetch): Api
       return request<GraphMutationResponse>(
         "DELETE",
         `/api/unions/${encodeURIComponent(unionId)}`,
+      );
+    },
+
+    getKinshipBetween(
+      egoId: string,
+      targetId: string,
+      pack: LanguagePack,
+    ): Promise<KinshipBetweenResponse> {
+      const params = new URLSearchParams({
+        egoId,
+        targetId,
+        pack,
+      });
+      return request<KinshipBetweenResponse>(
+        "GET",
+        `/api/kinship/between?${params.toString()}`,
+      );
+    },
+
+    getKinshipFrom(
+      egoId: string,
+      pack: LanguagePack,
+    ): Promise<KinshipFromResponse> {
+      const params = new URLSearchParams({ pack });
+      return request<KinshipFromResponse>(
+        "GET",
+        `/api/kinship/from/${encodeURIComponent(egoId)}?${params.toString()}`,
       );
     },
   };

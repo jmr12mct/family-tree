@@ -300,6 +300,299 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "KinshipAnchorLabel": {
+        "additionalProperties": false,
+        "properties": {
+          "englishGloss": {
+            "title": "Englishgloss",
+            "type": "string"
+          },
+          "fallbackApplied": {
+            "title": "Fallbackapplied",
+            "type": "boolean"
+          },
+          "hopCount": {
+            "title": "Hopcount",
+            "type": "integer"
+          },
+          "isConsanguineal": {
+            "title": "Isconsanguineal",
+            "type": "boolean"
+          },
+          "primaryLabel": {
+            "title": "Primarylabel",
+            "type": "string"
+          },
+          "romanized": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Romanized"
+          },
+          "tamilScript": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tamilscript"
+          }
+        },
+        "required": [
+          "primaryLabel",
+          "englishGloss",
+          "hopCount",
+          "isConsanguineal",
+          "fallbackApplied"
+        ],
+        "title": "KinshipAnchorLabel",
+        "type": "object"
+      },
+      "KinshipBetweenResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "egoId": {
+            "format": "uuid",
+            "title": "Egoid",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "pack": {
+            "enum": [
+              "en-generic",
+              "ta-IN"
+            ],
+            "title": "Pack",
+            "type": "string"
+          },
+          "primary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KinshipPathSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secondary": {
+            "items": {
+              "$ref": "#/components/schemas/KinshipPathSummary"
+            },
+            "title": "Secondary",
+            "type": "array"
+          },
+          "targetId": {
+            "format": "uuid",
+            "title": "Targetid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "egoId",
+          "targetId",
+          "pack"
+        ],
+        "title": "KinshipBetweenResponse",
+        "type": "object"
+      },
+      "KinshipFromResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "egoId": {
+            "format": "uuid",
+            "title": "Egoid",
+            "type": "string"
+          },
+          "labels": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/KinshipAnchorLabel"
+            },
+            "title": "Labels",
+            "type": "object"
+          },
+          "pack": {
+            "enum": [
+              "en-generic",
+              "ta-IN"
+            ],
+            "title": "Pack",
+            "type": "string"
+          }
+        },
+        "required": [
+          "egoId",
+          "pack"
+        ],
+        "title": "KinshipFromResponse",
+        "type": "object"
+      },
+      "KinshipHop": {
+        "additionalProperties": false,
+        "properties": {
+          "edgeType": {
+            "enum": [
+              "up",
+              "down",
+              "sibling",
+              "spouse"
+            ],
+            "title": "Edgetype",
+            "type": "string"
+          },
+          "nodeId": {
+            "format": "uuid",
+            "title": "Nodeid",
+            "type": "string"
+          },
+          "seniority": {
+            "default": "unknown",
+            "enum": [
+              "elder",
+              "younger",
+              "unknown"
+            ],
+            "title": "Seniority",
+            "type": "string"
+          },
+          "siblingKind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "full",
+                  "half"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Siblingkind"
+          },
+          "targetGender": {
+            "enum": [
+              "male",
+              "female",
+              "non_binary",
+              "unknown"
+            ],
+            "title": "Targetgender",
+            "type": "string"
+          },
+          "unionStatus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "divorced",
+                  "widowed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unionstatus"
+          }
+        },
+        "required": [
+          "edgeType",
+          "targetGender",
+          "nodeId"
+        ],
+        "title": "KinshipHop",
+        "type": "object"
+      },
+      "KinshipPathSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "affinalHopCount": {
+            "title": "Affinalhopcount",
+            "type": "integer"
+          },
+          "englishGloss": {
+            "title": "Englishgloss",
+            "type": "string"
+          },
+          "fallbackApplied": {
+            "title": "Fallbackapplied",
+            "type": "boolean"
+          },
+          "hopCount": {
+            "title": "Hopcount",
+            "type": "integer"
+          },
+          "hops": {
+            "items": {
+              "$ref": "#/components/schemas/KinshipHop"
+            },
+            "title": "Hops",
+            "type": "array"
+          },
+          "isConsanguineal": {
+            "title": "Isconsanguineal",
+            "type": "boolean"
+          },
+          "primaryLabel": {
+            "title": "Primarylabel",
+            "type": "string"
+          },
+          "romanized": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Romanized"
+          },
+          "tamilScript": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tamilscript"
+          }
+        },
+        "required": [
+          "primaryLabel",
+          "englishGloss",
+          "hopCount",
+          "affinalHopCount",
+          "isConsanguineal",
+          "fallbackApplied",
+          "hops"
+        ],
+        "title": "KinshipPathSummary",
+        "type": "object"
+      },
       "MergeFieldOverrides": {
         "additionalProperties": false,
         "properties": {
@@ -1466,6 +1759,150 @@
         "summary": "Get Health",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/kinship/between": {
+      "get": {
+        "operationId": "get_kinship_between_api_kinship_between_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "egoId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Egoid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "targetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Targetid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pack",
+            "required": false,
+            "schema": {
+              "default": "en-generic",
+              "enum": [
+                "en-generic",
+                "ta-IN"
+              ],
+              "title": "Pack",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KinshipBetweenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Get Kinship Between",
+        "tags": [
+          "kinship"
+        ]
+      }
+    },
+    "/api/kinship/from/{egoId}": {
+      "get": {
+        "operationId": "get_kinship_from_api_kinship_from__egoId__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "egoId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Egoid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pack",
+            "required": false,
+            "schema": {
+              "default": "en-generic",
+              "enum": [
+                "en-generic",
+                "ta-IN"
+              ],
+              "title": "Pack",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KinshipFromResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Get Kinship From",
+        "tags": [
+          "kinship"
         ]
       }
     },

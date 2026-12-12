@@ -1,6 +1,8 @@
-import { apiClient, type ApiClient } from "./api/client";
+import { useCallback } from "react";
+import { apiClient, type ApiClient, type LanguagePack } from "./api/client";
 import { TreeCanvas } from "./components/canvas";
 import { InspectorPanel } from "./components/inspector";
+import { RelationshipFinderModal } from "./components/kinship";
 import {
   BackupModals,
   DeleteImpactModal,
@@ -10,6 +12,7 @@ import { SearchAutocomplete } from "./components/search";
 import { TopBar, WarningsBar } from "./components/toolbar";
 import { DemoBanner } from "./demo";
 import { useWorkspace } from "./state/useWorkspace";
+import { findPersonInGraph } from "./state/workspaceHelpers";
 import "./App.css";
 
 export interface AppProps {
@@ -19,6 +22,17 @@ export interface AppProps {
 export default function App({ client = apiClient }: AppProps = {}) {
   const workspace = useWorkspace(client);
   const people = workspace.graph.people ?? [];
+
+  const anchorPersonName = !workspace.isDemoMode
+    ? (findPersonInGraph(workspace.graph, workspace.anchorPersonId)
+        ?.displayName ?? null)
+    : null;
+
+  const handleFindRelationship = useCallback(
+    (egoId: string, targetId: string, pack: LanguagePack) =>
+      client.getKinshipBetween(egoId, targetId, pack),
+    [client],
+  );
 
   const showInitialConnectionBanner =
     !workspace.isDemoMode &&
@@ -41,6 +55,11 @@ export default function App({ client = apiClient }: AppProps = {}) {
             disabled={workspace.isLoading && !workspace.isDemoMode && people.length === 0}
           />
         }
+        languagePack={workspace.languagePack}
+        anchorPersonName={anchorPersonName}
+        onChangeLanguagePack={workspace.setLanguagePack}
+        onOpenRelationshipFinder={workspace.openRelationshipFinder}
+        onClearAnchor={workspace.clearAnchor}
         onUndo={workspace.undoGraph}
         onAddPerson={workspace.startCreatePerson}
         onExportJson={workspace.exportPersonalJson}
@@ -102,6 +121,8 @@ export default function App({ client = apiClient }: AppProps = {}) {
               graph={workspace.graph}
               selectedPersonId={workspace.selectedPersonId}
               selectedUnionId={workspace.selectedUnionId}
+              anchorPersonId={workspace.anchorPersonId}
+              kinshipLabelsByPersonId={workspace.kinshipLabelsByPersonId}
               highlightedEntityIds={workspace.highlightedEntityIds}
               focusRequest={workspace.focusRequest}
               isDemoMode={workspace.isDemoMode}
@@ -118,12 +139,14 @@ export default function App({ client = apiClient }: AppProps = {}) {
           graph={workspace.graph}
           selectedPersonId={workspace.selectedPersonId}
           selectedUnionId={workspace.selectedUnionId}
+          anchorPersonId={workspace.anchorPersonId}
           isCreatingPerson={workspace.isCreatingPerson}
           isDemoMode={workspace.isDemoMode}
           isMutating={workspace.isMutating}
           errorMessage={workspace.errorMessage}
           onDismissError={workspace.dismissError}
           onCancelCreatePerson={workspace.cancelCreatePerson}
+          onSetAnchorPerson={workspace.setAnchorPerson}
           onSelectPerson={workspace.selectPerson}
           onSelectUnion={workspace.selectUnion}
           onCreatePerson={workspace.createPerson}
@@ -168,6 +191,17 @@ export default function App({ client = apiClient }: AppProps = {}) {
         importErrorDetails={workspace.importErrorDetails}
         onCloseImport={workspace.closeImportModal}
         onConfirmImport={workspace.importPersonalJson}
+      />
+
+      <RelationshipFinderModal
+        isOpen={workspace.isRelationshipFinderOpen}
+        graph={workspace.graph}
+        languagePack={workspace.languagePack}
+        initialEgoId={workspace.anchorPersonId ?? workspace.selectedPersonId ?? ""}
+        isDemoMode={workspace.isDemoMode}
+        onChangeLanguagePack={workspace.setLanguagePack}
+        onFindRelationship={handleFindRelationship}
+        onClose={workspace.closeRelationshipFinder}
       />
     </div>
   );

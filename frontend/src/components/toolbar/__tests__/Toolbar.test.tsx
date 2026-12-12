@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { WarningItem } from "../../../api/client";
 import { TopBar, WarningsBar } from "../index";
@@ -74,6 +74,127 @@ describe("TopBar", () => {
     expect(exitBtn).toBeEnabled();
     fireEvent.click(exitBtn);
     expect(onToggleDemoMode).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders language pack toggle, Relationship Finder, and Anchor pill in Personal Mode and disables them in Demo Mode", () => {
+    const onChangeLanguagePack = vi.fn();
+    const onOpenRelationshipFinder = vi.fn();
+    const onClearAnchor = vi.fn();
+    const noopAsync = vi.fn().mockResolvedValue(undefined);
+    const noop = vi.fn();
+
+    const { rerender } = render(
+      <TopBar
+        isDemoMode={false}
+        canUndo={false}
+        isMutating={false}
+        personCount={1}
+        warningCount={0}
+        languagePack="en-generic"
+        anchorPersonName="K. Murugan"
+        onChangeLanguagePack={onChangeLanguagePack}
+        onOpenRelationshipFinder={onOpenRelationshipFinder}
+        onClearAnchor={onClearAnchor}
+        onUndo={noopAsync}
+        onAddPerson={noop}
+        onExportJson={noopAsync}
+        onOpenImport={noop}
+        onToggleDemoMode={noop}
+      />,
+    );
+
+    const toggleGroup = screen.getByRole("group", {
+      name: "Kinship language pack",
+    });
+    const enBtn = within(toggleGroup).getByRole("button", { name: "English" });
+    const taBtn = within(toggleGroup).getByRole("button", {
+      name: "தமிழ் (ta-IN)",
+    });
+    expect(enBtn).toHaveAttribute("aria-pressed", "true");
+    expect(taBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(taBtn);
+    expect(onChangeLanguagePack).toHaveBeenCalledWith("ta-IN");
+
+    expect(
+      screen.getByRole("button", { name: "Relationship Finder" }),
+    ).toBeDisabled();
+
+    expect(screen.getByText("Anchor: K. Murugan")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear Anchor" }));
+    expect(onClearAnchor).toHaveBeenCalledTimes(1);
+
+    // >= 2 people enables Relationship Finder
+    rerender(
+      <TopBar
+        isDemoMode={false}
+        canUndo={false}
+        isMutating={false}
+        personCount={3}
+        warningCount={0}
+        languagePack="ta-IN"
+        anchorPersonName="K. Murugan"
+        onChangeLanguagePack={onChangeLanguagePack}
+        onOpenRelationshipFinder={onOpenRelationshipFinder}
+        onClearAnchor={onClearAnchor}
+        onUndo={noopAsync}
+        onAddPerson={noop}
+        onExportJson={noopAsync}
+        onOpenImport={noop}
+        onToggleDemoMode={noop}
+      />,
+    );
+
+    const finderBtn = screen.getByRole("button", {
+      name: "Relationship Finder",
+    });
+    expect(finderBtn).toBeEnabled();
+    fireEvent.click(finderBtn);
+    expect(onOpenRelationshipFinder).toHaveBeenCalledTimes(1);
+
+    // Demo Mode disables toggle + Relationship Finder with offline titles and hides anchor pill
+    rerender(
+      <TopBar
+        isDemoMode={true}
+        canUndo={false}
+        isMutating={false}
+        personCount={3}
+        warningCount={0}
+        languagePack="ta-IN"
+        anchorPersonName="K. Murugan"
+        onChangeLanguagePack={onChangeLanguagePack}
+        onOpenRelationshipFinder={onOpenRelationshipFinder}
+        onClearAnchor={onClearAnchor}
+        onUndo={noopAsync}
+        onAddPerson={noop}
+        onExportJson={noopAsync}
+        onOpenImport={noop}
+        onToggleDemoMode={noop}
+      />,
+    );
+
+    expect(
+      within(
+        screen.getByRole("group", { name: "Kinship language pack" }),
+      ).getByRole("button", { name: "English" }),
+    ).toBeDisabled();
+    expect(
+      within(
+        screen.getByRole("group", { name: "Kinship language pack" }),
+      ).getByRole("button", { name: "தமிழ் (ta-IN)" }),
+    ).toHaveAttribute(
+      "title",
+      "Available in Personal Mode only (Demo Mode is offline)",
+    );
+    expect(
+      screen.getByRole("button", { name: "Relationship Finder" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Relationship Finder" }),
+    ).toHaveAttribute(
+      "title",
+      "Relationship Finder is disabled in Demo Mode (read-only offline mode)",
+    );
+    expect(screen.queryByTestId("topbar-anchor-pill")).not.toBeInTheDocument();
   });
 });
 

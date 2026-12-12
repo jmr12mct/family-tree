@@ -7,6 +7,7 @@ import {
   type FamilyGraph,
   type GraphMutationResponse,
   type GraphStateResponse,
+  type KinshipFromResponse,
   type Person,
   type PersonDeleteImpactResponse,
   type Union,
@@ -118,6 +119,12 @@ function createMockApiClient(initialGraph: FamilyGraph = BASE_GRAPH) {
     updateUnion: vi.fn(),
     getUnionDeleteImpact: vi.fn(),
     deleteUnion: vi.fn(),
+    getKinshipBetween: vi.fn(),
+    getKinshipFrom: vi.fn().mockResolvedValue({
+      egoId: ALICE_ID,
+      pack: "en-generic",
+      labels: {},
+    }),
   };
   return client;
 }
@@ -855,5 +862,363 @@ describe("useWorkspace", () => {
     expect(result.current.isDemoMode).toBe(true);
     expect(result.current.errorMessage).toBeNull();
     expect(result.current.selectedPersonId).toBeNull();
+  });
+
+  it("fetches kinship labels for anchor, re-fetches on languagePack toggle, and resets cleanly on delete/merge/import without calling getKinshipFrom", async () => {
+    const mockClient = createMockApiClient(BASE_GRAPH);
+    vi.mocked(mockClient.getKinshipFrom)
+      .mockResolvedValueOnce({
+        egoId: ALICE_ID,
+        pack: "en-generic",
+        labels: {
+          [BOB_ID]: {
+            primaryLabel: "Husband",
+            romanized: null,
+            tamilScript: null,
+            englishGloss: "Husband",
+            hopCount: 1,
+            isConsanguineal: false,
+            fallbackApplied: false,
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        egoId: ALICE_ID,
+        pack: "ta-IN",
+        labels: {
+          [BOB_ID]: {
+            primaryLabel: "Kanavar / கணவர்",
+            romanized: "Kanavar",
+            tamilScript: "கணவர்",
+            englishGloss: "Husband",
+            hopCount: 1,
+            isConsanguineal: false,
+            fallbackApplied: false,
+          },
+        },
+      });
+
+    const { result } = renderHook(() => useWorkspace(mockClient));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    act(() => {
+      result.current.setAnchorPerson(ALICE_ID);
+    });
+
+    await waitFor(() => {
+      expect(result.current.kinshipLabelsByPersonId[BOB_ID]?.primaryLabel).toBe(
+        "Husband",
+      );
+    });
+    expect(mockClient.getKinshipFrom).toHaveBeenCalledWith(ALICE_ID, "en-generic");
+
+    act(() => {
+      result.current.toggleLanguagePack();
+    });
+
+    await waitFor(() => {
+      expect(result.current.languagePack).toBe("ta-IN");
+      expect(result.current.kinshipLabelsByPersonId[BOB_ID]?.primaryLabel).toBe(
+        "Kanavar / கணவர்",
+      );
+    });
+    expect(mockClient.getKinshipFrom).toHaveBeenCalledWith(ALICE_ID, "ta-IN");
+    expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(2);
+
+    // Deleting the anchored person immediately clears anchor and labels WITHOUT calling getKinshipFrom
+    vi.mocked(mockClient.getPersonDeleteImpact).mockResolvedValueOnce({
+      personId: ALICE_ID,
+      partnerUnionCount: 1,
+      childUnionCount: 0,
+      wouldPruneUnionIds: [UNION_AB_ID],
+    });
+    vi.mocked(mockClient.deletePerson).mockResolvedValueOnce(
+      makeMutationResponse({ schemaVersion: 1, people: [BOB], unions: [] }, {
+        deletedPersonIds: [ALICE_ID],
+      }, 2, true),
+    );
+
+    await act(async () => {
+      await result.current.requestDeletePerson(ALICE_ID);
+    });
+    await act(async () => {
+      await result.current.confirmDelete();
+    });
+
+    expect(result.current.anchorPersonId).toBeNull();
+    expect(result.current.kinshipLabelsByPersonId).toEqual({});
+    expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(2);
+  });
+
+  it("handles getKinshipFrom errors (404 clears anchor, non-404 surfaces error) and sequence guards stale responses", async () => {
+    const mockClient = createMockApiClient(BASE_GRAPH);
+
+    let resolveFirst!: (value: KinshipFromResponse) => void;
+    const firstPending = new Promise<KinshipFromResponse>((resolve) => {
+      resolveFirst = resolve;
+    });
+
+    vi.mocked(mockClient.getKinshipFrom)
+      .mockReturnValueOnce(firstPending)
+      .mockResolvedValueOnce({
+        egoId: ALICE_ID,
+        pack: "ta-IN",
+        labels: {
+          [BOB_ID]: {
+            primaryLabel: "Kanavar / கணவர்",
+            romanized: "Kanavar",
+            tamilScript: "கணவர்",
+            englishGloss: "Husband",
+            hopCount: 1,
+            isConsanguineal: false,
+            fallbackApplied: false,
+          },
+        },
+      });
+
+    const { result } = renderHook(() => useWorkspace(mockClient));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    act(() => {
+      result.current.setAnchorPerson(ALICE_ID);
+    });
+    await waitFor(() => expect(result.current.isKinshipLoading).toBe(true));
+
+    // Toggle language pack before first response settles
+    act(() => {
+      result.current.setLanguagePack("ta-IN");
+    });
+
+    await waitFor(() => {
+      expect(result.current.kinshipLabelsByPersonId[BOB_ID]?.primaryLabel).toBe(
+        "Kanavar / கணவர்",
+      );
+    });
+
+    // Late resolution of first request must not overwrite ta-IN labels
+    await act(async () => {
+      resolveFirst({
+        egoId: ALICE_ID,
+        pack: "en-generic",
+        labels: {
+          [BOB_ID]: {
+            primaryLabel: "Stale Husband",
+            romanized: null,
+            tamilScript: null,
+            englishGloss: "Husband",
+            hopCount: 1,
+            isConsanguineal: false,
+            fallbackApplied: false,
+          },
+        },
+      });
+    });
+    expect(result.current.kinshipLabelsByPersonId[BOB_ID]?.primaryLabel).toBe(
+      "Kanavar / கணவர்",
+    );
+
+    // Non-404 error clears stale labels and surfaces errorMessage while keeping anchor
+    vi.mocked(mockClient.getKinshipFrom).mockRejectedValueOnce(
+      new ApiClientError("Kinship solver temporarily failed.", {
+        status: 500,
+        code: "ERR_INTERNAL_ERROR",
+      }),
+    );
+    act(() => {
+      result.current.setLanguagePack("en-generic");
+    });
+    await waitFor(() => {
+      expect(result.current.errorMessage).toBe("Kinship solver temporarily failed.");
+    });
+    expect(result.current.kinshipLabelsByPersonId).toEqual({});
+    expect(result.current.isKinshipLoading).toBe(false);
+    expect(result.current.anchorPersonId).toBe(ALICE_ID);
+
+    // 404 ERR_NOT_FOUND clears anchorPersonId as well
+    vi.mocked(mockClient.getKinshipFrom).mockRejectedValueOnce(
+      new ApiClientError("Person not found.", {
+        status: 404,
+        code: "ERR_NOT_FOUND",
+      }),
+    );
+    act(() => {
+      result.current.setLanguagePack("ta-IN");
+    });
+    await waitFor(() => {
+      expect(result.current.anchorPersonId).toBeNull();
+    });
+    expect(result.current.kinshipLabelsByPersonId).toEqual({});
+  });
+
+  it("enforces Demo Mode isolation for anchor, relationship finder, and zero kinship API calls", async () => {
+    const mockClient = createMockApiClient(BASE_GRAPH);
+    vi.mocked(mockClient.getKinshipFrom).mockResolvedValueOnce({
+      egoId: ALICE_ID,
+      pack: "en-generic",
+      labels: {
+        [BOB_ID]: {
+          primaryLabel: "Husband",
+          romanized: null,
+          tamilScript: null,
+          englishGloss: "Husband",
+          hopCount: 1,
+          isConsanguineal: false,
+          fallbackApplied: false,
+        },
+      },
+    });
+
+    const { result } = renderHook(() => useWorkspace(mockClient));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    act(() => {
+      result.current.setAnchorPerson(ALICE_ID);
+      result.current.openRelationshipFinder();
+    });
+    await waitFor(() => {
+      expect(result.current.kinshipLabelsByPersonId[BOB_ID]?.primaryLabel).toBe(
+        "Husband",
+      );
+    });
+    expect(result.current.isRelationshipFinderOpen).toBe(true);
+
+    // Entering Demo Mode resets anchor, labels, and Relationship Finder
+    act(() => {
+      result.current.enterDemoMode("tamil");
+    });
+    expect(result.current.anchorPersonId).toBeNull();
+    expect(result.current.kinshipLabelsByPersonId).toEqual({});
+    expect(result.current.isRelationshipFinderOpen).toBe(false);
+
+    // Calling setAnchorPerson / openRelationshipFinder in Demo Mode is a no-op
+    act(() => {
+      result.current.setAnchorPerson(ALICE_ID);
+      result.current.openRelationshipFinder();
+    });
+    expect(result.current.anchorPersonId).toBeNull();
+    expect(result.current.isRelationshipFinderOpen).toBe(false);
+    expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(1);
+    expect(mockClient.getKinshipBetween).not.toHaveBeenCalled();
+
+    // Exiting Demo Mode leaves anchor & finder reset
+    act(() => {
+      result.current.exitDemoMode();
+    });
+    expect(result.current.anchorPersonId).toBeNull();
+    expect(result.current.kinshipLabelsByPersonId).toEqual({});
+    expect(result.current.isRelationshipFinderOpen).toBe(false);
+  });
+
+  it("clears anchorPersonId and kinshipLabelsByPersonId synchronously on every render commit when anchor disappears via delete, merge, undo, or import", async () => {
+    const graphWithCarol: FamilyGraph = {
+      schemaVersion: 1,
+      people: [ALICE, BOB, CAROL],
+      unions: BASE_GRAPH.unions,
+    };
+    const mockClient = createMockApiClient(graphWithCarol);
+    vi.mocked(mockClient.getKinshipFrom).mockResolvedValue({
+      egoId: CAROL_ID,
+      pack: "en-generic",
+      labels: {
+        [BOB_ID]: {
+          primaryLabel: "Relative",
+          romanized: null,
+          tamilScript: null,
+          englishGloss: "Relative",
+          hopCount: 2,
+          isConsanguineal: true,
+          fallbackApplied: true,
+        },
+      },
+    });
+
+    const renderedCommits: Array<{
+      anchorPersonId: string | null;
+      labelCount: number;
+      hasAnchorInGraph: boolean;
+    }> = [];
+
+    const { result } = renderHook(() => {
+      const ws = useWorkspace(mockClient);
+      renderedCommits.push({
+        anchorPersonId: ws.anchorPersonId,
+        labelCount: Object.keys(ws.kinshipLabelsByPersonId).length,
+        hasAnchorInGraph:
+          ws.anchorPersonId === null ||
+          (ws.graph.people ?? []).some((p) => p.id === ws.anchorPersonId),
+      });
+      return ws;
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    // 1. Anchor on Carol, then merge Carol -> Alice (removes Carol)
+    act(() => {
+      result.current.setAnchorPerson(CAROL_ID);
+    });
+    await waitFor(() => {
+      expect(result.current.kinshipLabelsByPersonId[BOB_ID]).toBeDefined();
+    });
+
+    vi.mocked(mockClient.mergePeople).mockResolvedValueOnce(
+      makeMutationResponse(
+        BASE_GRAPH,
+        { deletedPersonIds: [CAROL_ID], updatedPersonIds: [ALICE_ID] },
+        2,
+        true,
+      ),
+    );
+    await act(async () => {
+      await result.current.confirmMerge({
+        sourceId: CAROL_ID,
+        targetId: ALICE_ID,
+      });
+    });
+    expect(result.current.anchorPersonId).toBeNull();
+    expect(result.current.kinshipLabelsByPersonId).toEqual({});
+
+    // 2. Anchor on Alice, then undo back to graph without Alice
+    act(() => {
+      result.current.setAnchorPerson(ALICE_ID);
+    });
+    await waitFor(() => {
+      expect(result.current.kinshipLabelsByPersonId[BOB_ID]).toBeDefined();
+    });
+    vi.mocked(mockClient.undoGraph).mockResolvedValueOnce(
+      makeMutationResponse(
+        { schemaVersion: 1, people: [BOB], unions: [] },
+        {},
+        1,
+        false,
+      ),
+    );
+    await act(async () => {
+      await result.current.undoGraph();
+    });
+    expect(result.current.anchorPersonId).toBeNull();
+    expect(result.current.kinshipLabelsByPersonId).toEqual({});
+
+    // 3. Anchor on Bob, then import SIMPLE_DEMO_GRAPH (does not contain Bob)
+    act(() => {
+      result.current.setAnchorPerson(BOB_ID);
+    });
+    await waitFor(() => {
+      expect(result.current.kinshipLabelsByPersonId[BOB_ID]).toBeDefined();
+    });
+    vi.mocked(mockClient.importGraph).mockResolvedValueOnce(
+      makeMutationResponse(SIMPLE_DEMO_GRAPH, {}, 3, true),
+    );
+    await act(async () => {
+      await result.current.importPersonalJson(SIMPLE_DEMO_GRAPH);
+    });
+    expect(result.current.anchorPersonId).toBeNull();
+    expect(result.current.kinshipLabelsByPersonId).toEqual({});
+
+    // Every single commit must maintain both invariants with zero 1-frame stale flash
+    for (const commit of renderedCommits) {
+      expect(commit.hasAnchorInGraph).toBe(true);
+      if (commit.anchorPersonId === null) {
+        expect(commit.labelCount).toBe(0);
+      }
+    }
   });
 });

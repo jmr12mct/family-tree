@@ -1,4 +1,4 @@
-import type { Person } from "../../api/client";
+import type { KinshipAnchorLabel, Person } from "../../api/client";
 import { LAYOUT_CONSTANTS, type LayoutNode } from "../../layout/types";
 
 export interface PlaceholderCardProps {
@@ -6,6 +6,8 @@ export interface PlaceholderCardProps {
   person: Person;
   isSelected: boolean;
   isHighlighted: boolean;
+  isAnchor?: boolean;
+  kinshipLabel?: KinshipAnchorLabel | null;
   onSelect: (personId: string) => void;
 }
 
@@ -14,12 +16,15 @@ export function PlaceholderCard({
   person,
   isSelected,
   isHighlighted,
+  isAnchor = false,
+  kinshipLabel = null,
   onSelect,
 }: PlaceholderCardProps) {
   const classNames = [
     "placeholder-card-btn",
     isSelected ? "is-selected" : "",
     isHighlighted ? "is-highlighted" : "",
+    isAnchor ? "is-anchor" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -46,7 +51,25 @@ export function PlaceholderCard({
         <span className="placeholder-card-name" title={person.displayName}>
           {person.displayName}
         </span>
-        <span className="placeholder-card-tag">Placeholder</span>
+        <div className="placeholder-card-meta">
+          <span className="placeholder-card-tag">Placeholder</span>
+          {isAnchor ? (
+            <span
+              className="kinship-badge kinship-badge-anchor"
+              data-testid={`kinship-badge-${person.id}`}
+            >
+              Anchor
+            </span>
+          ) : kinshipLabel ? (
+            <span
+              className="kinship-badge"
+              data-testid={`kinship-badge-${person.id}`}
+              title={`${kinshipLabel.primaryLabel} — ${kinshipLabel.englishGloss}`}
+            >
+              {kinshipLabel.primaryLabel}
+            </span>
+          ) : null}
+        </div>
       </button>
     </foreignObject>
   );

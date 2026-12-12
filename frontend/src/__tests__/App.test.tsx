@@ -118,6 +118,12 @@ function createMockApiClient(
     updateUnion: vi.fn(),
     getUnionDeleteImpact: vi.fn(),
     deleteUnion: vi.fn(),
+    getKinshipBetween: vi.fn(),
+    getKinshipFrom: vi.fn().mockResolvedValue({
+      egoId: ALICE_ID,
+      pack: "en-generic",
+      labels: {},
+    }),
   };
 }
 
@@ -220,6 +226,8 @@ describe("App black-box integration", () => {
     expect(mockClient.exportGraph).not.toHaveBeenCalled();
     expect(mockClient.importGraph).not.toHaveBeenCalled();
     expect(mockClient.undoGraph).not.toHaveBeenCalled();
+    expect(mockClient.getKinshipFrom).not.toHaveBeenCalled();
+    expect(mockClient.getKinshipBetween).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -564,5 +572,161 @@ describe("App black-box integration", () => {
       expect(mockClient.undoGraph).toHaveBeenCalledTimes(1);
       expect(screen.getByText("2 people")).toBeInTheDocument();
     });
+  });
+
+  it("wires Canvas Anchor, bilingual ta-IN badges, delete fallback, Relationship Finder, and Demo Mode kinship isolation", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const mockClient = createMockApiClient(BASE_GRAPH);
+    vi.mocked(mockClient.getKinshipFrom)
+      .mockResolvedValueOnce({
+        egoId: ALICE_ID,
+        pack: "en-generic",
+        labels: {
+          [BOB_ID]: {
+            primaryLabel: "Husband",
+            romanized: null,
+            tamilScript: null,
+            englishGloss: "Husband",
+            hopCount: 1,
+            isConsanguineal: false,
+            fallbackApplied: false,
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        egoId: ALICE_ID,
+        pack: "ta-IN",
+        labels: {
+          [BOB_ID]: {
+            primaryLabel: "Kanavar / கணவர்",
+            romanized: "Kanavar",
+            tamilScript: "கணவர்",
+            englishGloss: "Husband",
+            hopCount: 1,
+            isConsanguineal: false,
+            fallbackApplied: false,
+          },
+        },
+      });
+    vi.mocked(mockClient.getKinshipBetween).mockResolvedValueOnce({
+      egoId: ALICE_ID,
+      targetId: BOB_ID,
+      pack: "ta-IN",
+      primary: {
+        primaryLabel: "Kanavar / கணவர்",
+        romanized: "Kanavar",
+        tamilScript: "கணவர்",
+        englishGloss: "Husband",
+        hopCount: 1,
+        affinalHopCount: 1,
+        isConsanguineal: false,
+        fallbackApplied: false,
+        hops: [],
+      },
+      secondary: [],
+      message: null,
+    });
+
+    render(<App client={mockClient} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId(`person-card-${ALICE_ID}`)).toBeInTheDocument();
+    });
+
+    // Anchor on Alice from Inspector
+    fireEvent.click(screen.getByTestId(`person-card-${ALICE_ID}`));
+    fireEvent.click(screen.getByRole("button", { name: "Set as Anchor" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId(`kinship-badge-${ALICE_ID}`)).toHaveTextContent(
+        "Anchor",
+      );
+      expect(screen.getByTestId(`kinship-badge-${BOB_ID}`)).toHaveTextContent(
+        "Husband",
+      );
+    });
+    expect(screen.getByText("Anchor: Alice")).toBeInTheDocument();
+
+    // Toggle to ta-IN in TopBar
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: "Kinship language pack" }),
+      ).getByRole("button", { name: "தமிழ் (ta-IN)" }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId(`kinship-badge-${BOB_ID}`)).toHaveTextContent(
+        "Kanavar / கணவர்",
+      );
+    });
+
+    // Open Relationship Finder (pre-populated with Alice as Ego)
+    fireEvent.click(
+      screen.getByRole("button", { name: "Relationship Finder" }),
+    );
+    const rfDialog = screen.getByRole("dialog", { name: "Relationship Finder" });
+    expect(within(rfDialog).getByLabelText("Person A (Ego)")).toHaveValue(
+      ALICE_ID,
+    );
+    fireEvent.change(within(rfDialog).getByLabelText("Person B (Target)"), {
+      target: { value: BOB_ID },
+    });
+    await waitFor(() => {
+      expect(
+        within(rfDialog).getByTestId("relationship-finder-results"),
+      ).toHaveTextContent("Kanavar / கணவர்");
+    });
+    fireEvent.click(within(rfDialog).getByRole("button", { name: "Close" }));
+
+    // Delete anchored Alice -> anchor clears cleanly with zero extra getKinshipFrom calls
+    vi.mocked(mockClient.getPersonDeleteImpact).mockResolvedValueOnce({
+      personId: ALICE_ID,
+      partnerUnionCount: 1,
+      childUnionCount: 0,
+      wouldPruneUnionIds: [UNION_AB_ID],
+    });
+    vi.mocked(mockClient.deletePerson).mockResolvedValueOnce(
+      makeMutationResponse({ schemaVersion: 1, people: [BOB], unions: [] }, {
+        deletedPersonIds: [ALICE_ID],
+        prunedUnionIds: [UNION_AB_ID],
+      }, 2, true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete Person" }));
+    const deleteDialog = await screen.findByRole("dialog", {
+      name: "Delete Person",
+    });
+    await waitFor(() => {
+      expect(
+        within(deleteDialog).getByRole("button", {
+          name: "Confirm Delete Person",
+        }),
+      ).toBeEnabled();
+    });
+    fireEvent.click(
+      within(deleteDialog).getByRole("button", { name: "Confirm Delete Person" }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId(`person-card-${ALICE_ID}`),
+      ).not.toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("topbar-anchor-pill")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId(`kinship-badge-${BOB_ID}`),
+    ).not.toBeInTheDocument();
+    expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(2);
+
+    // Enter Demo Mode -> all M2 kinship controls disabled, zero kinship calls
+    fireEvent.click(screen.getByRole("button", { name: "Demo Mode" }));
+    expect(
+      screen.getByRole("button", { name: "Relationship Finder" }),
+    ).toBeDisabled();
+    expect(
+      within(
+        screen.getByRole("group", { name: "Kinship language pack" }),
+      ).getByRole("button", { name: "தமிழ் (ta-IN)" }),
+    ).toBeDisabled();
+    expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(2);
+    expect(mockClient.getKinshipBetween).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

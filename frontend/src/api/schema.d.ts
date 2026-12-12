@@ -89,6 +89,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kinship/between": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Kinship Between */
+        get: operations["get_kinship_between_api_kinship_between_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kinship/from/{egoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Kinship From */
+        get: operations["get_kinship_from_api_kinship_from__egoId__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/people": {
         parameters: {
             query?: never;
@@ -309,6 +343,112 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /** KinshipAnchorLabel */
+        KinshipAnchorLabel: {
+            /** Englishgloss */
+            englishGloss: string;
+            /** Fallbackapplied */
+            fallbackApplied: boolean;
+            /** Hopcount */
+            hopCount: number;
+            /** Isconsanguineal */
+            isConsanguineal: boolean;
+            /** Primarylabel */
+            primaryLabel: string;
+            /** Romanized */
+            romanized?: string | null;
+            /** Tamilscript */
+            tamilScript?: string | null;
+        };
+        /** KinshipBetweenResponse */
+        KinshipBetweenResponse: {
+            /**
+             * Egoid
+             * Format: uuid
+             */
+            egoId: string;
+            /** Message */
+            message?: string | null;
+            /**
+             * Pack
+             * @enum {string}
+             */
+            pack: "en-generic" | "ta-IN";
+            primary?: components["schemas"]["KinshipPathSummary"] | null;
+            /** Secondary */
+            secondary?: components["schemas"]["KinshipPathSummary"][];
+            /**
+             * Targetid
+             * Format: uuid
+             */
+            targetId: string;
+        };
+        /** KinshipFromResponse */
+        KinshipFromResponse: {
+            /**
+             * Egoid
+             * Format: uuid
+             */
+            egoId: string;
+            /** Labels */
+            labels?: {
+                [key: string]: components["schemas"]["KinshipAnchorLabel"];
+            };
+            /**
+             * Pack
+             * @enum {string}
+             */
+            pack: "en-generic" | "ta-IN";
+        };
+        /** KinshipHop */
+        KinshipHop: {
+            /**
+             * Edgetype
+             * @enum {string}
+             */
+            edgeType: "up" | "down" | "sibling" | "spouse";
+            /**
+             * Nodeid
+             * Format: uuid
+             */
+            nodeId: string;
+            /**
+             * Seniority
+             * @default unknown
+             * @enum {string}
+             */
+            seniority: "elder" | "younger" | "unknown";
+            /** Siblingkind */
+            siblingKind?: ("full" | "half") | null;
+            /**
+             * Targetgender
+             * @enum {string}
+             */
+            targetGender: "male" | "female" | "non_binary" | "unknown";
+            /** Unionstatus */
+            unionStatus?: ("active" | "divorced" | "widowed" | "unknown") | null;
+        };
+        /** KinshipPathSummary */
+        KinshipPathSummary: {
+            /** Affinalhopcount */
+            affinalHopCount: number;
+            /** Englishgloss */
+            englishGloss: string;
+            /** Fallbackapplied */
+            fallbackApplied: boolean;
+            /** Hopcount */
+            hopCount: number;
+            /** Hops */
+            hops: components["schemas"]["KinshipHop"][];
+            /** Isconsanguineal */
+            isConsanguineal: boolean;
+            /** Primarylabel */
+            primaryLabel: string;
+            /** Romanized */
+            romanized?: string | null;
+            /** Tamilscript */
+            tamilScript?: string | null;
         };
         /** MergeFieldOverrides */
         MergeFieldOverrides: {
@@ -758,6 +898,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    get_kinship_between_api_kinship_between_get: {
+        parameters: {
+            query: {
+                egoId: string;
+                targetId: string;
+                pack?: "en-generic" | "ta-IN";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KinshipBetweenResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_kinship_from_api_kinship_from__egoId__get: {
+        parameters: {
+            query?: {
+                pack?: "en-generic" | "ta-IN";
+            };
+            header?: never;
+            path: {
+                egoId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KinshipFromResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
