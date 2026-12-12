@@ -71,6 +71,124 @@
         "title": "AffectedEntities",
         "type": "object"
       },
+      "AmbiguityCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "englishLabel": {
+            "title": "Englishlabel",
+            "type": "string"
+          },
+          "patternKey": {
+            "title": "Patternkey",
+            "type": "string"
+          },
+          "seniority": {
+            "enum": [
+              "elder",
+              "younger",
+              "unknown"
+            ],
+            "title": "Seniority",
+            "type": "string"
+          },
+          "side": {
+            "title": "Side",
+            "type": "string"
+          },
+          "taLabel": {
+            "title": "Talabel",
+            "type": "string"
+          },
+          "targetGender": {
+            "enum": [
+              "male",
+              "female",
+              "non_binary",
+              "unknown"
+            ],
+            "title": "Targetgender",
+            "type": "string"
+          }
+        },
+        "required": [
+          "patternKey",
+          "englishLabel",
+          "taLabel",
+          "side",
+          "seniority",
+          "targetGender"
+        ],
+        "title": "AmbiguityCandidate",
+        "type": "object"
+      },
+      "AmbiguityItem": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/AmbiguityCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "claimId": {
+            "title": "Claimid",
+            "type": "string"
+          },
+          "isSkipped": {
+            "default": false,
+            "title": "Isskipped",
+            "type": "boolean"
+          },
+          "objectName": {
+            "title": "Objectname",
+            "type": "string"
+          },
+          "objectRef": {
+            "title": "Objectref",
+            "type": "string"
+          },
+          "relationTerm": {
+            "title": "Relationterm",
+            "type": "string"
+          },
+          "resolved": {
+            "title": "Resolved",
+            "type": "boolean"
+          },
+          "selectedPatternKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selectedpatternkey"
+          },
+          "subjectName": {
+            "title": "Subjectname",
+            "type": "string"
+          },
+          "subjectRef": {
+            "title": "Subjectref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "claimId",
+          "relationTerm",
+          "subjectRef",
+          "subjectName",
+          "objectRef",
+          "objectName",
+          "candidates",
+          "resolved"
+        ],
+        "title": "AmbiguityItem",
+        "type": "object"
+      },
       "ErrorBody": {
         "properties": {
           "code": {
@@ -99,7 +217,13 @@
               "ERR_PAYLOAD_TOO_LARGE",
               "ERR_UNSUPPORTED_MEDIA_TYPE",
               "ERR_FORBIDDEN_ORIGIN",
-              "ERR_INTERNAL_ERROR"
+              "ERR_INTERNAL_ERROR",
+              "ERR_LOOPBACK_VIOLATION",
+              "ERR_OLLAMA_UNAVAILABLE",
+              "ERR_LLM_SCHEMA_FAILED",
+              "ERR_INGESTION_BUSY",
+              "ERR_STALE_SNAPSHOT",
+              "ERR_UNRESOLVED_AMBIGUITIES"
             ],
             "title": "Code",
             "type": "string"
@@ -173,6 +297,345 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "ExtractedClaim": {
+        "additionalProperties": false,
+        "properties": {
+          "birthOrderIndex": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birthorderindex"
+          },
+          "claimId": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Claimid",
+            "type": "string"
+          },
+          "claimKind": {
+            "enum": [
+              "direct",
+              "kinship_term"
+            ],
+            "title": "Claimkind",
+            "type": "string"
+          },
+          "directRelation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "parent_of",
+                  "spouse_of",
+                  "sibling_of"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directrelation"
+          },
+          "objectRef": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Objectref",
+            "type": "string"
+          },
+          "relationTerm": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relationterm"
+          },
+          "seniorityHint": {
+            "default": "unknown",
+            "enum": [
+              "elder",
+              "younger",
+              "unknown"
+            ],
+            "title": "Seniorityhint",
+            "type": "string"
+          },
+          "sideHint": {
+            "default": "unknown",
+            "enum": [
+              "paternal",
+              "maternal",
+              "unknown"
+            ],
+            "title": "Sidehint",
+            "type": "string"
+          },
+          "subjectRef": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Subjectref",
+            "type": "string"
+          },
+          "unionStatus": {
+            "default": "unknown",
+            "enum": [
+              "active",
+              "divorced",
+              "widowed",
+              "unknown"
+            ],
+            "title": "Unionstatus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "claimId",
+          "subjectRef",
+          "objectRef",
+          "claimKind"
+        ],
+        "title": "ExtractedClaim",
+        "type": "object"
+      },
+      "ExtractedPerson": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Aliases",
+            "type": "array"
+          },
+          "birthCirca": {
+            "default": false,
+            "title": "Birthcirca",
+            "type": "boolean"
+          },
+          "birthDateNote": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birthdatenote"
+          },
+          "birthDay": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birthday"
+          },
+          "birthMonth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birthmonth"
+          },
+          "birthYear": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birthyear"
+          },
+          "deathCirca": {
+            "default": false,
+            "title": "Deathcirca",
+            "type": "boolean"
+          },
+          "deathDateNote": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deathdatenote"
+          },
+          "deathDay": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deathday"
+          },
+          "deathMonth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deathmonth"
+          },
+          "deathYear": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deathyear"
+          },
+          "displayName": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Displayname",
+            "type": "string"
+          },
+          "gender": {
+            "default": "unknown",
+            "enum": [
+              "male",
+              "female",
+              "non_binary",
+              "unknown"
+            ],
+            "title": "Gender",
+            "type": "string"
+          },
+          "isLiving": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isliving"
+          },
+          "isPlaceholderHint": {
+            "default": false,
+            "title": "Isplaceholderhint",
+            "type": "boolean"
+          },
+          "nativePlace": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nativeplace"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "tempId": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Tempid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tempId",
+          "displayName"
+        ],
+        "title": "ExtractedPerson",
+        "type": "object"
+      },
+      "ExtractionMetricsSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "completionTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completiontokens"
+          },
+          "latencyMs": {
+            "title": "Latencyms",
+            "type": "number"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "promptTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompttokens"
+          },
+          "retryTriggered": {
+            "title": "Retrytriggered",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model",
+          "latencyMs",
+          "retryTriggered"
+        ],
+        "title": "ExtractionMetricsSummary",
+        "type": "object"
+      },
       "FamilyGraph": {
         "additionalProperties": false,
         "properties": {
@@ -198,6 +661,99 @@
           }
         },
         "title": "FamilyGraph",
+        "type": "object"
+      },
+      "FieldOverwriteItem": {
+        "additionalProperties": false,
+        "properties": {
+          "existingValue": {
+            "title": "Existingvalue",
+            "type": "string"
+          },
+          "field": {
+            "enum": [
+              "displayName",
+              "gender",
+              "birthDate",
+              "deathDate",
+              "isLiving",
+              "nativePlace",
+              "notes"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "personDisplayName": {
+            "title": "Persondisplayname",
+            "type": "string"
+          },
+          "personId": {
+            "format": "uuid",
+            "title": "Personid",
+            "type": "string"
+          },
+          "proposedValue": {
+            "title": "Proposedvalue",
+            "type": "string"
+          },
+          "tempId": {
+            "title": "Tempid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "personId",
+          "personDisplayName",
+          "tempId",
+          "field",
+          "existingValue",
+          "proposedValue"
+        ],
+        "title": "FieldOverwriteItem",
+        "type": "object"
+      },
+      "FuzzyMatchCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "candidateDisplayName": {
+            "title": "Candidatedisplayname",
+            "type": "string"
+          },
+          "candidatePersonId": {
+            "format": "uuid",
+            "title": "Candidatepersonid",
+            "type": "string"
+          },
+          "extractedName": {
+            "title": "Extractedname",
+            "type": "string"
+          },
+          "matchedVia": {
+            "enum": [
+              "displayName",
+              "alias"
+            ],
+            "title": "Matchedvia",
+            "type": "string"
+          },
+          "similarity": {
+            "title": "Similarity",
+            "type": "number"
+          },
+          "tempId": {
+            "title": "Tempid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tempId",
+          "extractedName",
+          "candidatePersonId",
+          "candidateDisplayName",
+          "similarity",
+          "matchedVia"
+        ],
+        "title": "FuzzyMatchCandidate",
         "type": "object"
       },
       "GraphMutationResponse": {
@@ -298,6 +854,240 @@
           "schemaVersion"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "IngestionApplyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "baseSnapshotId": {
+            "minimum": 0.0,
+            "title": "Basesnapshotid",
+            "type": "integer"
+          },
+          "extraction": {
+            "$ref": "#/components/schemas/Stage1Extraction"
+          },
+          "resolutions": {
+            "$ref": "#/components/schemas/UserResolutions"
+          }
+        },
+        "required": [
+          "baseSnapshotId",
+          "extraction"
+        ],
+        "title": "IngestionApplyRequest",
+        "type": "object"
+      },
+      "IngestionExtractRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "anchorPersonId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchorpersonid"
+          },
+          "noteText": {
+            "title": "Notetext",
+            "type": "string"
+          }
+        },
+        "required": [
+          "noteText"
+        ],
+        "title": "IngestionExtractRequest",
+        "type": "object"
+      },
+      "IngestionRecompileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "baseSnapshotId": {
+            "minimum": 0.0,
+            "title": "Basesnapshotid",
+            "type": "integer"
+          },
+          "extraction": {
+            "$ref": "#/components/schemas/Stage1Extraction"
+          },
+          "resolutions": {
+            "$ref": "#/components/schemas/UserResolutions"
+          }
+        },
+        "required": [
+          "baseSnapshotId",
+          "extraction"
+        ],
+        "title": "IngestionRecompileRequest",
+        "type": "object"
+      },
+      "IngestionRejectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguityCount": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Ambiguitycount",
+            "type": "integer"
+          },
+          "claimedCount": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Claimedcount",
+            "type": "integer"
+          },
+          "quarantinedCount": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Quarantinedcount",
+            "type": "integer"
+          }
+        },
+        "title": "IngestionRejectRequest",
+        "type": "object"
+      },
+      "IngestionRejectResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "recorded": {
+            "title": "Recorded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "recorded"
+        ],
+        "title": "IngestionRejectResponse",
+        "type": "object"
+      },
+      "IngestionStatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "guidance": {
+            "title": "Guidance",
+            "type": "string"
+          },
+          "modelAvailable": {
+            "title": "Modelavailable",
+            "type": "boolean"
+          },
+          "modelConfigured": {
+            "title": "Modelconfigured",
+            "type": "string"
+          },
+          "modelLoaded": {
+            "title": "Modelloaded",
+            "type": "boolean"
+          },
+          "ollamaReachable": {
+            "title": "Ollamareachable",
+            "type": "boolean"
+          },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizebytes"
+          },
+          "sizeVramBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizevrambytes"
+          },
+          "vramFullyResident": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vramfullyresident"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningItem"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ollamaReachable",
+          "modelConfigured",
+          "modelAvailable",
+          "modelLoaded",
+          "guidance"
+        ],
+        "title": "IngestionStatusResponse",
+        "type": "object"
+      },
+      "InitialConflictItem": {
+        "additionalProperties": false,
+        "properties": {
+          "existingDisplayName": {
+            "title": "Existingdisplayname",
+            "type": "string"
+          },
+          "existingInitials": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Existinginitials",
+            "type": "array"
+          },
+          "existingPersonId": {
+            "format": "uuid",
+            "title": "Existingpersonid",
+            "type": "string"
+          },
+          "extractedInitials": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extractedinitials",
+            "type": "array"
+          },
+          "extractedName": {
+            "title": "Extractedname",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "tempId": {
+            "title": "Tempid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tempId",
+          "extractedName",
+          "existingPersonId",
+          "existingDisplayName",
+          "extractedInitials",
+          "existingInitials",
+          "reason"
+        ],
+        "title": "InitialConflictItem",
         "type": "object"
       },
       "KinshipAnchorLabel": {
@@ -1123,6 +1913,357 @@
         "title": "PersonUpdate",
         "type": "object"
       },
+      "ProposalDiffSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "newPeopleCount": {
+            "title": "Newpeoplecount",
+            "type": "integer"
+          },
+          "newUnionsCount": {
+            "title": "Newunionscount",
+            "type": "integer"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedPersonSummary"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "reusedPlaceholderCount": {
+            "title": "Reusedplaceholdercount",
+            "type": "integer"
+          },
+          "unions": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedUnionSummary"
+            },
+            "title": "Unions",
+            "type": "array"
+          },
+          "updatedPeopleCount": {
+            "title": "Updatedpeoplecount",
+            "type": "integer"
+          },
+          "updatedUnionsCount": {
+            "title": "Updatedunionscount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "newPeopleCount",
+          "updatedPeopleCount",
+          "reusedPlaceholderCount",
+          "newUnionsCount",
+          "updatedUnionsCount",
+          "people",
+          "unions"
+        ],
+        "title": "ProposalDiffSummary",
+        "type": "object"
+      },
+      "ProposalResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguities": {
+            "items": {
+              "$ref": "#/components/schemas/AmbiguityItem"
+            },
+            "title": "Ambiguities",
+            "type": "array"
+          },
+          "anchorPersonId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchorpersonid"
+          },
+          "baseSnapshotId": {
+            "title": "Basesnapshotid",
+            "type": "integer"
+          },
+          "diff": {
+            "$ref": "#/components/schemas/ProposalDiffSummary"
+          },
+          "extraction": {
+            "$ref": "#/components/schemas/Stage1Extraction"
+          },
+          "fieldOverwrites": {
+            "items": {
+              "$ref": "#/components/schemas/FieldOverwriteItem"
+            },
+            "title": "Fieldoverwrites",
+            "type": "array"
+          },
+          "fuzzyMatches": {
+            "items": {
+              "$ref": "#/components/schemas/FuzzyMatchCandidate"
+            },
+            "title": "Fuzzymatches",
+            "type": "array"
+          },
+          "initialConflicts": {
+            "items": {
+              "$ref": "#/components/schemas/InitialConflictItem"
+            },
+            "title": "Initialconflicts",
+            "type": "array"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtractionMetricsSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposedGraph": {
+            "$ref": "#/components/schemas/FamilyGraph"
+          },
+          "quarantinedClaims": {
+            "items": {
+              "$ref": "#/components/schemas/QuarantinedClaimItem"
+            },
+            "title": "Quarantinedclaims",
+            "type": "array"
+          },
+          "unresolvedAmbiguityCount": {
+            "title": "Unresolvedambiguitycount",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningItem"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "baseSnapshotId",
+          "extraction",
+          "ambiguities",
+          "unresolvedAmbiguityCount",
+          "fuzzyMatches",
+          "initialConflicts",
+          "fieldOverwrites",
+          "quarantinedClaims",
+          "warnings",
+          "diff",
+          "proposedGraph"
+        ],
+        "title": "ProposalResponse",
+        "type": "object"
+      },
+      "ProposedPersonSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "reuse_placeholder",
+              "anchor"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "gender": {
+            "enum": [
+              "male",
+              "female",
+              "non_binary",
+              "unknown"
+            ],
+            "title": "Gender",
+            "type": "string"
+          },
+          "isPlaceholder": {
+            "title": "Isplaceholder",
+            "type": "boolean"
+          },
+          "personId": {
+            "format": "uuid",
+            "title": "Personid",
+            "type": "string"
+          },
+          "tempId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tempid"
+          }
+        },
+        "required": [
+          "personId",
+          "displayName",
+          "gender",
+          "isPlaceholder",
+          "action"
+        ],
+        "title": "ProposedPersonSummary",
+        "type": "object"
+      },
+      "ProposedUnionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "childIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Childids",
+            "type": "array"
+          },
+          "childNames": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Childnames",
+            "type": "array"
+          },
+          "partnerIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Partnerids",
+            "type": "array"
+          },
+          "partnerNames": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Partnernames",
+            "type": "array"
+          },
+          "unionId": {
+            "format": "uuid",
+            "title": "Unionid",
+            "type": "string"
+          },
+          "unionStatus": {
+            "enum": [
+              "active",
+              "divorced",
+              "widowed",
+              "unknown"
+            ],
+            "title": "Unionstatus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unionId",
+          "partnerIds",
+          "partnerNames",
+          "childIds",
+          "childNames",
+          "unionStatus",
+          "action"
+        ],
+        "title": "ProposedUnionSummary",
+        "type": "object"
+      },
+      "QuarantinedClaimItem": {
+        "additionalProperties": false,
+        "properties": {
+          "claimId": {
+            "title": "Claimid",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reasonCode": {
+            "title": "Reasoncode",
+            "type": "string"
+          },
+          "warningCode": {
+            "enum": [
+              "WARN_BIRTH_ORDER_DATE_CONFLICT",
+              "WARN_PARALLEL_COUSIN_UNION",
+              "WARN_AUNT_NEPHEW_UNION",
+              "WARN_UNION_PRUNED",
+              "WARN_MERGE_FIELD_CONFLICT",
+              "WARN_VRAM_OFFLOAD",
+              "WARN_UNMAPPED_KINSHIP_TERM",
+              "WARN_INITIAL_CONFLICT",
+              "WARN_FUZZY_MATCH_CANDIDATE",
+              "WARN_FIELD_OVERWRITE",
+              "WARN_CLAIM_QUARANTINED"
+            ],
+            "title": "Warningcode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "claimId",
+          "reasonCode",
+          "reason",
+          "warningCode"
+        ],
+        "title": "QuarantinedClaimItem",
+        "type": "object"
+      },
+      "Stage1Extraction": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguityNotes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Ambiguitynotes",
+            "type": "array"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractedClaim"
+            },
+            "maxItems": 60,
+            "title": "Claims",
+            "type": "array"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractedPerson"
+            },
+            "maxItems": 40,
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "title": "Stage1Extraction",
+        "type": "object"
+      },
       "UndoRequest": {
         "additionalProperties": false,
         "properties": {},
@@ -1444,6 +2585,47 @@
         "title": "UnionUpdate",
         "type": "object"
       },
+      "UserResolutions": {
+        "additionalProperties": false,
+        "properties": {
+          "anchorPersonId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchorpersonid"
+          },
+          "entityLinks": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Entitylinks",
+            "type": "object"
+          },
+          "skippedClaimIds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skippedclaimids",
+            "type": "array"
+          },
+          "termChoices": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Termchoices",
+            "type": "object"
+          }
+        },
+        "title": "UserResolutions",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1492,7 +2674,13 @@
               "WARN_PARALLEL_COUSIN_UNION",
               "WARN_AUNT_NEPHEW_UNION",
               "WARN_UNION_PRUNED",
-              "WARN_MERGE_FIELD_CONFLICT"
+              "WARN_MERGE_FIELD_CONFLICT",
+              "WARN_VRAM_OFFLOAD",
+              "WARN_UNMAPPED_KINSHIP_TERM",
+              "WARN_INITIAL_CONFLICT",
+              "WARN_FUZZY_MATCH_CANDIDATE",
+              "WARN_FIELD_OVERWRITE",
+              "WARN_CLAIM_QUARANTINED"
             ],
             "title": "Code",
             "type": "string"
@@ -1759,6 +2947,411 @@
         "summary": "Get Health",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/ingestion/apply": {
+      "post": {
+        "operationId": "apply_ingestion_api_ingestion_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestionApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Apply Ingestion",
+        "tags": [
+          "ingestion"
+        ]
+      }
+    },
+    "/api/ingestion/extract": {
+      "post": {
+        "operationId": "extract_from_notes_api_ingestion_extract_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestionExtractRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Extract From Notes",
+        "tags": [
+          "ingestion"
+        ]
+      }
+    },
+    "/api/ingestion/recompile": {
+      "post": {
+        "operationId": "recompile_ingestion_api_ingestion_recompile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestionRecompileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Recompile Ingestion",
+        "tags": [
+          "ingestion"
+        ]
+      }
+    },
+    "/api/ingestion/reject": {
+      "post": {
+        "operationId": "reject_ingestion_api_ingestion_reject_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestionRejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionRejectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Reject Ingestion",
+        "tags": [
+          "ingestion"
+        ]
+      }
+    },
+    "/api/ingestion/status": {
+      "get": {
+        "operationId": "get_ingestion_status_api_ingestion_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Get Ingestion Status",
+        "tags": [
+          "ingestion"
         ]
       }
     },

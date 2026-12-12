@@ -125,6 +125,21 @@ function createMockApiClient(initialGraph: FamilyGraph = BASE_GRAPH) {
       pack: "en-generic",
       labels: {},
     }),
+    getIngestionStatus: vi.fn().mockResolvedValue({
+      ollamaReachable: true,
+      modelConfigured: "gemma4:e4b",
+      modelAvailable: true,
+      modelLoaded: false,
+      vramFullyResident: null,
+      sizeBytes: null,
+      sizeVramBytes: null,
+      warnings: [],
+      guidance: "Ready",
+    }),
+    extractFromNotes: vi.fn(),
+    recompileIngestion: vi.fn(),
+    applyIngestion: vi.fn(),
+    rejectIngestion: vi.fn().mockResolvedValue({ recorded: true }),
   };
   return client;
 }
@@ -1220,5 +1235,86 @@ describe("useWorkspace", () => {
         expect(commit.labelCount).toBe(0);
       }
     }
+  });
+
+  it("manages Note Import modal state, applyIngestion success/error, and Demo Mode isolation", async () => {
+    const mockClient = createMockApiClient(BASE_GRAPH);
+    const { result } = renderHook(() => useWorkspace(mockClient));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    act(() => {
+      result.current.openNoteImportModal();
+    });
+    expect(result.current.isNoteImportOpen).toBe(true);
+
+    // Demo Mode closes Note Import modal and blocks re-opening or applyIngestion
+    act(() => {
+      result.current.enterDemoMode("simple");
+    });
+    expect(result.current.isNoteImportOpen).toBe(false);
+
+    act(() => {
+      result.current.openNoteImportModal();
+    });
+    expect(result.current.isNoteImportOpen).toBe(false);
+
+    await act(async () => {
+      await result.current.applyIngestion({
+        baseSnapshotId: 1,
+        extraction: { people: [], claims: [], ambiguityNotes: [] },
+        resolutions: {},
+      });
+    });
+    expect(mockClient.applyIngestion).not.toHaveBeenCalled();
+
+    // Exit Demo Mode and verify applyIngestion error rethrows while keeping modal open
+    act(() => {
+      result.current.exitDemoMode();
+      result.current.openNoteImportModal();
+    });
+    expect(result.current.isNoteImportOpen).toBe(true);
+
+    vi.mocked(mockClient.applyIngestion).mockRejectedValueOnce(
+      new ApiClientError("Tree changed while reviewing proposal; please re-extract.", {
+        status: 409,
+        code: "ERR_STALE_SNAPSHOT",
+      }),
+    );
+
+    let caughtError: unknown;
+    await act(async () => {
+      try {
+        await result.current.applyIngestion({
+          baseSnapshotId: 1,
+          extraction: { people: [], claims: [], ambiguityNotes: [] },
+          resolutions: {},
+        });
+      } catch (err) {
+        caughtError = err;
+      }
+    });
+    expect(caughtError).toBeInstanceOf(ApiClientError);
+    expect(result.current.isNoteImportOpen).toBe(true);
+
+    // Valid applyIngestion updates graph, closes modal, and surfaces 1-click Undo notice
+    const updatedGraph: FamilyGraph = {
+      schemaVersion: 1,
+      people: [...(BASE_GRAPH.people ?? []), CAROL],
+      unions: BASE_GRAPH.unions,
+    };
+    vi.mocked(mockClient.applyIngestion).mockResolvedValueOnce(
+      makeMutationResponse(updatedGraph, { updatedPersonIds: [CAROL_ID] }, 2, true),
+    );
+    await act(async () => {
+      await result.current.applyIngestion({
+        baseSnapshotId: 1,
+        extraction: { people: [], claims: [], ambiguityNotes: [] },
+        resolutions: {},
+      });
+    });
+    expect(result.current.isNoteImportOpen).toBe(false);
+    expect(result.current.graph).toEqual(updatedGraph);
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.noticeMessage).toMatch(/1-click Undo/i);
   });
 });

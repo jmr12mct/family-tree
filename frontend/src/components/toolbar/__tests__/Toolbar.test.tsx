@@ -79,6 +79,7 @@ describe("TopBar", () => {
   it("renders language pack toggle, Relationship Finder, and Anchor pill in Personal Mode and disables them in Demo Mode", () => {
     const onChangeLanguagePack = vi.fn();
     const onOpenRelationshipFinder = vi.fn();
+    const onOpenNoteImport = vi.fn();
     const onClearAnchor = vi.fn();
     const noopAsync = vi.fn().mockResolvedValue(undefined);
     const noop = vi.fn();
@@ -94,6 +95,7 @@ describe("TopBar", () => {
         anchorPersonName="K. Murugan"
         onChangeLanguagePack={onChangeLanguagePack}
         onOpenRelationshipFinder={onOpenRelationshipFinder}
+        onOpenNoteImport={onOpenNoteImport}
         onClearAnchor={onClearAnchor}
         onUndo={noopAsync}
         onAddPerson={noop}
@@ -122,6 +124,13 @@ describe("TopBar", () => {
     expect(screen.getByText("Anchor: K. Murugan")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear Anchor" }));
     expect(onClearAnchor).toHaveBeenCalledTimes(1);
+
+    const noteImportBtn = screen.getByRole("button", {
+      name: "Import from Notes (AI)",
+    });
+    expect(noteImportBtn).toBeEnabled();
+    fireEvent.click(noteImportBtn);
+    expect(onOpenNoteImport).toHaveBeenCalledTimes(1);
 
     // >= 2 people enables Relationship Finder
     rerender(
@@ -194,12 +203,20 @@ describe("TopBar", () => {
       "title",
       "Relationship Finder is disabled in Demo Mode (read-only offline mode)",
     );
+    const demoNoteImportBtn = screen.getByRole("button", {
+      name: "Import from Notes (AI)",
+    });
+    expect(demoNoteImportBtn).toBeDisabled();
+    expect(demoNoteImportBtn).toHaveAttribute(
+      "title",
+      "AI Note Import is disabled in Demo Mode (read-only offline mode)",
+    );
     expect(screen.queryByTestId("topbar-anchor-pill")).not.toBeInTheDocument();
   });
 });
 
 describe("WarningsBar", () => {
-  it("renders plain-English labels for all 5 warning codes, collapses, and focuses entities", () => {
+  it("renders plain-English labels for all 11 warning codes, collapses, and focuses entities", () => {
     const onFocusEntity = vi.fn();
     const warnings: WarningItem[] = [
       {
@@ -227,6 +244,30 @@ describe("WarningsBar", () => {
         message: "Kept target nativePlace on merge.",
         entityIds: ["p1"],
       },
+      {
+        code: "WARN_VRAM_OFFLOAD",
+        message: "Model partially offloaded to RAM.",
+      },
+      {
+        code: "WARN_UNMAPPED_KINSHIP_TERM",
+        message: "Unrecognized kinship term skipped.",
+      },
+      {
+        code: "WARN_INITIAL_CONFLICT",
+        message: "Patronymic initials differ.",
+      },
+      {
+        code: "WARN_FUZZY_MATCH_CANDIDATE",
+        message: "Possible match found in tree.",
+      },
+      {
+        code: "WARN_FIELD_OVERWRITE",
+        message: "Existing field differs from note.",
+      },
+      {
+        code: "WARN_CLAIM_QUARANTINED",
+        message: "Claim violated date rule and was skipped.",
+      },
     ];
 
     render(<WarningsBar warnings={warnings} onFocusEntity={onFocusEntity} />);
@@ -236,6 +277,12 @@ describe("WarningsBar", () => {
     expect(screen.getByText("Aunt-nephew check")).toBeInTheDocument();
     expect(screen.getByText("Empty union pruned")).toBeInTheDocument();
     expect(screen.getByText("Merge field kept from target")).toBeInTheDocument();
+    expect(screen.getByText("Partial RAM offload")).toBeInTheDocument();
+    expect(screen.getByText("Unmapped kinship term")).toBeInTheDocument();
+    expect(screen.getByText("Initial conflict")).toBeInTheDocument();
+    expect(screen.getByText("Possible existing match")).toBeInTheDocument();
+    expect(screen.getByText("Field overwrite")).toBeInTheDocument();
+    expect(screen.getByText("Claim quarantined")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Partners appear to be parallel cousins."));
     expect(onFocusEntity).toHaveBeenCalledWith("u2");

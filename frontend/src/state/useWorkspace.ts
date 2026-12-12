@@ -7,6 +7,7 @@ import {
   type FamilyGraph,
   type GraphMutationResponse,
   type GraphStateResponse,
+  type IngestionApplyRequest,
   type KinshipAnchorLabel,
   type LanguagePack,
   type MergePeopleRequest,
@@ -74,6 +75,7 @@ export interface WorkspaceState {
   kinshipLabelsByPersonId: Record<string, KinshipAnchorLabel>;
   isKinshipLoading: boolean;
   isRelationshipFinderOpen: boolean;
+  isNoteImportOpen: boolean;
 }
 
 export interface WorkspaceActions {
@@ -116,6 +118,9 @@ export interface WorkspaceActions {
   toggleLanguagePack: () => void;
   openRelationshipFinder: () => void;
   closeRelationshipFinder: () => void;
+  openNoteImportModal: () => void;
+  closeNoteImportModal: () => void;
+  applyIngestion: (payload: IngestionApplyRequest) => Promise<void>;
 }
 
 export type UseWorkspaceReturn = WorkspaceState & WorkspaceActions;
@@ -169,6 +174,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   const [isKinshipLoading, setIsKinshipLoading] = useState<boolean>(false);
   const [isRelationshipFinderOpen, setIsRelationshipFinderOpen] =
     useState<boolean>(false);
+  const [isNoteImportOpen, setIsNoteImportOpen] = useState<boolean>(false);
   const kinshipSeqRef = useRef<number>(0);
 
   const isDemoMode = mode === "demo";
@@ -262,6 +268,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     setImportError(null);
     setImportErrorDetails([]);
     setIsRelationshipFinderOpen(false);
+    setIsNoteImportOpen(false);
   }, []);
 
   const refreshPersonalGraph = useCallback(async () => {
@@ -1304,6 +1311,60 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     setIsRelationshipFinderOpen(false);
   }, []);
 
+  const openNoteImportModal = useCallback(() => {
+    if (modeRef.current === "demo") {
+      return;
+    }
+    setIsNoteImportOpen(true);
+  }, []);
+
+  const closeNoteImportModal = useCallback(() => {
+    setIsNoteImportOpen(false);
+  }, []);
+
+  const applyIngestion = useCallback(
+    async (payload: IngestionApplyRequest) => {
+      if (modeRef.current === "demo" || isMutatingRef.current) {
+        return;
+      }
+      const requestEpoch = modeEpochRef.current;
+      isMutatingRef.current = true;
+      setIsMutating(true);
+      setErrorMessage(null);
+      setNoticeMessage(null);
+      try {
+        const response = await client.applyIngestion(payload);
+        applyPersonalResponse(response);
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          reconcileSelectionWithGraph(response.graph);
+          closeAllModals();
+          setNoticeMessage(
+            "Imported relatives from notes into your Personal Tree. You can revert with 1-click Undo.",
+          );
+        }
+      } catch (error) {
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          throw error;
+        }
+      } finally {
+        isMutatingRef.current = false;
+        setIsMutating(false);
+      }
+    },
+    [
+      client,
+      applyPersonalResponse,
+      reconcileSelectionWithGraph,
+      closeAllModals,
+    ],
+  );
+
   useEffect(() => {
     if (mode !== "personal" || anchorPersonId === null) {
       kinshipSeqRef.current += 1;
@@ -1414,6 +1475,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     kinshipLabelsByPersonId,
     isKinshipLoading,
     isRelationshipFinderOpen,
+    isNoteImportOpen,
     refreshPersonalGraph,
     dismissError,
     dismissNotice,
@@ -1453,5 +1515,8 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     toggleLanguagePack,
     openRelationshipFinder,
     closeRelationshipFinder,
+    openNoteImportModal,
+    closeNoteImportModal,
+    applyIngestion,
   };
 }

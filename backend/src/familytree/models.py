@@ -26,6 +26,7 @@ ActionType = Literal[
     "union_delete",
     "person_merge",
     "graph_import",
+    "ingestion_apply",
 ]
 
 MAX_GRAPH_PEOPLE: int = 10_000

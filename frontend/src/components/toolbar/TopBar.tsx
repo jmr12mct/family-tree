@@ -12,6 +12,7 @@ export interface TopBarProps {
   anchorPersonName?: string | null;
   onChangeLanguagePack?: (pack: LanguagePack) => void;
   onOpenRelationshipFinder?: () => void;
+  onOpenNoteImport?: () => void;
   onClearAnchor?: () => void;
   onUndo: () => Promise<void>;
   onAddPerson: () => void;
@@ -24,6 +25,8 @@ const DEMO_OFFLINE_PACK_TITLE =
   "Available in Personal Mode only (Demo Mode is offline)";
 const DEMO_OFFLINE_FINDER_TITLE =
   "Relationship Finder is disabled in Demo Mode (read-only offline mode)";
+const DEMO_OFFLINE_NOTE_IMPORT_TITLE =
+  "AI Note Import is disabled in Demo Mode (read-only offline mode)";
 
 export function TopBar({
   isDemoMode,
@@ -36,6 +39,7 @@ export function TopBar({
   anchorPersonName = null,
   onChangeLanguagePack,
   onOpenRelationshipFinder,
+  onOpenNoteImport,
   onClearAnchor,
   onUndo,
   onAddPerson,
@@ -130,6 +134,14 @@ export function TopBar({
           onClick={() => void onExportJson()}
         >
           Export JSON
+        </button>
+        <button
+          type="button"
+          disabled={mutatingOrDemo}
+          title={isDemoMode ? DEMO_OFFLINE_NOTE_IMPORT_TITLE : undefined}
+          onClick={() => onOpenNoteImport?.()}
+        >
+          Import from Notes (AI)
         </button>
         <button
           type="button"
