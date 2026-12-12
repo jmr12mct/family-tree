@@ -8,6 +8,7 @@ import {
   type GraphMutationResponse,
   type GraphStateResponse,
   type Person,
+  type ProposalResponse,
   type Union,
 } from "../api/client";
 import { SIMPLE_DEMO_GRAPH } from "../demo";
@@ -124,6 +125,21 @@ function createMockApiClient(
       pack: "en-generic",
       labels: {},
     }),
+    getIngestionStatus: vi.fn().mockResolvedValue({
+      ollamaReachable: true,
+      modelConfigured: "gemma4:e4b",
+      modelAvailable: true,
+      modelLoaded: false,
+      vramFullyResident: null,
+      sizeBytes: null,
+      sizeVramBytes: null,
+      warnings: [],
+      guidance: "Ready",
+    }),
+    extractFromNotes: vi.fn(),
+    recompileIngestion: vi.fn(),
+    applyIngestion: vi.fn(),
+    rejectIngestion: vi.fn().mockResolvedValue({ recorded: true }),
   };
 }
 
@@ -204,6 +220,9 @@ describe("App black-box integration", () => {
     expect(screen.getByRole("button", { name: "Add Spouse/Partner" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Export JSON" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Import JSON" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Import from Notes (AI)" }),
+    ).toBeDisabled();
 
     // Download sample JSON client-side
     fireEvent.click(screen.getByRole("button", { name: "Download Sample JSON" }));
@@ -228,6 +247,9 @@ describe("App black-box integration", () => {
     expect(mockClient.undoGraph).not.toHaveBeenCalled();
     expect(mockClient.getKinshipFrom).not.toHaveBeenCalled();
     expect(mockClient.getKinshipBetween).not.toHaveBeenCalled();
+    expect(mockClient.getIngestionStatus).not.toHaveBeenCalled();
+    expect(mockClient.extractFromNotes).not.toHaveBeenCalled();
+    expect(mockClient.applyIngestion).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -727,6 +749,212 @@ describe("App black-box integration", () => {
     ).toBeDisabled();
     expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(2);
     expect(mockClient.getKinshipBetween).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("wires Import from Notes (AI) -> extract -> ambiguity recompile -> apply -> 1-click Undo and Demo Mode isolation", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const mockClient = createMockApiClient(BASE_GRAPH);
+
+    const kavithaId = "44444444-4444-4444-8444-444444444444";
+    const kavithaPerson = makePerson(kavithaId, "Kavitha", { gender: "female" });
+    const graphWithKavitha: FamilyGraph = {
+      schemaVersion: 1,
+      people: [ALICE, BOB, kavithaPerson],
+      unions: BASE_GRAPH.unions,
+    };
+
+    const extraction = {
+      people: [
+        {
+          tempId: "p1",
+          displayName: "Kavitha",
+          aliases: [],
+          gender: "female" as const,
+          isPlaceholderHint: false,
+          birthCirca: false,
+          deathCirca: false,
+        },
+      ],
+      claims: [
+        {
+          claimId: "c1",
+          subjectRef: "p1",
+          objectRef: "ANCHOR",
+          claimKind: "kinship_term" as const,
+          relationTerm: "chithi",
+          sideHint: "unknown" as const,
+          seniorityHint: "younger" as const,
+          unionStatus: "unknown" as const,
+        },
+      ],
+      ambiguityNotes: [],
+    };
+
+    const initialProposal: ProposalResponse = {
+      baseSnapshotId: 1,
+      extraction,
+      anchorPersonId: ALICE_ID,
+      ambiguities: [
+        {
+          claimId: "c1",
+          relationTerm: "chithi",
+          subjectRef: "p1",
+          subjectName: "Kavitha",
+          objectRef: "ANCHOR",
+          objectName: "Alice",
+          candidates: [
+            {
+              patternKey: "mother_younger_sister",
+              englishLabel: "Mother's Younger Sister",
+              taLabel: "Chithi / சித்தி",
+              side: "maternal",
+              seniority: "younger",
+              targetGender: "female",
+            },
+            {
+              patternKey: "father_younger_brother_wife",
+              englishLabel: "Father's Younger Brother's Wife",
+              taLabel: "Chithi / சித்தி",
+              side: "paternal",
+              seniority: "younger",
+              targetGender: "female",
+            },
+          ],
+          selectedPatternKey: null,
+          isSkipped: false,
+          resolved: false,
+        },
+      ],
+      unresolvedAmbiguityCount: 1,
+      fuzzyMatches: [],
+      initialConflicts: [],
+      fieldOverwrites: [],
+      quarantinedClaims: [],
+      warnings: [],
+      diff: {
+        newPeopleCount: 1,
+        updatedPeopleCount: 0,
+        reusedPlaceholderCount: 0,
+        newUnionsCount: 0,
+        updatedUnionsCount: 0,
+        people: [
+          {
+            tempId: null,
+            personId: ALICE_ID,
+            displayName: "Alice",
+            gender: "female",
+            isPlaceholder: false,
+            action: "anchor",
+          },
+        ],
+        unions: [],
+      },
+      proposedGraph: BASE_GRAPH,
+      metrics: null,
+    };
+
+    const resolvedProposal: ProposalResponse = {
+      ...initialProposal,
+      ambiguities: [
+        {
+          ...initialProposal.ambiguities[0],
+          selectedPatternKey: "mother_younger_sister",
+          resolved: true,
+        },
+      ],
+      unresolvedAmbiguityCount: 0,
+      diff: {
+        ...initialProposal.diff,
+        newPeopleCount: 1,
+        newUnionsCount: 1,
+        people: [
+          ...initialProposal.diff.people,
+          {
+            tempId: "p1",
+            personId: kavithaId,
+            displayName: "Kavitha",
+            gender: "female",
+            isPlaceholder: false,
+            action: "create",
+          },
+        ],
+      },
+      proposedGraph: graphWithKavitha,
+    };
+
+    vi.mocked(mockClient.extractFromNotes).mockResolvedValueOnce(initialProposal);
+    vi.mocked(mockClient.recompileIngestion).mockResolvedValueOnce(resolvedProposal);
+    vi.mocked(mockClient.applyIngestion).mockResolvedValueOnce(
+      makeMutationResponse(graphWithKavitha, { updatedPersonIds: [kavithaId] }, 2, true),
+    );
+    vi.mocked(mockClient.undoGraph).mockResolvedValueOnce(
+      makeMutationResponse(BASE_GRAPH, {}, 1, false),
+    );
+
+    render(<App client={mockClient} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId(`person-card-${ALICE_ID}`)).toBeInTheDocument();
+    });
+
+    // Select Alice so Anchor defaults to Alice
+    fireEvent.click(screen.getByTestId(`person-card-${ALICE_ID}`));
+
+    fireEvent.click(screen.getByRole("button", { name: "Import from Notes (AI)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import from Notes (AI)" });
+
+    await waitFor(() => {
+      expect(within(dialog).getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+    expect(
+      within(dialog).getByLabelText("Who is speaking in this note? (Optional Anchor)"),
+    ).toHaveValue(ALICE_ID);
+
+    fireEvent.change(within(dialog).getByLabelText("Family Notes"), {
+      target: { value: "En chithi Kavitha" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Proposal" }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    const approveBtn = within(dialog).getByRole("button", { name: "Approve All" });
+    expect(approveBtn).toBeDisabled();
+
+    // Resolve ambiguity -> triggers recompile while preserving anchorPersonId
+    fireEvent.change(
+      within(dialog).getByLabelText(/Meaning for chithi/i),
+      { target: { value: "mother_younger_sister" } },
+    );
+
+    await waitFor(() => {
+      expect(mockClient.recompileIngestion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          baseSnapshotId: 1,
+          resolutions: expect.objectContaining({
+            anchorPersonId: ALICE_ID,
+            termChoices: { c1: "mother_younger_sister" },
+          }),
+        }),
+      );
+      expect(within(dialog).getByRole("button", { name: "Approve All" })).toBeEnabled();
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve All" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByTestId(`person-card-${kavithaId}`)).toBeInTheDocument();
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(/1-click Undo/i);
+
+    // 1-click Undo reverts the imported proposal
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId(`person-card-${kavithaId}`)).not.toBeInTheDocument();
+    });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

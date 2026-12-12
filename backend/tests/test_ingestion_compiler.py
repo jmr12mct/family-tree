@@ -1,0 +1,503 @@
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from familytree.errors import AppError, sanitize_pydantic_errors
+from familytree.graph_engine import validate_graph
+from familytree.ingestion import (
+    AnchorSummary,
+    ExtractedClaim,
+    ExtractedPerson,
+    IngestionExtractRequest,
+    IngestionStatusResponse,
+    Stage1Extraction,
+    UserResolutions,
+    build_stage1_prompts,
+    compile_for_apply,
+    compile_ingestion_proposal,
+    extract_initials_and_base_name,
+    find_fuzzy_matches_and_conflicts,
+)
+from familytree.llm import OllamaStatusInfo
+from familytree.models import FamilyGraph, PartialDate, Person, Union
+
+
+def test_ingestion_schemas_and_prompt_builder_bounds_and_isolation() -> None:
+    assert issubclass(IngestionStatusResponse, OllamaStatusInfo)
+
+    sys_prompt, user_prompt = build_stage1_prompts(
+        "  My chithi Kavitha lives in Salem.  ",
+        AnchorSummary(displayName="Anand", gender="male"),
+    )
+    assert "<USER_NOTE>" in sys_prompt
+    assert 'gender to "unknown"' in sys_prompt
+    assert "Mani" in sys_prompt and "Selvam" in sys_prompt
+    assert "isPlaceholderHint=true" in sys_prompt
+    assert 'Anchor Person: displayName="Anand", gender=male' in user_prompt
+    assert "<USER_NOTE>\nMy chithi Kavitha lives in Salem.\n</USER_NOTE>" in user_prompt
+
+    with pytest.raises(AppError) as empty_err:
+        build_stage1_prompts("   ")
+    assert empty_err.value.code == "ERR_VALIDATION_FAILED"
+
+    with pytest.raises(AppError) as big_err:
+        build_stage1_prompts("a" * 8001)
+    assert big_err.value.code == "ERR_VALIDATION_FAILED"
+
+    canary = "CanaryPromptSecret"
+    with pytest.raises(ValidationError) as req_err:
+        IngestionExtractRequest(noteText=canary + ("x" * 8000))
+    _, sanitized_msg, sanitized_details = sanitize_pydantic_errors(req_err.value.errors())
+    assert canary not in sanitized_msg
+    assert all(canary not in d.msg for d in sanitized_details)
+
+    with pytest.raises(ValidationError):
+        Stage1Extraction(
+            people=[ExtractedPerson(tempId="ANCHOR", displayName="Self")],
+            claims=[],
+        )
+
+    with pytest.raises(ValidationError):
+        ExtractedClaim(
+            claimId="c1",
+            subjectRef="p1",
+            objectRef="p1",
+            claimKind="direct",
+            directRelation="sibling_of",
+        )
+
+
+def test_fuzzy_matcher_suffix_guard_and_initial_conflict_guard() -> None:
+    # Must keep at least one base token (never strip sole token like "Anna" or "Uncle")
+    assert extract_initials_and_base_name("Anna").base_name == "anna"
+    assert extract_initials_and_base_name("Uncle").base_name == "uncle"
+    assert extract_initials_and_base_name("Kavitha Chithi").base_name == "kavitha"
+
+    r_senthil_parts = extract_initials_and_base_name("R. Senthil")
+    assert r_senthil_parts.initials == ("r",)
+    assert r_senthil_parts.base_name == "senthil"
+
+    km_parts = extract_initials_and_base_name("K.M. Murugan")
+    assert km_parts.initials == ("k", "m")
+    assert km_parts.base_name == "murugan"
+
+    trailing_parts = extract_initials_and_base_name("Senthil R.")
+    assert trailing_parts.initials == ("r",)
+    assert trailing_parts.base_name == "senthil"
+
+    existing = [
+        Person(id=uuid4(), displayName="R. Senthil", aliases=["Senthil"], gender="male"),
+        Person(id=uuid4(), displayName="Kavitha", gender="female"),
+        Person(id=uuid4(), displayName="Unknown Mother", isPlaceholder=True, gender="female"),
+    ]
+    extracted = [
+        ExtractedPerson(tempId="p1", displayName="M. Senthil", gender="male"),
+        ExtractedPerson(tempId="p2", displayName="Kavitha Chithi", gender="female"),
+        ExtractedPerson(tempId="p3", displayName="Unknown Aunt", isPlaceholderHint=True),
+    ]
+
+    matches, conflicts, warnings = find_fuzzy_matches_and_conflicts(extracted, existing)
+    # M. Senthil vs R. Senthil triggers WARN_INITIAL_CONFLICT and NEVER emits FuzzyMatchCandidate
+    assert len(conflicts) == 1
+    assert conflicts[0].tempId == "p1"
+    assert conflicts[0].extractedInitials == ["M"]
+    assert conflicts[0].existingInitials == ["R"]
+    assert all(m.tempId != "p1" for m in matches)
+
+    # Kavitha Chithi matches Kavitha cleanly after suffix stripping
+    assert len(matches) == 1
+    assert matches[0].tempId == "p2"
+    assert matches[0].candidateDisplayName == "Kavitha"
+    assert matches[0].similarity == 1.0
+
+    # Placeholder hints and placeholder existing people are skipped
+    assert all(m.tempId != "p3" for m in matches)
+    warn_codes = {w.code for w in warnings}
+    assert warn_codes == {"WARN_INITIAL_CONFLICT", "WARN_FUZZY_MATCH_CANDIDATE"}
+
+
+def test_compiler_chained_chithi_ambiguity_and_deterministic_recompile() -> None:
+    anchor = Person(id=uuid4(), displayName="Anand", gender="male")
+    graph = FamilyGraph(schemaVersion=1, people=[anchor], unions=[])
+
+    extraction = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Anchor's Chithi",
+                gender="female",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p2", displayName="Ramesh", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="direct",
+                directRelation="spouse_of",
+            ),
+        ],
+    )
+
+    # 1. Initial compile: c1 is ambiguous
+    # (chithi -> Mother's Younger Sister vs Father's Younger Brother's Wife)
+    p_amb = compile_ingestion_proposal(
+        graph,
+        extraction,
+        UserResolutions(anchorPersonId=anchor.id),
+        base_snapshot_id=5,
+    )
+    assert p_amb.baseSnapshotId == 5
+    assert p_amb.unresolvedAmbiguityCount == 1
+    assert len(p_amb.ambiguities) == 1
+    keys = {c.patternKey for c in p_amb.ambiguities[0].candidates}
+    assert keys == {"mothers_younger_sister", "fathers_younger_brothers_wife"}
+    # Because c1 is unresolved, p1 (placeholder chithi) is NOT materialized into proposedGraph
+    # while c2 only links p2 <-> p1 — wait: c2 is direct spouse_of(p2, p1)!
+    # Let's resolve c1 cleanly on recompile:
+    p_res1 = compile_ingestion_proposal(
+        graph,
+        extraction,
+        UserResolutions(
+            anchorPersonId=anchor.id,
+            termChoices={"c1": "mothers_younger_sister"},
+        ),
+        base_snapshot_id=5,
+    )
+    assert p_res1.unresolvedAmbiguityCount == 0
+    validate_graph(p_res1.proposedGraph)
+
+    # Verify Anchor's Mother and Chithi share a parent union with birthOrderKnown=True
+    # and Mother precedes Chithi in childIds (since Chithi is younger sister)
+    mother_union = next(u for u in p_res1.proposedGraph.unions if anchor.id in u.childIds)
+    mother_id = mother_union.partnerIds[0]
+    gp_union = next(u for u in p_res1.proposedGraph.unions if mother_id in u.childIds)
+    assert gp_union.birthOrderKnown is True
+    assert len(gp_union.childIds) == 2
+    assert gp_union.childIds[0] == mother_id
+    chithi_id = gp_union.childIds[1]
+
+    # Ramesh is married to Chithi
+    ramesh = next(p for p in p_res1.proposedGraph.people if p.displayName == "Ramesh")
+    assert any(set(u.partnerIds) == {chithi_id, ramesh.id} for u in p_res1.proposedGraph.unions)
+
+    # 2. Switch ambiguity choice to paternal side -> re-wires cleanly with 0 LLM calls
+    p_res2 = compile_ingestion_proposal(
+        graph,
+        extraction,
+        UserResolutions(
+            anchorPersonId=anchor.id,
+            termChoices={"c1": "fathers_younger_brothers_wife"},
+        ),
+    )
+    validate_graph(p_res2.proposedGraph)
+    father_union = next(u for u in p_res2.proposedGraph.unions if anchor.id in u.childIds)
+    father_id = father_union.partnerIds[0]
+    assert next(p for p in p_res2.proposedGraph.people if p.id == father_id).gender == "male"
+
+
+def test_compiler_sibling_ordering_and_placeholder_reuse() -> None:
+    # Existing graph: Anchor has an Unknown Parent placeholder with no gender yet
+    anchor = Person(id=uuid4(), displayName="Divya", gender="female")
+    unk_parent = Person(
+        id=uuid4(), displayName="Unknown Parent", isPlaceholder=True, gender="unknown"
+    )
+    existing_sib_union = Union(id=uuid4(), partnerIds=[unk_parent.id], childIds=[anchor.id])
+    graph = FamilyGraph(schemaVersion=1, people=[anchor, unk_parent], unions=[existing_sib_union])
+
+    extraction = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Karthik", gender="male"),
+            ExtractedPerson(tempId="p2", displayName="Sundar", gender="male"),
+            ExtractedPerson(tempId="p3", displayName="Meenakshi", gender="female"),
+            ExtractedPerson(tempId="p4", displayName="Priya", gender="female"),
+        ],
+        claims=[
+            # thai maama -> Mother's Brother
+            # (single candidate, promotes Unknown Parent -> Unknown Mother!)
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="thai maama",
+                seniorityHint="elder",
+            ),
+            # father -> direct parent_of (attaches as 2nd partner on existing parent union!)
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="ANCHOR",
+                claimKind="direct",
+                directRelation="parent_of",
+            ),
+            # mother -> direct parent_of (promotes Unknown Mother placeholder cleanly!)
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p3",
+                objectRef="ANCHOR",
+                claimKind="direct",
+                directRelation="parent_of",
+            ),
+            # elder sister -> sibling_of with seniorityHint="elder"
+            ExtractedClaim(
+                claimId="c4",
+                subjectRef="p4",
+                objectRef="ANCHOR",
+                claimKind="direct",
+                directRelation="sibling_of",
+                seniorityHint="elder",
+            ),
+        ],
+    )
+
+    proposal, mutation = compile_for_apply(
+        graph,
+        extraction,
+        UserResolutions(anchorPersonId=anchor.id),
+        base_snapshot_id=3,
+    )
+    validate_graph(mutation.graph)
+
+    # Unknown Parent placeholder was reused and promoted to Meenakshi
+    assert proposal.diff.reusedPlaceholderCount == 1
+    parent_u = next(u for u in mutation.graph.unions if anchor.id in u.childIds)
+    assert len(parent_u.partnerIds) == 2
+    partner_names = {
+        next(p.displayName for p in mutation.graph.people if p.id == pid)
+        for pid in parent_u.partnerIds
+    }
+    assert partner_names == {"Meenakshi", "Sundar"}
+
+    # Priya is elder sister -> precedes Divya and birthOrderKnown=True
+    assert parent_u.birthOrderKnown is True
+    priya = next(p for p in mutation.graph.people if p.displayName == "Priya")
+    assert parent_u.childIds.index(priya.id) < parent_u.childIds.index(anchor.id)
+
+    # Karthik (thai maama, seniorityHint="elder") precedes Meenakshi in grandparents union
+    meenakshi = next(p for p in mutation.graph.people if p.displayName == "Meenakshi")
+    karthik = next(p for p in mutation.graph.people if p.displayName == "Karthik")
+    mat_gp_u = next(u for u in mutation.graph.unions if meenakshi.id in u.childIds)
+    assert mat_gp_u.birthOrderKnown is True
+    assert mat_gp_u.childIds.index(karthik.id) < mat_gp_u.childIds.index(meenakshi.id)
+
+
+def test_compiler_overwrite_highlighting_and_placeholder_link_guard() -> None:
+    existing_person = Person(
+        id=uuid4(),
+        displayName="Lakshmi",
+        gender="female",
+        birthDate=PartialDate(year=1970),
+        nativePlace="Madurai",
+    )
+    existing_ph = Person(
+        id=uuid4(),
+        displayName="Unknown Father",
+        isPlaceholder=True,
+        gender="male",
+    )
+    graph = FamilyGraph(schemaVersion=1, people=[existing_person, existing_ph], unions=[])
+
+    extraction = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Unnamed Sister",
+                isPlaceholderHint=True,
+                gender="female",
+                notes="Lives nearby",
+            ),
+            ExtractedPerson(
+                tempId="p2",
+                displayName="Natarajan",
+                gender="male",
+                isPlaceholderHint=False,
+            ),
+            ExtractedPerson(
+                tempId="p3",
+                displayName="Lakshmi Devi",
+                gender="female",
+                birthYear=1971,
+                nativePlace="Trichy",
+            ),
+        ],
+        claims=[],
+    )
+
+    # Case A: Link p1 (placeholder hint) -> existing_person
+    # (no overwrite of displayName/isPlaceholder), and p2 -> existing_ph
+    stage_a = Stage1Extraction(people=extraction.people[:2], claims=[])
+    prop_a = compile_ingestion_proposal(
+        graph,
+        stage_a,
+        UserResolutions(entityLinks={"p1": existing_person.id, "p2": existing_ph.id}),
+    )
+    assert prop_a.fieldOverwrites == []
+    assert not any(w.code == "WARN_FIELD_OVERWRITE" for w in prop_a.warnings)
+    updated_lakshmi = next(
+        p for p in prop_a.proposedGraph.people if p.id == existing_person.id
+    )
+    assert updated_lakshmi.displayName == "Lakshmi"
+    assert updated_lakshmi.isPlaceholder is False
+    assert updated_lakshmi.notes == "Lives nearby"
+
+    promoted_ph = next(p for p in prop_a.proposedGraph.people if p.id == existing_ph.id)
+    assert promoted_ph.displayName == "Natarajan"
+    assert promoted_ph.isPlaceholder is False
+
+    # Case B: Link p3 (non-placeholder) -> existing_person -> highlights overwrites
+    prop_b = compile_ingestion_proposal(
+        graph,
+        Stage1Extraction(people=[extraction.people[2]], claims=[]),
+        UserResolutions(entityLinks={"p3": existing_person.id}),
+    )
+    overwrite_fields = {o.field for o in prop_b.fieldOverwrites}
+    assert overwrite_fields == {"displayName", "birthDate", "nativePlace"}
+    assert any(w.code == "WARN_FIELD_OVERWRITE" for w in prop_b.warnings)
+
+
+def test_compiler_quarantine_bad_dates_unmapped_terms_and_cycles() -> None:
+    anchor = Person(
+        id=uuid4(),
+        displayName="Selvam",
+        gender="unknown",
+        birthDate=PartialDate(year=1990),
+    )
+    graph = FamilyGraph(schemaVersion=1, people=[anchor], unions=[])
+
+    extraction = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Bala",
+                gender="male",
+                # Child born BEFORE parent Selvam (1990) -> ERR_CHILD_NOT_YOUNGER_THAN_PARENT
+                birthYear=1985,
+            ),
+            ExtractedPerson(
+                tempId="p2",
+                displayName="Valli",
+                gender="female",
+                # Impossible calendar date + death before birth -> sanitized cleanly without 500
+                birthYear=1960,
+                birthMonth=2,
+                birthDay=31,
+                deathYear=1950,
+                isLiving=True,
+            ),
+            ExtractedPerson(tempId="p3", displayName="Gopi", gender="male"),
+        ],
+        claims=[
+            # 1. Impossible parent/child chronology -> quarantined, p1 not orphaned in proposedGraph
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="ANCHOR",
+                objectRef="p1",
+                claimKind="direct",
+                directRelation="parent_of",
+            ),
+            # 2. Valid mother claim with sanitized scalar dates -> survives!
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="ANCHOR",
+                claimKind="direct",
+                directRelation="parent_of",
+            ),
+            # 3. Unmapped kinship term -> quarantined with WARN_UNMAPPED_KINSHIP_TERM
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p3",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="unknown_fictional_term",
+            ),
+        ],
+    )
+
+    proposal = compile_ingestion_proposal(
+        graph,
+        extraction,
+        UserResolutions(anchorPersonId=anchor.id),
+    )
+    validate_graph(proposal.proposedGraph)
+
+    q_by_id = {q.claimId: q for q in proposal.quarantinedClaims}
+    assert set(q_by_id.keys()) == {"c1", "c3"}
+    assert q_by_id["c1"].reasonCode == "ERR_CHILD_NOT_YOUNGER_THAN_PARENT"
+    assert q_by_id["c1"].warningCode == "WARN_CLAIM_QUARANTINED"
+    assert q_by_id["c3"].warningCode == "WARN_UNMAPPED_KINSHIP_TERM"
+
+    # Only anchor and Valli (from valid c2) are in proposedGraph; p1 & p3 were not orphaned
+    names = {p.displayName for p in proposal.proposedGraph.people}
+    assert names == {"Selvam", "Valli"}
+
+    # Death before birth with valid PartialDates -> deathDate sanitized cleanly, zero 500
+    bad_life_extraction = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Kaveri",
+                gender="female",
+                birthYear=1980,
+                deathYear=1970,
+            )
+        ],
+        claims=[],
+    )
+    bad_life_prop = compile_ingestion_proposal(graph, bad_life_extraction, UserResolutions())
+    validate_graph(bad_life_prop.proposedGraph)
+    kaveri = next(p for p in bad_life_prop.proposedGraph.people if p.displayName == "Kaveri")
+    assert kaveri.birthDate == PartialDate(year=1980)
+    assert kaveri.deathDate is None
+    assert any(w.code == "WARN_CLAIM_QUARANTINED" for w in bad_life_prop.warnings)
+
+    # Missing anchor -> 404 ERR_NOT_FOUND
+    with pytest.raises(AppError) as missing_err:
+        compile_ingestion_proposal(
+            graph,
+            Stage1Extraction(),
+            UserResolutions(anchorPersonId=uuid4()),
+        )
+    assert missing_err.value.code == "ERR_NOT_FOUND"
+    assert missing_err.value.status_code == 404
+
+
+def test_compiler_sidehint_fallback_for_affinal_terms_and_missing_anchor_rollback() -> None:
+    graph = FamilyGraph(schemaVersion=1, people=[], unions=[])
+    extraction = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Revathi", gender="female"),
+            ExtractedPerson(tempId="p2", displayName="OldChild", birthYear=1970),
+        ],
+        claims=[
+            # anni has side="affinal"; even with sideHint="paternal", compiler falls back cleanly
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="anni",
+                sideHint="paternal",
+            ),
+        ],
+    )
+    proposal = compile_ingestion_proposal(graph, extraction, UserResolutions())
+    validate_graph(proposal.proposedGraph)
+    names = {p.displayName for p in proposal.proposedGraph.people}
+    assert "Speaker (Self)" in names
+    assert "Revathi" in names
+    # Unclaimed standalone non-placeholder p2 also materializes cleanly
+    assert "OldChild" in names

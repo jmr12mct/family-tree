@@ -12,6 +12,12 @@ const WARNING_LABELS: Record<WarningItem["code"], string> = {
   WARN_AUNT_NEPHEW_UNION: "Aunt-nephew check",
   WARN_UNION_PRUNED: "Empty union pruned",
   WARN_MERGE_FIELD_CONFLICT: "Merge field kept from target",
+  WARN_VRAM_OFFLOAD: "Partial RAM offload",
+  WARN_UNMAPPED_KINSHIP_TERM: "Unmapped kinship term",
+  WARN_INITIAL_CONFLICT: "Initial conflict",
+  WARN_FUZZY_MATCH_CANDIDATE: "Possible existing match",
+  WARN_FIELD_OVERWRITE: "Field overwrite",
+  WARN_CLAIM_QUARANTINED: "Claim quarantined",
 };
 
 export function WarningsBar({ warnings, onFocusEntity }: WarningsBarProps) {

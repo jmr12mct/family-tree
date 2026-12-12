@@ -89,6 +89,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ingestion/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Ingestion */
+        post: operations["apply_ingestion_api_ingestion_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ingestion/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Extract From Notes */
+        post: operations["extract_from_notes_api_ingestion_extract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ingestion/recompile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recompile Ingestion */
+        post: operations["recompile_ingestion_api_ingestion_recompile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ingestion/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject Ingestion */
+        post: operations["reject_ingestion_api_ingestion_reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ingestion/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ingestion Status */
+        get: operations["get_ingestion_status_api_ingestion_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kinship/between": {
         parameters: {
             query?: never;
@@ -265,13 +350,60 @@ export interface components {
             /** Updatedunionids */
             updatedUnionIds?: string[];
         };
+        /** AmbiguityCandidate */
+        AmbiguityCandidate: {
+            /** Englishlabel */
+            englishLabel: string;
+            /** Patternkey */
+            patternKey: string;
+            /**
+             * Seniority
+             * @enum {string}
+             */
+            seniority: "elder" | "younger" | "unknown";
+            /** Side */
+            side: string;
+            /** Talabel */
+            taLabel: string;
+            /**
+             * Targetgender
+             * @enum {string}
+             */
+            targetGender: "male" | "female" | "non_binary" | "unknown";
+        };
+        /** AmbiguityItem */
+        AmbiguityItem: {
+            /** Candidates */
+            candidates: components["schemas"]["AmbiguityCandidate"][];
+            /** Claimid */
+            claimId: string;
+            /**
+             * Isskipped
+             * @default false
+             */
+            isSkipped: boolean;
+            /** Objectname */
+            objectName: string;
+            /** Objectref */
+            objectRef: string;
+            /** Relationterm */
+            relationTerm: string;
+            /** Resolved */
+            resolved: boolean;
+            /** Selectedpatternkey */
+            selectedPatternKey?: string | null;
+            /** Subjectname */
+            subjectName: string;
+            /** Subjectref */
+            subjectRef: string;
+        };
         /** ErrorBody */
         ErrorBody: {
             /**
              * Code
              * @enum {string}
              */
-            code: "ERR_VALIDATION_FAILED" | "ERR_UNSUPPORTED_SCHEMA_VERSION" | "ERR_DUPLICATE_ENTITY_ID" | "ERR_DANGLING_PERSON_REF" | "ERR_INVALID_PARTNER_COUNT" | "ERR_SELF_PARTNER" | "ERR_DUPLICATE_PARTNER" | "ERR_DUPLICATE_CHILD" | "ERR_EMPTY_SOLO_UNION" | "ERR_MULTIPLE_PARENT_UNIONS" | "ERR_ANCESTRY_CYCLE" | "ERR_ANCESTOR_DESCENDANT_UNION" | "ERR_SIBLING_UNION" | "ERR_LIVING_WITH_DEATH_DATE" | "ERR_DEATH_BEFORE_BIRTH" | "ERR_CHILD_NOT_YOUNGER_THAN_PARENT" | "ERR_UNION_END_BEFORE_START" | "ERR_MERGE_SELF" | "ERR_MERGE_PARTNERS" | "ERR_NOT_FOUND" | "ERR_NOTHING_TO_UNDO" | "ERR_PAYLOAD_TOO_LARGE" | "ERR_UNSUPPORTED_MEDIA_TYPE" | "ERR_FORBIDDEN_ORIGIN" | "ERR_INTERNAL_ERROR";
+            code: "ERR_VALIDATION_FAILED" | "ERR_UNSUPPORTED_SCHEMA_VERSION" | "ERR_DUPLICATE_ENTITY_ID" | "ERR_DANGLING_PERSON_REF" | "ERR_INVALID_PARTNER_COUNT" | "ERR_SELF_PARTNER" | "ERR_DUPLICATE_PARTNER" | "ERR_DUPLICATE_CHILD" | "ERR_EMPTY_SOLO_UNION" | "ERR_MULTIPLE_PARENT_UNIONS" | "ERR_ANCESTRY_CYCLE" | "ERR_ANCESTOR_DESCENDANT_UNION" | "ERR_SIBLING_UNION" | "ERR_LIVING_WITH_DEATH_DATE" | "ERR_DEATH_BEFORE_BIRTH" | "ERR_CHILD_NOT_YOUNGER_THAN_PARENT" | "ERR_UNION_END_BEFORE_START" | "ERR_MERGE_SELF" | "ERR_MERGE_PARTNERS" | "ERR_NOT_FOUND" | "ERR_NOTHING_TO_UNDO" | "ERR_PAYLOAD_TOO_LARGE" | "ERR_UNSUPPORTED_MEDIA_TYPE" | "ERR_FORBIDDEN_ORIGIN" | "ERR_INTERNAL_ERROR" | "ERR_LOOPBACK_VIOLATION" | "ERR_OLLAMA_UNAVAILABLE" | "ERR_LLM_SCHEMA_FAILED" | "ERR_INGESTION_BUSY" | "ERR_STALE_SNAPSHOT" | "ERR_UNRESOLVED_AMBIGUITIES";
             /** Details */
             details?: components["schemas"]["ErrorDetail"][];
             /** Message */
@@ -290,6 +422,109 @@ export interface components {
         ErrorResponse: {
             error: components["schemas"]["ErrorBody"];
         };
+        /** ExtractedClaim */
+        ExtractedClaim: {
+            /** Birthorderindex */
+            birthOrderIndex?: number | null;
+            /** Claimid */
+            claimId: string;
+            /**
+             * Claimkind
+             * @enum {string}
+             */
+            claimKind: "direct" | "kinship_term";
+            /** Directrelation */
+            directRelation?: ("parent_of" | "spouse_of" | "sibling_of") | null;
+            /** Objectref */
+            objectRef: string;
+            /** Relationterm */
+            relationTerm?: string | null;
+            /**
+             * Seniorityhint
+             * @default unknown
+             * @enum {string}
+             */
+            seniorityHint: "elder" | "younger" | "unknown";
+            /**
+             * Sidehint
+             * @default unknown
+             * @enum {string}
+             */
+            sideHint: "paternal" | "maternal" | "unknown";
+            /** Subjectref */
+            subjectRef: string;
+            /**
+             * Unionstatus
+             * @default unknown
+             * @enum {string}
+             */
+            unionStatus: "active" | "divorced" | "widowed" | "unknown";
+        };
+        /** ExtractedPerson */
+        ExtractedPerson: {
+            /** Aliases */
+            aliases?: string[];
+            /**
+             * Birthcirca
+             * @default false
+             */
+            birthCirca: boolean;
+            /** Birthdatenote */
+            birthDateNote?: string | null;
+            /** Birthday */
+            birthDay?: number | null;
+            /** Birthmonth */
+            birthMonth?: number | null;
+            /** Birthyear */
+            birthYear?: number | null;
+            /**
+             * Deathcirca
+             * @default false
+             */
+            deathCirca: boolean;
+            /** Deathdatenote */
+            deathDateNote?: string | null;
+            /** Deathday */
+            deathDay?: number | null;
+            /** Deathmonth */
+            deathMonth?: number | null;
+            /** Deathyear */
+            deathYear?: number | null;
+            /** Displayname */
+            displayName: string;
+            /**
+             * Gender
+             * @default unknown
+             * @enum {string}
+             */
+            gender: "male" | "female" | "non_binary" | "unknown";
+            /** Isliving */
+            isLiving?: boolean | null;
+            /**
+             * Isplaceholderhint
+             * @default false
+             */
+            isPlaceholderHint: boolean;
+            /** Nativeplace */
+            nativePlace?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Tempid */
+            tempId: string;
+        };
+        /** ExtractionMetricsSummary */
+        ExtractionMetricsSummary: {
+            /** Completiontokens */
+            completionTokens?: number | null;
+            /** Latencyms */
+            latencyMs: number;
+            /** Model */
+            model: string;
+            /** Prompttokens */
+            promptTokens?: number | null;
+            /** Retrytriggered */
+            retryTriggered: boolean;
+        };
         /** FamilyGraph */
         FamilyGraph: {
             /** People */
@@ -302,6 +537,48 @@ export interface components {
             schemaVersion: 1;
             /** Unions */
             unions?: components["schemas"]["Union"][];
+        };
+        /** FieldOverwriteItem */
+        FieldOverwriteItem: {
+            /** Existingvalue */
+            existingValue: string;
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "displayName" | "gender" | "birthDate" | "deathDate" | "isLiving" | "nativePlace" | "notes";
+            /** Persondisplayname */
+            personDisplayName: string;
+            /**
+             * Personid
+             * Format: uuid
+             */
+            personId: string;
+            /** Proposedvalue */
+            proposedValue: string;
+            /** Tempid */
+            tempId: string;
+        };
+        /** FuzzyMatchCandidate */
+        FuzzyMatchCandidate: {
+            /** Candidatedisplayname */
+            candidateDisplayName: string;
+            /**
+             * Candidatepersonid
+             * Format: uuid
+             */
+            candidatePersonId: string;
+            /** Extractedname */
+            extractedName: string;
+            /**
+             * Matchedvia
+             * @enum {string}
+             */
+            matchedVia: "displayName" | "alias";
+            /** Similarity */
+            similarity: number;
+            /** Tempid */
+            tempId: string;
         };
         /** GraphMutationResponse */
         GraphMutationResponse: {
@@ -343,6 +620,91 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /** IngestionApplyRequest */
+        IngestionApplyRequest: {
+            /** Basesnapshotid */
+            baseSnapshotId: number;
+            extraction: components["schemas"]["Stage1Extraction"];
+            resolutions?: components["schemas"]["UserResolutions"];
+        };
+        /** IngestionExtractRequest */
+        IngestionExtractRequest: {
+            /** Anchorpersonid */
+            anchorPersonId?: string | null;
+            /** Notetext */
+            noteText: string;
+        };
+        /** IngestionRecompileRequest */
+        IngestionRecompileRequest: {
+            /** Basesnapshotid */
+            baseSnapshotId: number;
+            extraction: components["schemas"]["Stage1Extraction"];
+            resolutions?: components["schemas"]["UserResolutions"];
+        };
+        /** IngestionRejectRequest */
+        IngestionRejectRequest: {
+            /**
+             * Ambiguitycount
+             * @default 0
+             */
+            ambiguityCount: number;
+            /**
+             * Claimedcount
+             * @default 0
+             */
+            claimedCount: number;
+            /**
+             * Quarantinedcount
+             * @default 0
+             */
+            quarantinedCount: number;
+        };
+        /** IngestionRejectResponse */
+        IngestionRejectResponse: {
+            /** Recorded */
+            recorded: boolean;
+        };
+        /** IngestionStatusResponse */
+        IngestionStatusResponse: {
+            /** Guidance */
+            guidance: string;
+            /** Modelavailable */
+            modelAvailable: boolean;
+            /** Modelconfigured */
+            modelConfigured: string;
+            /** Modelloaded */
+            modelLoaded: boolean;
+            /** Ollamareachable */
+            ollamaReachable: boolean;
+            /** Sizebytes */
+            sizeBytes?: number | null;
+            /** Sizevrambytes */
+            sizeVramBytes?: number | null;
+            /** Vramfullyresident */
+            vramFullyResident?: boolean | null;
+            /** Warnings */
+            warnings?: components["schemas"]["WarningItem"][];
+        };
+        /** InitialConflictItem */
+        InitialConflictItem: {
+            /** Existingdisplayname */
+            existingDisplayName: string;
+            /** Existinginitials */
+            existingInitials: string[];
+            /**
+             * Existingpersonid
+             * Format: uuid
+             */
+            existingPersonId: string;
+            /** Extractedinitials */
+            extractedInitials: string[];
+            /** Extractedname */
+            extractedName: string;
+            /** Reason */
+            reason: string;
+            /** Tempid */
+            tempId: string;
         };
         /** KinshipAnchorLabel */
         KinshipAnchorLabel: {
@@ -585,6 +947,121 @@ export interface components {
             /** Notes */
             notes?: string | null;
         };
+        /** ProposalDiffSummary */
+        ProposalDiffSummary: {
+            /** Newpeoplecount */
+            newPeopleCount: number;
+            /** Newunionscount */
+            newUnionsCount: number;
+            /** People */
+            people: components["schemas"]["ProposedPersonSummary"][];
+            /** Reusedplaceholdercount */
+            reusedPlaceholderCount: number;
+            /** Unions */
+            unions: components["schemas"]["ProposedUnionSummary"][];
+            /** Updatedpeoplecount */
+            updatedPeopleCount: number;
+            /** Updatedunionscount */
+            updatedUnionsCount: number;
+        };
+        /** ProposalResponse */
+        ProposalResponse: {
+            /** Ambiguities */
+            ambiguities: components["schemas"]["AmbiguityItem"][];
+            /** Anchorpersonid */
+            anchorPersonId?: string | null;
+            /** Basesnapshotid */
+            baseSnapshotId: number;
+            diff: components["schemas"]["ProposalDiffSummary"];
+            extraction: components["schemas"]["Stage1Extraction"];
+            /** Fieldoverwrites */
+            fieldOverwrites: components["schemas"]["FieldOverwriteItem"][];
+            /** Fuzzymatches */
+            fuzzyMatches: components["schemas"]["FuzzyMatchCandidate"][];
+            /** Initialconflicts */
+            initialConflicts: components["schemas"]["InitialConflictItem"][];
+            metrics?: components["schemas"]["ExtractionMetricsSummary"] | null;
+            proposedGraph: components["schemas"]["FamilyGraph"];
+            /** Quarantinedclaims */
+            quarantinedClaims: components["schemas"]["QuarantinedClaimItem"][];
+            /** Unresolvedambiguitycount */
+            unresolvedAmbiguityCount: number;
+            /** Warnings */
+            warnings: components["schemas"]["WarningItem"][];
+        };
+        /** ProposedPersonSummary */
+        ProposedPersonSummary: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "update" | "reuse_placeholder" | "anchor";
+            /** Displayname */
+            displayName: string;
+            /**
+             * Gender
+             * @enum {string}
+             */
+            gender: "male" | "female" | "non_binary" | "unknown";
+            /** Isplaceholder */
+            isPlaceholder: boolean;
+            /**
+             * Personid
+             * Format: uuid
+             */
+            personId: string;
+            /** Tempid */
+            tempId?: string | null;
+        };
+        /** ProposedUnionSummary */
+        ProposedUnionSummary: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "update";
+            /** Childids */
+            childIds: string[];
+            /** Childnames */
+            childNames: string[];
+            /** Partnerids */
+            partnerIds: string[];
+            /** Partnernames */
+            partnerNames: string[];
+            /**
+             * Unionid
+             * Format: uuid
+             */
+            unionId: string;
+            /**
+             * Unionstatus
+             * @enum {string}
+             */
+            unionStatus: "active" | "divorced" | "widowed" | "unknown";
+        };
+        /** QuarantinedClaimItem */
+        QuarantinedClaimItem: {
+            /** Claimid */
+            claimId: string;
+            /** Reason */
+            reason: string;
+            /** Reasoncode */
+            reasonCode: string;
+            /**
+             * Warningcode
+             * @enum {string}
+             */
+            warningCode: "WARN_BIRTH_ORDER_DATE_CONFLICT" | "WARN_PARALLEL_COUSIN_UNION" | "WARN_AUNT_NEPHEW_UNION" | "WARN_UNION_PRUNED" | "WARN_MERGE_FIELD_CONFLICT" | "WARN_VRAM_OFFLOAD" | "WARN_UNMAPPED_KINSHIP_TERM" | "WARN_INITIAL_CONFLICT" | "WARN_FUZZY_MATCH_CANDIDATE" | "WARN_FIELD_OVERWRITE" | "WARN_CLAIM_QUARANTINED";
+        };
+        /** Stage1Extraction */
+        Stage1Extraction: {
+            /** Ambiguitynotes */
+            ambiguityNotes?: string[];
+            /** Claims */
+            claims?: components["schemas"]["ExtractedClaim"][];
+            /** People */
+            people?: components["schemas"]["ExtractedPerson"][];
+        };
         /** UndoRequest */
         UndoRequest: Record<string, never>;
         /** Union */
@@ -677,6 +1154,21 @@ export interface components {
             /** Uniontype */
             unionType?: ("marriage" | "partnership" | "unknown") | null;
         };
+        /** UserResolutions */
+        UserResolutions: {
+            /** Anchorpersonid */
+            anchorPersonId?: string | null;
+            /** Entitylinks */
+            entityLinks?: {
+                [key: string]: string;
+            };
+            /** Skippedclaimids */
+            skippedClaimIds?: string[];
+            /** Termchoices */
+            termChoices?: {
+                [key: string]: string;
+            };
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -696,7 +1188,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "WARN_BIRTH_ORDER_DATE_CONFLICT" | "WARN_PARALLEL_COUSIN_UNION" | "WARN_AUNT_NEPHEW_UNION" | "WARN_UNION_PRUNED" | "WARN_MERGE_FIELD_CONFLICT";
+            code: "WARN_BIRTH_ORDER_DATE_CONFLICT" | "WARN_PARALLEL_COUSIN_UNION" | "WARN_AUNT_NEPHEW_UNION" | "WARN_UNION_PRUNED" | "WARN_MERGE_FIELD_CONFLICT" | "WARN_VRAM_OFFLOAD" | "WARN_UNMAPPED_KINSHIP_TERM" | "WARN_INITIAL_CONFLICT" | "WARN_FUZZY_MATCH_CANDIDATE" | "WARN_FIELD_OVERWRITE" | "WARN_CLAIM_QUARANTINED";
             /** Entityids */
             entityIds?: string[];
             /** Fields */
@@ -898,6 +1390,356 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    apply_ingestion_api_ingestion_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestionApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphMutationResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    extract_from_notes_api_ingestion_extract_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestionExtractRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    recompile_ingestion_api_ingestion_recompile_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestionRecompileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reject_ingestion_api_ingestion_reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestionRejectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestionRejectResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_ingestion_status_api_ingestion_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestionStatusResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

@@ -153,6 +153,7 @@ class SnapshotStore:
         self,
         action_type: ActionType,
         mutator: Callable[[FamilyGraph], MutationResult],
+        expected_snapshot_id: int | None = None,
     ) -> GraphMutationResponse:
         with self._lock:
             conn = self._connect()
@@ -160,7 +161,13 @@ class SnapshotStore:
             try:
                 conn.execute("BEGIN IMMEDIATE;")
                 in_tx = True
-                _, current_graph, _ = self._load_head_row(conn)
+                head_id, current_graph, _ = self._load_head_row(conn)
+                if expected_snapshot_id is not None and head_id != expected_snapshot_id:
+                    raise AppError(
+                        "ERR_STALE_SNAPSHOT",
+                        "Tree changed while reviewing proposal; please re-extract.",
+                        409,
+                    )
                 result = mutator(current_graph)
                 canonical = canonicalize_graph(result.graph)
                 cursor = conn.execute(

@@ -3,9 +3,12 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from familytree.errors import AppError
 
 CRUD_MAX_BYTES: int = 256 * 1024  # 256 KiB
 IMPORT_MAX_BYTES: int = 10 * 1024 * 1024  # 10 MiB
@@ -14,6 +17,16 @@ DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 )
+
+DEFAULT_OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
+DEFAULT_OLLAMA_MODEL: str = "gemma4:e4b"
+DEFAULT_OLLAMA_NUM_CTX: int = 4096
+DEFAULT_OLLAMA_NUM_PREDICT: int = 1024
+DEFAULT_OLLAMA_TIMEOUT_SECONDS: int = 75
+DEFAULT_OLLAMA_KEEP_ALIVE: str = "5m"
+DEFAULT_LOG_DIR: Path = Path("logs")
+
+_KEEP_ALIVE_RE = re.compile(r"^(0|-1|\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))$")
 
 
 def is_loopback_host(host: str) -> bool:
@@ -39,6 +52,46 @@ def validate_loopback_host(host: str) -> str:
             "('127.0.0.1', 'localhost', '::1') are permitted."
         )
     return cleaned
+
+
+def validate_ollama_base_url(raw_url: str) -> str:
+    cleaned = raw_url.strip()
+    try:
+        parsed = urlsplit(cleaned)
+        port = parsed.port
+    except ValueError as exc:
+        raise AppError(
+            "ERR_LOOPBACK_VIOLATION",
+            "Ollama base URL must be a valid loopback HTTP(S) URL without credentials.",
+            500,
+        ) from exc
+
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or bool(parsed.query)
+        or bool(parsed.fragment)
+        or parsed.path not in {"", "/"}
+    ):
+        raise AppError(
+            "ERR_LOOPBACK_VIOLATION",
+            "Ollama base URL must be a valid loopback HTTP(S) URL without credentials.",
+            500,
+        )
+
+    hostname = (parsed.hostname or "").lower()
+    if not is_loopback_host(hostname):
+        raise AppError(
+            "ERR_LOOPBACK_VIOLATION",
+            "Ollama base URL must be a valid loopback HTTP(S) URL without credentials.",
+            500,
+        )
+
+    port_part = f":{port}" if port is not None else ""
+    host_display = f"[{hostname}]" if ":" in hostname else hostname
+    return f"{parsed.scheme.lower()}://{host_display}{port_part}"
 
 
 def normalize_origin(origin: str) -> str:
@@ -79,12 +132,29 @@ def parse_allowed_origins(raw: str | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys(normalize_origin(item) for item in items))
 
 
+def _parse_env_int(env_name: str, default: int) -> int:
+    raw = os.getenv(env_name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError as exc:
+        raise ValueError(f"Invalid integer value for {env_name}.") from exc
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str = "127.0.0.1"
     port: int = 8000
     db_path: Path = Path("data/personal/personal.db")
     allowed_origins: tuple[str, ...] = DEFAULT_ALLOWED_ORIGINS
+    ollama_base_url: str = DEFAULT_OLLAMA_BASE_URL
+    ollama_model: str = DEFAULT_OLLAMA_MODEL
+    ollama_num_ctx: int = DEFAULT_OLLAMA_NUM_CTX
+    ollama_num_predict: int = DEFAULT_OLLAMA_NUM_PREDICT
+    ollama_timeout_seconds: int = DEFAULT_OLLAMA_TIMEOUT_SECONDS
+    ollama_keep_alive: str = DEFAULT_OLLAMA_KEEP_ALIVE
+    log_dir: Path = DEFAULT_LOG_DIR
 
     def __post_init__(self) -> None:
         validated_host = validate_loopback_host(self.host)
@@ -96,6 +166,37 @@ class Settings:
             raise ValueError("allowed_origins must contain at least one loopback origin.")
         object.__setattr__(self, "allowed_origins", validated_origins)
 
+        validated_ollama_url = validate_ollama_base_url(self.ollama_base_url)
+        object.__setattr__(self, "ollama_base_url", validated_ollama_url)
+
+        model_trimmed = self.ollama_model.strip()
+        if not model_trimmed:
+            raise ValueError("ollama_model must be a non-empty model tag.")
+        object.__setattr__(self, "ollama_model", model_trimmed)
+
+        if isinstance(self.ollama_num_ctx, bool) or not (2048 <= self.ollama_num_ctx <= 8192):
+            raise ValueError("ollama_num_ctx must be between 2048 and 8192.")
+        if isinstance(self.ollama_num_predict, bool) or not (
+            256 <= self.ollama_num_predict <= 2048
+        ):
+            raise ValueError("ollama_num_predict must be between 256 and 2048.")
+        if isinstance(self.ollama_timeout_seconds, bool) or not (
+            15 <= self.ollama_timeout_seconds <= 120
+        ):
+            raise ValueError("ollama_timeout_seconds must be between 15 and 120.")
+
+        keep_alive_trimmed = self.ollama_keep_alive.strip()
+        if not _KEEP_ALIVE_RE.match(keep_alive_trimmed):
+            raise ValueError("ollama_keep_alive must be a valid Ollama duration string.")
+        object.__setattr__(self, "ollama_keep_alive", keep_alive_trimmed)
+
+        resolved_log_dir = (
+            self.log_dir if isinstance(self.log_dir, Path) else Path(self.log_dir)
+        )
+        if not str(resolved_log_dir).strip():
+            raise ValueError("log_dir must not be empty.")
+        object.__setattr__(self, "log_dir", resolved_log_dir)
+
     @classmethod
     def from_env(cls) -> Settings:
         host = os.getenv("FAMILYTREE_HOST", "127.0.0.1")
@@ -106,9 +207,29 @@ class Settings:
             raise ValueError(f"Invalid FAMILYTREE_PORT: {port_raw!r}") from exc
         db_path = Path(os.getenv("FAMILYTREE_DB_PATH", "data/personal/personal.db"))
         allowed_origins = parse_allowed_origins(os.getenv("FAMILYTREE_ALLOWED_ORIGINS"))
+
+        ollama_base_url = os.getenv("FAMILYTREE_OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL)
+        ollama_model = os.getenv("FAMILYTREE_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+        ollama_num_ctx = _parse_env_int("FAMILYTREE_OLLAMA_NUM_CTX", DEFAULT_OLLAMA_NUM_CTX)
+        ollama_num_predict = _parse_env_int(
+            "FAMILYTREE_OLLAMA_NUM_PREDICT", DEFAULT_OLLAMA_NUM_PREDICT
+        )
+        ollama_timeout_seconds = _parse_env_int(
+            "FAMILYTREE_OLLAMA_TIMEOUT_SECONDS", DEFAULT_OLLAMA_TIMEOUT_SECONDS
+        )
+        ollama_keep_alive = os.getenv("FAMILYTREE_OLLAMA_KEEP_ALIVE", DEFAULT_OLLAMA_KEEP_ALIVE)
+        log_dir = Path(os.getenv("FAMILYTREE_LOG_DIR", str(DEFAULT_LOG_DIR)))
+
         return cls(
             host=host,
             port=port,
             db_path=db_path,
             allowed_origins=allowed_origins,
+            ollama_base_url=ollama_base_url,
+            ollama_model=ollama_model,
+            ollama_num_ctx=ollama_num_ctx,
+            ollama_num_predict=ollama_num_predict,
+            ollama_timeout_seconds=ollama_timeout_seconds,
+            ollama_keep_alive=ollama_keep_alive,
+            log_dir=log_dir,
         )
