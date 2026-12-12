@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { FamilyGraph } from "../../../api/client";
+import type { FamilyGraph, KinshipAnchorLabel } from "../../../api/client";
+import { LAYOUT_CONSTANTS } from "../../../layout/types";
 import * as pedigreeLayoutModule from "../../../layout/pedigreeLayout";
 import { TreeCanvas, type FocusRequest } from "../index";
 
@@ -277,5 +278,74 @@ describe("TreeCanvas", () => {
     expect(Number(scaleMatch?.[1])).toBeGreaterThanOrEqual(0.85);
 
     layoutSpy.mockRestore();
+  });
+
+  it("renders Anchor and bilingual kinship badges on PersonCard and PlaceholderCard while preserving fixed dimensions and Demo Mode hiding", () => {
+    const p1Id = "11111111-1111-4111-8111-111111111111";
+    const phId = "22222222-2222-4222-8222-222222222222";
+    const p3Id = "33333333-3333-4333-8333-333333333333";
+
+    const kinshipLabelsByPersonId: Record<string, KinshipAnchorLabel> = {
+      [phId]: {
+        primaryLabel: "Kanavar / கணவர்",
+        romanized: "Kanavar",
+        tamilScript: "கணவர்",
+        englishGloss: "Husband",
+        hopCount: 1,
+        isConsanguineal: false,
+        fallbackApplied: false,
+      },
+      [p3Id]: {
+        primaryLabel: "Magal / மகள்",
+        romanized: "Magal",
+        tamilScript: "மகள்",
+        englishGloss: "Daughter",
+        hopCount: 1,
+        isConsanguineal: true,
+        fallbackApplied: false,
+      },
+    };
+
+    const { rerender } = render(
+      <TreeCanvas
+        {...makeDefaultProps({
+          anchorPersonId: p1Id,
+          kinshipLabelsByPersonId,
+          isDemoMode: false,
+        })}
+      />,
+    );
+
+    expect(LAYOUT_CONSTANTS.personWidth).toBe(180);
+    expect(LAYOUT_CONSTANTS.personHeight).toBe(76);
+    expect(LAYOUT_CONSTANTS.placeholderWidth).toBe(150);
+    expect(LAYOUT_CONSTANTS.placeholderHeight).toBe(52);
+
+    const anchorBadge = screen.getByTestId(`kinship-badge-${p1Id}`);
+    expect(anchorBadge).toHaveTextContent("Anchor");
+    expect(screen.getByTestId(`person-card-${p1Id}`)).toHaveClass("is-anchor");
+
+    const phBadge = screen.getByTestId(`kinship-badge-${phId}`);
+    expect(phBadge).toHaveTextContent("Kanavar / கணவர்");
+    expect(phBadge).toHaveAttribute("title", "Kanavar / கணவர் — Husband");
+    expect(phBadge.closest(".placeholder-card-meta")).not.toBeNull();
+
+    const childBadge = screen.getByTestId(`kinship-badge-${p3Id}`);
+    expect(childBadge).toHaveTextContent("Magal / மகள்");
+    expect(childBadge).toHaveAttribute("title", "Magal / மகள் — Daughter");
+
+    // Demo Mode hides all kinship & anchor badges
+    rerender(
+      <TreeCanvas
+        {...makeDefaultProps({
+          anchorPersonId: p1Id,
+          kinshipLabelsByPersonId,
+          isDemoMode: true,
+        })}
+      />,
+    );
+    expect(screen.queryByTestId(`kinship-badge-${p1Id}`)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(`kinship-badge-${phId}`)).not.toBeInTheDocument();
+    expect(screen.queryByTestId(`kinship-badge-${p3Id}`)).not.toBeInTheDocument();
   });
 });

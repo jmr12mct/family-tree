@@ -108,6 +108,50 @@ button:disabled {
   color: #ffffff;
 }
 
+.ft-top-bar-toggle-group {
+  display: inline-flex;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  overflow: hidden;
+}
+
+.ft-top-bar-toggle-group button {
+  border: none;
+  border-radius: 0;
+}
+
+.ft-top-bar-toggle-group button + button {
+  border-left: 1px solid #cbd5e1;
+}
+
+.ft-top-bar-toggle-group button[aria-pressed="true"] {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.ft-anchor-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid #0f766e;
+  border-radius: 9999px;
+  background: #f0fdfa;
+  color: #115e59;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.ft-anchor-pill button {
+  padding: 0.125rem 0.4375rem;
+  border: 1px solid #0f766e;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #0f766e;
+  font-size: 0.75rem;
+}
+
 /* Warnings Bar */
 .ft-warnings-bar {
   padding: 0.5rem 1rem;
@@ -848,6 +892,132 @@ button.ft-danger-button:hover:not(:disabled) {
   justify-content: flex-end;
   gap: 0.5rem;
   margin-top: 0.25rem;
+}
+
+/* Relationship Finder Modal */
+.ft-relationship-modal {
+  max-width: 44rem;
+}
+
+.ft-rf-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ft-rf-header .ft-top-bar-toggle-group button {
+  padding: 0.3125rem 0.625rem;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.ft-rf-header .ft-top-bar-toggle-group button[aria-pressed="true"] {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.ft-rf-pickers {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.ft-rf-picker-col {
+  min-width: 0;
+}
+
+.ft-rf-swap-col {
+  display: flex;
+  align-items: center;
+  padding-bottom: 0.625rem;
+}
+
+.ft-rf-swap-button {
+  padding: 0.4375rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.ft-rf-swap-button:hover {
+  background: #e2e8f0;
+}
+
+.ft-rf-results {
+  padding: 0.875rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  background: #f8fafc;
+}
+
+.ft-rf-primary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.ft-rf-primary-label {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ft-rf-primary-gloss {
+  font-size: 0.875rem;
+  color: #475569;
+}
+
+.ft-rf-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.ft-badge-consanguineal {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.ft-badge-affinal {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.ft-rf-secondary {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #e2e8f0;
+}
+
+.ft-rf-secondary-list {
+  margin: 0.375rem 0 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.ft-rf-secondary-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.ft-rf-empty-result {
+  font-size: 0.875rem;
+  color: #475569;
 }
 
 @media (max-width: 900px) {

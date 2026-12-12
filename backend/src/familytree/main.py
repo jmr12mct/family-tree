@@ -21,7 +21,7 @@ from familytree.middleware import (
     error_logger,
     mark_scope_error_code,
 )
-from familytree.routes import graph, health, people, unions
+from familytree.routes import graph, health, kinship, people, unions
 from familytree.storage import SnapshotStore
 
 
@@ -109,6 +109,7 @@ def create_app(
     app.include_router(graph.router)
     app.include_router(people.router)
     app.include_router(unions.router)
+    app.include_router(kinship.router)
 
     return app
 
