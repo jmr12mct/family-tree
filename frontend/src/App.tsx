@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { apiClient, type ApiClient, type LanguagePack } from "./api/client";
 import { TreeCanvas } from "./components/canvas";
 import { InspectorPanel } from "./components/inspector";
+import { NoteImportModal } from "./components/ingestion";
 import { RelationshipFinderModal } from "./components/kinship";
 import {
   BackupModals,
@@ -59,6 +60,7 @@ export default function App({ client = apiClient }: AppProps = {}) {
         anchorPersonName={anchorPersonName}
         onChangeLanguagePack={workspace.setLanguagePack}
         onOpenRelationshipFinder={workspace.openRelationshipFinder}
+        onOpenNoteImport={workspace.openNoteImportModal}
         onClearAnchor={workspace.clearAnchor}
         onUndo={workspace.undoGraph}
         onAddPerson={workspace.startCreatePerson}
@@ -202,6 +204,17 @@ export default function App({ client = apiClient }: AppProps = {}) {
         onChangeLanguagePack={workspace.setLanguagePack}
         onFindRelationship={handleFindRelationship}
         onClose={workspace.closeRelationshipFinder}
+      />
+
+      <NoteImportModal
+        isOpen={workspace.isNoteImportOpen}
+        isDemoMode={workspace.isDemoMode}
+        graph={workspace.graph}
+        defaultAnchorPersonId={workspace.anchorPersonId ?? workspace.selectedPersonId ?? null}
+        isApplying={workspace.isMutating}
+        client={client}
+        onApplyProposal={workspace.applyIngestion}
+        onClose={workspace.closeNoteImportModal}
       />
     </div>
   );

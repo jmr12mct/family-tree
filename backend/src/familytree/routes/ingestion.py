@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request
+
+from familytree.errors import AppError, ErrorResponse
+from familytree.graph_engine import MutationResult
+from familytree.ingestion import (
+    AnchorSummary,
+    ExtractionMetricsSummary,
+    IngestionApplyRequest,
+    IngestionExtractRequest,
+    IngestionRecompileRequest,
+    IngestionRejectRequest,
+    IngestionRejectResponse,
+    IngestionStatusResponse,
+    ProposalResponse,
+    Stage1Extraction,
+    UserResolutions,
+    build_stage1_prompts,
+    compile_for_apply,
+    compile_ingestion_proposal,
+)
+from familytree.llm import AdapterCallFailedError, ExtractionModelAdapter
+from familytree.models import FamilyGraph, GraphMutationResponse
+from familytree.observability import ProposalOutcomeEvent, TelemetryLogger
+from familytree.routes import StoreDep
+
+router = APIRouter(prefix="/api/ingestion", tags=["ingestion"])
+
+
+def get_llm_adapter(request: Request) -> ExtractionModelAdapter:
+    adapter = getattr(request.app.state, "llm_adapter", None)
+    if adapter is None:
+        raise AppError("ERR_INTERNAL_ERROR", "LLM adapter is not initialized.", 500)
+    return adapter
+
+
+def get_telemetry(request: Request) -> TelemetryLogger:
+    telemetry = getattr(request.app.state, "telemetry", None)
+    if not isinstance(telemetry, TelemetryLogger):
+        raise AppError("ERR_INTERNAL_ERROR", "Telemetry logger is not initialized.", 500)
+    return telemetry
+
+
+AdapterDep = Annotated[ExtractionModelAdapter, Depends(get_llm_adapter)]
+TelemetryDep = Annotated[TelemetryLogger, Depends(get_telemetry)]
+
+
+@router.get(
+    "/status",
+    response_model=IngestionStatusResponse,
+    responses={
+        500: {"model": ErrorResponse},
+    },
+)
+async def get_ingestion_status(adapter: AdapterDep) -> IngestionStatusResponse:
+    status_info = await adapter.check_status()
+    return IngestionStatusResponse.model_validate(status_info.model_dump())
+
+
+@router.post(
+    "/extract",
+    response_model=ProposalResponse,
+    responses={
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
+        415: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
+        500: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+async def extract_from_notes(
+    payload: IngestionExtractRequest,
+    store: StoreDep,
+    adapter: AdapterDep,
+    telemetry: TelemetryDep,
+) -> ProposalResponse:
+    head_state = store.get_head_state()
+    anchor_summary: AnchorSummary | None = None
+    if payload.anchorPersonId is not None:
+        anchor_person = next(
+            (p for p in head_state.graph.people if p.id == payload.anchorPersonId),
+            None,
+        )
+        if anchor_person is None:
+            raise AppError("ERR_NOT_FOUND", "Anchor person not found.", 404)
+        anchor_summary = AnchorSummary(
+            displayName=anchor_person.displayName,
+            gender=anchor_person.gender,
+        )
+
+    system_prompt, user_prompt = build_stage1_prompts(payload.noteText, anchor_summary)
+
+    try:
+        extraction_result = await adapter.extract_structured(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_model=Stage1Extraction,
+        )
+    except AdapterCallFailedError as exc:
+        telemetry.record_llm_metrics(exc.metrics)
+        raise
+
+    telemetry.record_llm_metrics(extraction_result.metrics)
+    proposal = compile_ingestion_proposal(
+        head_state.graph,
+        extraction_result.parsed,
+        UserResolutions(anchorPersonId=payload.anchorPersonId),
+        base_snapshot_id=head_state.snapshotId,
+    )
+    metrics_summary = ExtractionMetricsSummary(
+        model=extraction_result.metrics.model,
+        latencyMs=extraction_result.metrics.latencyMs,
+        promptTokens=extraction_result.metrics.promptTokens,
+        completionTokens=extraction_result.metrics.completionTokens,
+        retryTriggered=extraction_result.metrics.retryTriggered,
+    )
+    return proposal.model_copy(update={"metrics": metrics_summary})
+
+
+@router.post(
+    "/recompile",
+    response_model=ProposalResponse,
+    responses={
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
+        415: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
+)
+def recompile_ingestion(
+    payload: IngestionRecompileRequest,
+    store: StoreDep,
+) -> ProposalResponse:
+    head_state = store.get_head_state()
+    if payload.baseSnapshotId != head_state.snapshotId:
+        raise AppError(
+            "ERR_STALE_SNAPSHOT",
+            "Tree changed while reviewing proposal; please re-extract.",
+            409,
+        )
+    return compile_ingestion_proposal(
+        head_state.graph,
+        payload.extraction,
+        payload.resolutions,
+        base_snapshot_id=head_state.snapshotId,
+    )
+
+
+@router.post(
+    "/apply",
+    response_model=GraphMutationResponse,
+    responses={
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
+        415: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
+)
+def apply_ingestion(
+    payload: IngestionApplyRequest,
+    store: StoreDep,
+    telemetry: TelemetryDep,
+) -> GraphMutationResponse:
+    head_state = store.get_head_state()
+    if payload.baseSnapshotId != head_state.snapshotId:
+        telemetry.record_proposal_outcome(
+            ProposalOutcomeEvent(
+                outcome="stale_rejected",
+                claimedCount=len(payload.extraction.claims),
+                materializedPersonCount=0,
+                materializedUnionCount=0,
+                ambiguityCount=0,
+                quarantinedCount=0,
+            )
+        )
+        raise AppError(
+            "ERR_STALE_SNAPSHOT",
+            "Tree changed while reviewing proposal; please re-extract.",
+            409,
+        )
+
+    preflight_proposal, _ = compile_for_apply(
+        head_state.graph,
+        payload.extraction,
+        payload.resolutions,
+        base_snapshot_id=head_state.snapshotId,
+    )
+    if preflight_proposal.unresolvedAmbiguityCount > 0:
+        raise AppError(
+            "ERR_UNRESOLVED_AMBIGUITIES",
+            "Resolve or skip all ambiguous kinship terms before applying.",
+            422,
+        )
+
+    committed_proposal: ProposalResponse | None = None
+
+    def _mutator(current_graph: FamilyGraph) -> MutationResult:
+        nonlocal committed_proposal
+        proposal, mutation_result = compile_for_apply(
+            current_graph,
+            payload.extraction,
+            payload.resolutions,
+            base_snapshot_id=payload.baseSnapshotId,
+        )
+        if proposal.unresolvedAmbiguityCount > 0:
+            raise AppError(
+                "ERR_UNRESOLVED_AMBIGUITIES",
+                "Resolve or skip all ambiguous kinship terms before applying.",
+                422,
+            )
+        committed_proposal = proposal
+        return mutation_result
+
+    try:
+        response = store.run_mutation(
+            "ingestion_apply",
+            _mutator,
+            expected_snapshot_id=payload.baseSnapshotId,
+        )
+    except AppError as exc:
+        if exc.code == "ERR_STALE_SNAPSHOT":
+            telemetry.record_proposal_outcome(
+                ProposalOutcomeEvent(
+                    outcome="stale_rejected",
+                    claimedCount=len(payload.extraction.claims),
+                    materializedPersonCount=0,
+                    materializedUnionCount=0,
+                    ambiguityCount=len(preflight_proposal.ambiguities),
+                    quarantinedCount=len(preflight_proposal.quarantinedClaims),
+                )
+            )
+        raise
+
+    assert committed_proposal is not None
+    diff = committed_proposal.diff
+    telemetry.record_proposal_outcome(
+        ProposalOutcomeEvent(
+            outcome="approved",
+            claimedCount=len(payload.extraction.claims),
+            materializedPersonCount=(
+                diff.newPeopleCount + diff.updatedPeopleCount + diff.reusedPlaceholderCount
+            ),
+            materializedUnionCount=diff.newUnionsCount + diff.updatedUnionsCount,
+            ambiguityCount=len(committed_proposal.ambiguities),
+            quarantinedCount=len(committed_proposal.quarantinedClaims),
+        )
+    )
+    return response
+
+
+@router.post(
+    "/reject",
+    response_model=IngestionRejectResponse,
+    responses={
+        403: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
+        415: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
+)
+def reject_ingestion(
+    payload: IngestionRejectRequest,
+    telemetry: TelemetryDep,
+) -> IngestionRejectResponse:
+    telemetry.record_proposal_outcome(
+        ProposalOutcomeEvent(
+            outcome="rejected",
+            claimedCount=payload.claimedCount,
+            materializedPersonCount=0,
+            materializedUnionCount=0,
+            ambiguityCount=payload.ambiguityCount,
+            quarantinedCount=payload.quarantinedCount,
+        )
+    )
+    return IngestionRejectResponse(recorded=True)

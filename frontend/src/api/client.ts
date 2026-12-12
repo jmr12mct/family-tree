@@ -1,15 +1,29 @@
 import type { components } from "./schema.d.ts";
 
 export type AffectedEntities = components["schemas"]["AffectedEntities"];
+export type AmbiguityCandidate = components["schemas"]["AmbiguityCandidate"];
+export type AmbiguityItem = components["schemas"]["AmbiguityItem"];
 export type ErrorBody = components["schemas"]["ErrorBody"];
 export type ErrorCode = ErrorBody["code"];
 export type ApiErrorCode = ErrorCode | "ERR_NETWORK";
 export type ErrorDetail = components["schemas"]["ErrorDetail"];
 export type ErrorResponse = components["schemas"]["ErrorResponse"];
+export type ExtractedClaim = components["schemas"]["ExtractedClaim"];
+export type ExtractedPerson = components["schemas"]["ExtractedPerson"];
+export type ExtractionMetricsSummary = components["schemas"]["ExtractionMetricsSummary"];
 export type FamilyGraph = components["schemas"]["FamilyGraph"];
+export type FieldOverwriteItem = components["schemas"]["FieldOverwriteItem"];
+export type FuzzyMatchCandidate = components["schemas"]["FuzzyMatchCandidate"];
 export type GraphMutationResponse = components["schemas"]["GraphMutationResponse"];
 export type GraphStateResponse = components["schemas"]["GraphStateResponse"];
 export type HealthResponse = components["schemas"]["HealthResponse"];
+export type IngestionApplyRequest = components["schemas"]["IngestionApplyRequest"];
+export type IngestionExtractRequest = components["schemas"]["IngestionExtractRequest"];
+export type IngestionRecompileRequest = components["schemas"]["IngestionRecompileRequest"];
+export type IngestionRejectRequest = components["schemas"]["IngestionRejectRequest"];
+export type IngestionRejectResponse = components["schemas"]["IngestionRejectResponse"];
+export type IngestionStatusResponse = components["schemas"]["IngestionStatusResponse"];
+export type InitialConflictItem = components["schemas"]["InitialConflictItem"];
 export type KinshipAnchorLabel = components["schemas"]["KinshipAnchorLabel"];
 export type KinshipBetweenResponse = components["schemas"]["KinshipBetweenResponse"];
 export type KinshipFromResponse = components["schemas"]["KinshipFromResponse"];
@@ -23,10 +37,17 @@ export type Person = components["schemas"]["Person"];
 export type PersonCreate = components["schemas"]["PersonCreate"];
 export type PersonDeleteImpactResponse = components["schemas"]["PersonDeleteImpactResponse"];
 export type PersonUpdate = components["schemas"]["PersonUpdate"];
+export type ProposalDiffSummary = components["schemas"]["ProposalDiffSummary"];
+export type ProposalResponse = components["schemas"]["ProposalResponse"];
+export type ProposedPersonSummary = components["schemas"]["ProposedPersonSummary"];
+export type ProposedUnionSummary = components["schemas"]["ProposedUnionSummary"];
+export type QuarantinedClaimItem = components["schemas"]["QuarantinedClaimItem"];
+export type Stage1Extraction = components["schemas"]["Stage1Extraction"];
 export type Union = components["schemas"]["Union"];
 export type UnionCreate = components["schemas"]["UnionCreate"];
 export type UnionDeleteImpactResponse = components["schemas"]["UnionDeleteImpactResponse"];
 export type UnionUpdate = components["schemas"]["UnionUpdate"];
+export type UserResolutions = components["schemas"]["UserResolutions"];
 export type WarningItem = components["schemas"]["WarningItem"];
 
 export interface ApiClientErrorOptions {
@@ -76,6 +97,11 @@ export interface ApiClient {
     pack: LanguagePack,
   ): Promise<KinshipBetweenResponse>;
   getKinshipFrom(egoId: string, pack: LanguagePack): Promise<KinshipFromResponse>;
+  getIngestionStatus(): Promise<IngestionStatusResponse>;
+  extractFromNotes(payload: IngestionExtractRequest): Promise<ProposalResponse>;
+  recompileIngestion(payload: IngestionRecompileRequest): Promise<ProposalResponse>;
+  applyIngestion(payload: IngestionApplyRequest): Promise<GraphMutationResponse>;
+  rejectIngestion(payload: IngestionRejectRequest): Promise<IngestionRejectResponse>;
 }
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
@@ -291,6 +317,26 @@ export function createApiClient(baseUrl?: string, fetchImpl?: typeof fetch): Api
         "GET",
         `/api/kinship/from/${encodeURIComponent(egoId)}?${params.toString()}`,
       );
+    },
+
+    getIngestionStatus(): Promise<IngestionStatusResponse> {
+      return request<IngestionStatusResponse>("GET", "/api/ingestion/status");
+    },
+
+    extractFromNotes(payload: IngestionExtractRequest): Promise<ProposalResponse> {
+      return request<ProposalResponse>("POST", "/api/ingestion/extract", payload);
+    },
+
+    recompileIngestion(payload: IngestionRecompileRequest): Promise<ProposalResponse> {
+      return request<ProposalResponse>("POST", "/api/ingestion/recompile", payload);
+    },
+
+    applyIngestion(payload: IngestionApplyRequest): Promise<GraphMutationResponse> {
+      return request<GraphMutationResponse>("POST", "/api/ingestion/apply", payload);
+    },
+
+    rejectIngestion(payload: IngestionRejectRequest): Promise<IngestionRejectResponse> {
+      return request<IngestionRejectResponse>("POST", "/api/ingestion/reject", payload);
     },
   };
 }

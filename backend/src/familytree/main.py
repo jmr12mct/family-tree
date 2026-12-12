@@ -16,12 +16,14 @@ from familytree.errors import (
     ErrorResponse,
     sanitize_pydantic_errors,
 )
+from familytree.llm import OllamaAdapter
 from familytree.middleware import (
     SecurityAndLoggingMiddleware,
     error_logger,
     mark_scope_error_code,
 )
-from familytree.routes import graph, health, kinship, people, unions
+from familytree.observability import TelemetryLogger
+from familytree.routes import graph, health, ingestion, kinship, people, unions
 from familytree.storage import SnapshotStore
 
 
@@ -50,6 +52,8 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
+    app.state.llm_adapter = OllamaAdapter(resolved_settings)
+    app.state.telemetry = TelemetryLogger(resolved_settings.log_dir)
     if init_store:
         app.state.store = SnapshotStore(resolved_settings.db_path)
 
@@ -110,6 +114,7 @@ def create_app(
     app.include_router(people.router)
     app.include_router(unions.router)
     app.include_router(kinship.router)
+    app.include_router(ingestion.router)
 
     return app
 
