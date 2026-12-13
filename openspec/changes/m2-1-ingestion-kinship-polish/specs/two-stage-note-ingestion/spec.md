@@ -1,0 +1,57 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Scoped Stage 1 Extraction Prompt and Flat Schema
+Stage 1 extraction SHALL send only the pasted note (`1..8000` UTF-8 bytes inside `<USER_NOTE>` delimiters), optional `anchorPersonId` summary, and 2–3 synthetic English/Tanglish examples—never the full tree—constraining output to flat `Stage1Extraction` fields (`max 40` people, `max 60` claims, `max 20` ambiguity notes), inferring term-implied `gender`, extracting `isLiving`, separating residence (`notes`) from *ooru* (`nativePlace`), and capturing `birthOrderIndex` and `unionType`.
+
+#### Scenario: Default gender to unknown unless stated or term-implied
+- **WHEN** a note introduces `"Mani"` or `"Selvam"` without pronouns or gendered kinship terms, OR introduces `"My appa Sundar and my amma Revathi"`
+- **THEN** `"Mani"` and `"Selvam"` MUST bind `gender` strictly to `"unknown"`, while `"Sundar"` (`appa`) and `"Revathi"` (`amma`) MUST resolve `gender` to `"male"` and `"female"` respectively
+
+#### Scenario: Separate current residence from ancestral ooru and detect living status
+- **WHEN** a note states `"My appa Sundar and my amma Revathi live in Erode. We are from Madurai."`
+- **THEN** Stage 1 MUST set `isLiving=true` and current residence (`"Lives in Erode"`) in `notes` while reserving `nativePlace="Madurai"` strictly for explicit ancestral/birthplace cues
+
+#### Scenario: Conservative unionType extraction without guessing status on unstated parent couples
+- **WHEN** a note states `"Karthik and his wife Meena"` versus `"My appa Sundar and my amma Revathi"`
+- **THEN** `"wife"` MUST yield `unionType="marriage"` with `unionStatus="unknown"` unless status is stated, while unstated parent couples MUST NOT invent `unionStatus="active"`
+
+#### Scenario: Preserve chained relationship phrases via intermediate placeholders
+- **WHEN** a note states `"my chithi's husband Ramesh"` relative to an anchor person
+- **THEN** Stage 1 MUST emit an intermediate `isPlaceholderHint=true` person linked via verbatim `relationTerm="chithi"` and a direct `spouse_of` claim (`unionType="marriage"`) to `Ramesh`
+
+### Requirement: Placeholder Reuse, Overwrite Highlighting, and Claim Quarantine
+Stage 2 SHALL reuse matching existing `isPlaceholder=true` parents when expanding paths, surface non-empty field overwrites on linked people in `fieldOverwrites[]` (`WARN_FIELD_OVERWRITE`), dry-run graph invariants to isolate invalid claims into `quarantinedClaims[]` (`WARN_CLAIM_QUARANTINED`), and emit actionable guidance when an ancestor bridge fails solely because an existing parent has `gender="unknown"`.
+
+#### Scenario: Quarantine impossible date claim without aborting valid siblings
+- **WHEN** a note yields two valid relative claims and one claim where child `birthDate` precedes parent `birthDate`
+- **THEN** Stage 2 MUST quarantine only the offending claim with `WARN_CLAIM_QUARANTINED` and compile the valid claims cleanly
+
+#### Scenario: Emit actionable quarantine guidance when existing parent gender is unknown
+- **WHEN** a claim traces `"paternal grandfather"` across an existing two-parent union whose father/parent has `gender="unknown"`
+- **THEN** Stage 2 MUST quarantine that claim with `WARN_CLAIM_QUARANTINED` explaining that an existing parent's gender must be set first rather than reporting a generic multiple-parent-union error
+
+### Requirement: Stateless Re-Compilation and Single-Snapshot Atomic Apply
+The backend SHALL expose stateless `POST /api/ingestion/recompile` (zero LLM calls), `POST /api/ingestion/apply` (verifying `baseSnapshotId == head` else `409 ERR_STALE_SNAPSHOT`, blocking unresolved ambiguities, committing 1 atomic `"ingestion_apply"` snapshot), and `POST /api/ingestion/reject`, preserving `personOverrides` (by `tempId`) and `unionOverrides` (by `unionKey`) identically across re-compile and apply.
+
+#### Scenario: Re-wire chained claim instantaneously without re-prompting Ollama
+- **WHEN** the user selects `"Mother's younger sister"` or links the `"chithi"` placeholder to an existing aunt and triggers `POST /api/ingestion/recompile`
+- **THEN** the compiler MUST re-wire `"Ramesh"` to that aunt deterministically in milliseconds with zero LLM calls
+
+#### Scenario: Apply confirmed proposal in one undoable snapshot and detect staleness
+- **WHEN** `POST /api/ingestion/apply` runs with matching `baseSnapshotId`, resolved ambiguities, and optional inline `personOverrides` / `unionOverrides`, or with an outdated `baseSnapshotId`
+- **THEN** matching `baseSnapshotId` MUST commit 1 atomic snapshot preserving all overrides (undoable in 1 click), while stale `baseSnapshotId` MUST reject with `409 ERR_STALE_SNAPSHOT`
+
+## ADDED Requirements
+
+### Requirement: Same-Couple Union Coalescing and Child Birth-Order Preservation
+Stage 2 compilation SHALL coalesce compatible two-partner unions sharing the same couple while keeping incompatible historical unions separate and leaving isolated single-parent unions unmerged, and SHALL order `Union.childIds` and set `birthOrderKnown=true` from explicit `birthOrderIndex` or child `seniorityHint` cues.
+
+#### Scenario: Coalesce couple and ordered children into one union
+- **WHEN** a note introduces `"Karthik"`, `"his wife Meena"`, `"eldest daughter Malar"` (`birthOrderIndex=1`), and `"younger son Deepan"` (`seniorityHint="younger"`)
+- **THEN** Stage 2 MUST emit exactly one `{Karthik, Meena}` union (`unionType="marriage"`) with `childIds=[Malar, Deepan]` and `birthOrderKnown=true`
+
+#### Scenario: Keep distinct divorced and active remarriage unions separate
+- **WHEN** a note introduces Elena as `"divorced from Frank"` with daughter Hannah and `"married George"` with son Ian, or describes a divorced couple later remarrying
+- **THEN** Stage 2 MUST preserve separate unions whenever `unionStatus` or `unionType` conflict cleanly
