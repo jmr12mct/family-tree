@@ -35,8 +35,8 @@ def test_dev_and_test_datasets_meet_size_split_and_ten_slice_coverage() -> None:
     dev = scorer.load_eval_dataset(DEV_DATASET_PATH)
     test = scorer.load_eval_dataset(TEST_DATASET_PATH)
 
-    assert 16 <= len(dev.cases) <= 20
-    assert 26 <= len(test.cases) <= 30
+    assert 22 <= len(dev.cases) <= 26
+    assert 36 <= len(test.cases) <= 40
     assert scorer.validate_dataset_slice_coverage(dev) == []
     assert scorer.validate_dataset_slice_coverage(test) == []
 
@@ -50,10 +50,10 @@ def test_dev_and_test_datasets_meet_size_split_and_ten_slice_coverage() -> None:
     assert dev_notes.isdisjoint(test_notes)
 
     # Both languages must be well-represented in both splits
-    assert sum(1 for c in dev.cases if c.language == "en") >= 6
-    assert sum(1 for c in dev.cases if c.language == "tanglish") >= 6
-    assert sum(1 for c in test.cases if c.language == "en") >= 10
-    assert sum(1 for c in test.cases if c.language == "tanglish") >= 10
+    assert sum(1 for c in dev.cases if c.language == "en") >= 10
+    assert sum(1 for c in dev.cases if c.language == "tanglish") >= 10
+    assert sum(1 for c in test.cases if c.language == "en") >= 15
+    assert sum(1 for c in test.cases if c.language == "tanglish") >= 15
 
 
 def test_oracle_scores_perfect_on_both_dev_and_test_splits() -> None:
@@ -87,7 +87,16 @@ def test_oracle_scores_perfect_on_both_dev_and_test_splits() -> None:
         assert sc.stage2.quarantinedClaimRecall == 1.0
         assert sc.stage2.quarantineWarningRecall == 1.0
         assert sc.stage2.placeholderReuseRecall == 1.0
+        assert sc.stage2.unmappedTermRecall == 1.0
+        assert sc.stage2.unionShapePassRate == 1.0
         assert sc.stage2.noopPassRate == 1.0
+        assert sc.attributes.genderAccuracy == 1.0
+        assert sc.attributes.isLivingAccuracy == 1.0
+        assert sc.attributes.placeRoutingAccuracy == 1.0
+        assert sc.attributes.dateAccuracy == 1.0
+        assert sc.attributes.aliasRecall == 1.0
+        assert sc.attributes.unionMetaAccuracy == 1.0
+        assert sc.attributes.birthOrderAccuracy == 1.0
 
 
 def test_entity_alignment_guards_patronymic_initials_and_aligns_placeholders() -> None:
@@ -1020,6 +1029,7 @@ def test_offline_recorded_fixture_replay_passes_all_prd_gates(tmp_path: Path) ->
 
     md = report_out.read_text(encoding="utf-8")
     assert "**PASS**" in md
+    assert "## 3. Attribute & Metadata Accuracy" in md
     for sl in scorer.ALL_EVAL_SLICES:
         assert f"`{sl}`" in md
 
@@ -1252,3 +1262,152 @@ def test_ollama_runner_preserves_offloaded_vram_bytes_when_sticky(
     # Byte counts must remain consistent with the sticky OFFLOAD flag (4 GiB / 6 GiB, not 6/6)
     assert size_b == 6 * (1024**3)
     assert vram_b == 4 * (1024**3)
+
+
+def test_attribute_scoring_credits_stage2_gender_and_catches_1b_leaks() -> None:
+    case = scorer.EvalCase(
+        caseId="attr-01",
+        split="dev",
+        language="tanglish",
+        slice="tanglish_prose",
+        description="Checks Stage 2 appa gender resolution, unisex unknown guard, and 1B leak.",
+        noteText="En appa Sundar Trichy la irukkar. Mani en child.",
+        anchorSummary=AnchorSummary(displayName="Kavin", gender="male"),
+        expectedExtraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(
+                    tempId="p1",
+                    displayName="Sundar",
+                    gender="male",
+                    isLiving=True,
+                    notes="Lives in Trichy",
+                ),
+                ExtractedPerson(tempId="p2", displayName="Mani", gender="unknown"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="appa",
+                ),
+                ExtractedClaim(
+                    claimId="c2",
+                    subjectRef="ANCHOR",
+                    objectRef="p2",
+                    claimKind="direct",
+                    directRelation="parent_of",
+                ),
+            ],
+        ),
+    )
+    # Prediction leaves appa gender="unknown" (Stage 2 resolves male), leaks residence to
+    # nativePlace, and over-guesses Mani gender="male".
+    pred = scorer.CasePrediction(
+        caseId="attr-01",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(
+                    tempId="p1",
+                    displayName="Sundar",
+                    gender="unknown",
+                    isLiving=True,
+                    nativePlace="Trichy",
+                    notes="Lives in Trichy",
+                ),
+                ExtractedPerson(tempId="p2", displayName="Mani", gender="male"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="appa",
+                ),
+                ExtractedClaim(
+                    claimId="c2",
+                    subjectRef="ANCHOR",
+                    objectRef="p2",
+                    claimKind="direct",
+                    directRelation="parent_of",
+                ),
+            ],
+        ),
+    )
+    score = scorer.score_case(case, pred)
+    assert score.attributes.genderExpected == 2
+    assert score.attributes.genderCorrect == 1  # Sundar passed via Stage 2; Mani failed
+    assert score.attributes.isLivingExpected == 1
+    assert score.attributes.isLivingCorrect == 1
+    assert score.attributes.placeRoutingExpected == 1
+    assert score.attributes.placeRoutingCorrect == 0  # Residence leaked into nativePlace
+
+
+def test_stage2_unmapped_union_shape_and_zero_guard_checks() -> None:
+    anchor_id = UUID("11111111-1111-4111-8111-000000000001")
+    sibling_id = UUID("11111111-1111-4111-8111-000000000002")
+    case = scorer.EvalCase(
+        caseId="s2-check-01",
+        split="dev",
+        language="en",
+        slice="patronymic_initials",
+        description="Checks unmapped term, coalesced union count, ordered children, and 0 guards.",
+        noteText="R. Senthil is my brother. My sammandhi Natarajan visited.",
+        anchorSummary=AnchorSummary(displayName="Kavin", gender="male"),
+        anchorPersonId=anchor_id,
+        existingGraph=FamilyGraph(
+            schemaVersion=1,
+            people=[
+                Person(id=anchor_id, displayName="Kavin", gender="male"),
+                Person(id=sibling_id, displayName="K. Senthil", gender="male"),
+            ],
+            unions=[],
+        ),
+        expectedExtraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="p1", displayName="R. Senthil", gender="male"),
+                ExtractedPerson(tempId="p2", displayName="Natarajan", gender="male"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="ANCHOR",
+                    claimKind="direct",
+                    directRelation="sibling_of",
+                    seniorityHint="elder",
+                ),
+                ExtractedClaim(
+                    claimId="c2",
+                    subjectRef="p2",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="sammandhi",
+                ),
+            ],
+        ),
+        expectedStage2=scorer.ExpectedStage2Checks(
+            expectInitialConflictCount=1,
+            expectUnmappedTermCount=1,
+            expectNewUnionsCount=1,
+            expectOrderedUnionChildNames=[["R. Senthil", "Kavin"]],
+            expectZeroFuzzyMatches=True,
+            expectZeroInitialConflicts=True,
+        ),
+    )
+    pred = scorer.CasePrediction(
+        caseId="s2-check-01",
+        schemaValidPostRetry=True,
+        extraction=case.expectedExtraction,
+    )
+    score = scorer.score_case(case, pred)
+    assert score.stage2.unmappedTermExpected == 1
+    assert score.stage2.unmappedTermHits == 1
+    assert score.stage2.unionShapeChecksExpected == 4
+    # New unions == 1 (pass), ordered == ["R. Senthil", "Kavin"] (pass), zero fuzzy (pass),
+    # zero initial conflict (fail because R. Senthil conflicts with K. Senthil)
+    assert score.stage2.unionShapeChecksPassed == 3
+

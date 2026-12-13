@@ -1317,4 +1317,53 @@ describe("useWorkspace", () => {
     expect(result.current.canUndo).toBe(true);
     expect(result.current.noticeMessage).toMatch(/1-click Undo/i);
   });
+
+  it("auto-sets Canvas Anchor after applyIngestion only when unset", async () => {
+    const mockClient = createMockApiClient(BASE_GRAPH);
+    const { result } = renderHook(() => useWorkspace(mockClient));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.anchorPersonId).toBeNull();
+
+    const graphWithCarol: FamilyGraph = {
+      schemaVersion: 1,
+      people: [...(BASE_GRAPH.people ?? []), CAROL],
+      unions: BASE_GRAPH.unions,
+    };
+    vi.mocked(mockClient.applyIngestion)
+      .mockResolvedValueOnce(
+        makeMutationResponse(graphWithCarol, { updatedPersonIds: [CAROL_ID] }, 2, true),
+      )
+      .mockResolvedValueOnce(
+        makeMutationResponse(graphWithCarol, { updatedPersonIds: [CAROL_ID] }, 3, true),
+      );
+
+    // 1. Canvas Anchor unset -> applyIngestion with anchorPersonId=ALICE_ID auto-sets Alice
+    await act(async () => {
+      await result.current.applyIngestion({
+        baseSnapshotId: 1,
+        extraction: { people: [], claims: [], ambiguityNotes: [] },
+        resolutions: { anchorPersonId: ALICE_ID },
+      });
+    });
+    expect(result.current.anchorPersonId).toBe(ALICE_ID);
+    await waitFor(() => {
+      expect(mockClient.getKinshipFrom).toHaveBeenCalledWith(ALICE_ID, "en-generic");
+    });
+
+    // 2. Canvas Anchor already set to Carol -> applyIngestion with BOB_ID keeps Carol
+    act(() => {
+      result.current.setAnchorPerson(CAROL_ID);
+    });
+    expect(result.current.anchorPersonId).toBe(CAROL_ID);
+
+    await act(async () => {
+      await result.current.applyIngestion({
+        baseSnapshotId: 2,
+        extraction: { people: [], claims: [], ambiguityNotes: [] },
+        resolutions: { anchorPersonId: BOB_ID },
+      });
+    });
+    expect(result.current.anchorPersonId).toBe(CAROL_ID);
+  });
 });

@@ -44,6 +44,7 @@ from familytree.models import (
     Seniority,
     Union,
     UnionStatus,
+    UnionType,
     WarningItem,
     default_placeholder_name,
     normalize_aliases,
@@ -212,12 +213,32 @@ def _compile_internal(
     anchor_bound_id: UUID | None = resolutions.anchorPersonId or resolutions.entityLinks.get(
         "ANCHOR"
     )
-    extracted_by_id: dict[str, ExtractedPerson] = {p.tempId: p for p in extraction.people}
+    explicit_gender_override_temp_ids: set[str] = set()
+    extracted_by_id: dict[str, ExtractedPerson] = {}
+    for ext_person in extraction.people:
+        person_ov = resolutions.personOverrides.get(ext_person.tempId)
+        if person_ov is None:
+            extracted_by_id[ext_person.tempId] = ext_person
+            continue
+        updates: dict[str, object] = {}
+        if person_ov.gender is not None:
+            updates["gender"] = person_ov.gender
+            explicit_gender_override_temp_ids.add(ext_person.tempId)
+        if person_ov.isLiving is not None:
+            if person_ov.isLiving == "living":
+                updates["isLiving"] = True
+            elif person_ov.isLiving == "deceased":
+                updates["isLiving"] = False
+            else:
+                updates["isLiving"] = None
+        extracted_by_id[ext_person.tempId] = (
+            ext_person.model_copy(update=updates) if updates else ext_person
+        )
     skipped_set: set[str] = set(resolutions.skippedClaimIds)
 
     linked_temp_ids = {k for k in resolutions.entityLinks if k != "ANCHOR"}
     fuzzy_matches, initial_conflicts, fuzzy_warnings = find_fuzzy_matches_and_conflicts(
-        extraction.people,
+        list(extracted_by_id.values()),
         graph.people,
         linked_temp_ids=linked_temp_ids,
     )
@@ -228,6 +249,92 @@ def _compile_internal(
     anchor_speaker_id: UUID | None = None
     reused_placeholder_ids: set[UUID] = set()
     temp_id_for_person_id: dict[UUID, str] = {}
+    person_origin_key: dict[UUID, str] = {p.id: f"ex:{p.id}" for p in graph.people}
+    union_creation_seq: dict[UUID, int] = {}
+    next_union_seq = 0
+    child_order_hints: dict[UUID, tuple[int | None, Seniority]] = {}
+
+    def _assign_unique_origin_key(person_id: UUID, base_key: str) -> None:
+        used = set(person_origin_key.values())
+        candidate = base_key
+        suffix = 2
+        while candidate in used:
+            candidate = f"{base_key}:{suffix}"
+            suffix += 1
+        person_origin_key[person_id] = candidate
+
+    def _register_new_union(union: Union) -> None:
+        nonlocal next_union_seq
+        next_union_seq += 1
+        union_creation_seq[union.id] = next_union_seq
+        working_unions[union.id] = union
+
+    def _values_compatible(a: str, b: str) -> bool:
+        return a == "unknown" or b == "unknown" or a == b
+
+    def _merge_union_status(a: UnionStatus, b: UnionStatus) -> UnionStatus:
+        return a if a != "unknown" else b
+
+    def _merge_union_type(a: UnionType, b: UnionType) -> UnionType:
+        return a if a != "unknown" else b
+
+    def _record_child_order_hint(
+        child_id: UUID,
+        birth_order_index: int | None,
+        seniority_hint: Seniority,
+    ) -> None:
+        if birth_order_index is None and seniority_hint == "unknown":
+            return
+        prev_idx, prev_sen = child_order_hints.get(child_id, (None, "unknown"))
+        if birth_order_index is not None:
+            merged_idx = (
+                birth_order_index if prev_idx is None else min(prev_idx, birth_order_index)
+            )
+        else:
+            merged_idx = prev_idx
+        merged_sen: Seniority = (
+            prev_sen if prev_sen != "unknown" else seniority_hint
+        )
+        child_order_hints[child_id] = (merged_idx, merged_sen)
+
+    def _sort_union_children(union: Union) -> Union:
+        has_explicit_cues = False
+        for cid in union.childIds:
+            hint = child_order_hints.get(cid)
+            if hint is not None and (hint[0] is not None or hint[1] != "unknown"):
+                has_explicit_cues = True
+                break
+        if not has_explicit_cues:
+            return union
+
+        ranked: list[tuple[float, int, UUID]] = []
+        any_birth_index = False
+        any_seniority = False
+        for pos, cid in enumerate(union.childIds):
+            b_idx, sen = child_order_hints.get(cid, (None, "unknown"))
+            if b_idx is not None:
+                any_birth_index = True
+                rank = float(b_idx)
+            elif sen == "elder":
+                any_seniority = True
+                rank = 0.5
+            elif sen == "younger":
+                any_seniority = True
+                rank = 200.0
+            else:
+                rank = 100.0
+            ranked.append((rank, pos, cid))
+
+        ranked.sort(key=lambda item: (item[0], item[1]))
+        sorted_children = [item[2] for item in ranked]
+        birth_order_known = (
+            union.birthOrderKnown
+            or any_birth_index
+            or (len(sorted_children) >= 2 and any_seniority)
+        )
+        return union.model_copy(
+            update={"childIds": sorted_children, "birthOrderKnown": birth_order_known}
+        )
 
     field_overwrites: list[FieldOverwriteItem] = []
     overwrite_warnings: list[WarningItem] = []
@@ -683,6 +790,7 @@ def _compile_internal(
         working_people[new_id] = person
         materialized_by_temp_id[ext.tempId] = new_id
         temp_id_for_person_id[new_id] = ext.tempId
+        person_origin_key[new_id] = f"tmp:{ext.tempId}"
         return new_id
 
     def _materialize_ref(ref: str) -> UUID:
@@ -699,6 +807,7 @@ def _compile_internal(
                 )
                 working_people[speaker.id] = speaker
                 anchor_speaker_id = speaker.id
+                _assign_unique_origin_key(speaker.id, "anchor_speaker")
             return anchor_speaker_id
         return _materialize_extracted_person(extracted_by_id[ref])
 
@@ -755,6 +864,12 @@ def _compile_internal(
                 materialized_by_temp_id[tid] = placeholder_id
         if source_id in temp_id_for_person_id and placeholder_id not in temp_id_for_person_id:
             temp_id_for_person_id[placeholder_id] = temp_id_for_person_id.pop(source_id)
+        src_origin = person_origin_key.pop(source_id, None)
+        if placeholder_id not in existing_people_by_id and src_origin is not None:
+            person_origin_key[placeholder_id] = src_origin
+        src_hint = child_order_hints.pop(source_id, None)
+        if src_hint is not None:
+            _record_child_order_hint(placeholder_id, src_hint[0], src_hint[1])
         working_people.pop(source_id, None)
         return placeholder_id
 
@@ -763,23 +878,33 @@ def _compile_internal(
         child_id: UUID,
         *,
         union_status: UnionStatus = "unknown",
+        union_type: UnionType = "unknown",
+        birth_order_index: int | None = None,
+        child_seniority: Seniority = "unknown",
     ) -> None:
+        _record_child_order_hint(child_id, birth_order_index, child_seniority)
         parent_union = _find_parent_union(child_id)
         if parent_union is None:
-            new_u = Union(
-                id=uuid4(),
-                partnerIds=[parent_id],
-                childIds=[child_id],
-                unionStatus=union_status,
+            new_u = _sort_union_children(
+                Union(
+                    id=uuid4(),
+                    partnerIds=[parent_id],
+                    childIds=[child_id],
+                    unionType=union_type,
+                    unionStatus=union_status,
+                )
             )
-            working_unions[new_u.id] = new_u
+            _register_new_union(new_u)
             return
 
         if parent_id in parent_union.partnerIds:
+            updates: dict[str, object] = {}
             if union_status != "unknown" and parent_union.unionStatus == "unknown":
-                working_unions[parent_union.id] = parent_union.model_copy(
-                    update={"unionStatus": union_status}
-                )
+                updates["unionStatus"] = union_status
+            if union_type != "unknown" and parent_union.unionType == "unknown":
+                updates["unionType"] = union_type
+            updated = parent_union.model_copy(update=updates) if updates else parent_union
+            working_unions[parent_union.id] = _sort_union_children(updated)
             return
 
         incoming = working_people[parent_id]
@@ -795,10 +920,14 @@ def _compile_internal(
                 continue
             if can_absorb_parent:
                 _promote_placeholder_in_place(slot_id, parent_id)
-                if union_status != "unknown" and parent_union.unionStatus == "unknown":
-                    working_unions[parent_union.id] = working_unions[
-                        parent_union.id
-                    ].model_copy(update={"unionStatus": union_status})
+                current_u = working_unions[parent_union.id]
+                updates = {}
+                if union_status != "unknown" and current_u.unionStatus == "unknown":
+                    updates["unionStatus"] = union_status
+                if union_type != "unknown" and current_u.unionType == "unknown":
+                    updates["unionType"] = union_type
+                updated = current_u.model_copy(update=updates) if updates else current_u
+                working_unions[parent_union.id] = _sort_union_children(updated)
                 return
             if (
                 slot_id not in existing_people_by_id
@@ -815,9 +944,24 @@ def _compile_internal(
                         if union_status != "unknown" and parent_union.unionStatus == "unknown"
                         else parent_union.unionStatus
                     )
-                    working_unions[parent_union.id] = parent_union.model_copy(
-                        update={"partnerIds": new_partners, "unionStatus": new_status}
+                    new_type = (
+                        union_type
+                        if union_type != "unknown" and parent_union.unionType == "unknown"
+                        else parent_union.unionType
                     )
+                    working_unions[parent_union.id] = _sort_union_children(
+                        parent_union.model_copy(
+                            update={
+                                "partnerIds": new_partners,
+                                "unionType": new_type,
+                                "unionStatus": new_status,
+                            }
+                        )
+                    )
+                    slot_hint = child_order_hints.pop(slot_id, None)
+                    if slot_hint is not None:
+                        _record_child_order_hint(parent_id, slot_hint[0], slot_hint[1])
+                    person_origin_key.pop(slot_id, None)
                     working_people.pop(slot_id, None)
                     return
 
@@ -857,16 +1001,30 @@ def _compile_internal(
                         and u.unionStatus == "unknown"
                         else u.unionStatus
                     )
-                    working_unions[uid] = u.model_copy(
-                        update={
-                            "partnerIds": rewired_partners,
-                            "childIds": rewired_children,
-                            "unionStatus": new_u_status,
-                        }
+                    new_u_type = (
+                        union_type
+                        if uid == parent_union.id
+                        and union_type != "unknown"
+                        and u.unionType == "unknown"
+                        else u.unionType
+                    )
+                    working_unions[uid] = _sort_union_children(
+                        u.model_copy(
+                            update={
+                                "partnerIds": rewired_partners,
+                                "childIds": rewired_children,
+                                "unionType": new_u_type,
+                                "unionStatus": new_u_status,
+                            }
+                        )
                     )
                 for tid, mapped_uid in list(materialized_by_temp_id.items()):
                     if mapped_uid == slot_id:
                         materialized_by_temp_id[tid] = parent_id
+                slot_hint = child_order_hints.pop(slot_id, None)
+                if slot_hint is not None:
+                    _record_child_order_hint(parent_id, slot_hint[0], slot_hint[1])
+                person_origin_key.pop(slot_id, None)
                 working_people.pop(slot_id, None)
                 return
 
@@ -877,8 +1035,19 @@ def _compile_internal(
                 if union_status != "unknown" and parent_union.unionStatus == "unknown"
                 else parent_union.unionStatus
             )
-            working_unions[parent_union.id] = parent_union.model_copy(
-                update={"partnerIds": new_partners, "unionStatus": new_status}
+            new_type = (
+                union_type
+                if union_type != "unknown" and parent_union.unionType == "unknown"
+                else parent_union.unionType
+            )
+            working_unions[parent_union.id] = _sort_union_children(
+                parent_union.model_copy(
+                    update={
+                        "partnerIds": new_partners,
+                        "unionType": new_type,
+                        "unionStatus": new_status,
+                    }
+                )
             )
             return
 
@@ -893,23 +1062,111 @@ def _compile_internal(
         b_id: UUID,
         *,
         union_status: UnionStatus = "unknown",
+        union_type: UnionType = "unknown",
     ) -> None:
         if a_id == b_id:
             raise AppError("ERR_SELF_PARTNER", "A person cannot be partnered with themselves.", 422)
         pair = {a_id, b_id}
-        for union in working_unions.values():
+        ordered_unions = sorted(
+            working_unions.values(),
+            key=lambda u: (
+                0 if u.id in existing_unions_by_id else 1,
+                str(u.id) if u.id in existing_unions_by_id else "",
+                union_creation_seq.get(u.id, 0),
+            ),
+        )
+        for union in ordered_unions:
             if set(union.partnerIds) == pair:
+                if not _values_compatible(union.unionStatus, union_status):
+                    continue
+                if not _values_compatible(union.unionType, union_type):
+                    continue
+                updates: dict[str, object] = {}
                 if union_status != "unknown" and union.unionStatus == "unknown":
-                    working_unions[union.id] = union.model_copy(
-                        update={"unionStatus": union_status}
-                    )
+                    updates["unionStatus"] = union_status
+                if union_type != "unknown" and union.unionType == "unknown":
+                    updates["unionType"] = union_type
+                if updates:
+                    working_unions[union.id] = union.model_copy(update=updates)
                 return
         new_u = Union(
             id=uuid4(),
             partnerIds=[a_id, b_id],
+            unionType=union_type,
             unionStatus=union_status,
         )
-        working_unions[new_u.id] = new_u
+        _register_new_union(new_u)
+
+    def _coalesce_compatible_unions() -> None:
+        groups: dict[frozenset[UUID], list[Union]] = {}
+        for union in working_unions.values():
+            if len(union.partnerIds) != 2:
+                if union.childIds:
+                    working_unions[union.id] = _sort_union_children(union)
+                continue
+            key = frozenset(union.partnerIds)
+            groups.setdefault(key, []).append(union)
+
+        for group in groups.values():
+            group.sort(
+                key=lambda u: (
+                    0 if u.id in existing_unions_by_id else 1,
+                    str(u.id) if u.id in existing_unions_by_id else "",
+                    union_creation_seq.get(u.id, 0),
+                )
+            )
+            if len(group) == 1:
+                only = group[0]
+                working_unions[only.id] = _sort_union_children(only)
+                continue
+
+            kept_list: list[Union] = []
+            for incoming in group:
+                merged_idx: int | None = None
+                for idx, kept in enumerate(kept_list):
+                    if kept.id in existing_unions_by_id and incoming.id in existing_unions_by_id:
+                        continue
+                    if not _values_compatible(kept.unionStatus, incoming.unionStatus):
+                        continue
+                    if not _values_compatible(kept.unionType, incoming.unionType):
+                        continue
+                    merged_idx = idx
+                    break
+
+                if merged_idx is None:
+                    sorted_inc = _sort_union_children(incoming)
+                    kept_list.append(sorted_inc)
+                    working_unions[sorted_inc.id] = sorted_inc
+                    continue
+
+                kept = kept_list[merged_idx]
+                merged_children = list(kept.childIds)
+                for cid in incoming.childIds:
+                    if cid not in merged_children:
+                        merged_children.append(cid)
+                merged = _sort_union_children(
+                    kept.model_copy(
+                        update={
+                            "childIds": merged_children,
+                            "unionStatus": _merge_union_status(
+                                kept.unionStatus, incoming.unionStatus
+                            ),
+                            "unionType": _merge_union_type(kept.unionType, incoming.unionType),
+                            "birthOrderKnown": kept.birthOrderKnown or incoming.birthOrderKnown,
+                            "startDate": (
+                                kept.startDate if kept.startDate is not None else incoming.startDate
+                            ),
+                            "endDate": (
+                                kept.endDate if kept.endDate is not None else incoming.endDate
+                            ),
+                            "notes": kept.notes if kept.notes is not None else incoming.notes,
+                        }
+                    )
+                )
+                kept_list[merged_idx] = merged
+                working_unions[kept.id] = merged
+                working_unions.pop(incoming.id, None)
+                union_creation_seq.pop(incoming.id, None)
 
     def _link_siblings(
         anchor_sib_id: UUID,
@@ -936,13 +1193,17 @@ def _compile_internal(
                 gender="unknown",
             )
             working_people[unknown_parent.id] = unknown_parent
+            a_key = person_origin_key.get(anchor_sib_id, str(anchor_sib_id))
+            o_key = person_origin_key.get(other_sib_id, str(other_sib_id))
+            left_k, right_k = (a_key, o_key) if a_key <= o_key else (o_key, a_key)
+            _assign_unique_origin_key(unknown_parent.id, f"ph:sib_parent:{left_k}+{right_k}")
             parent_union = Union(
                 id=uuid4(),
                 partnerIds=[unknown_parent.id],
                 childIds=[anchor_sib_id],
                 unionStatus="unknown",
             )
-            working_unions[parent_union.id] = parent_union
+            _register_new_union(parent_union)
 
         child_ids = list(parent_union.childIds)
         if anchor_sib_id not in child_ids:
@@ -992,6 +1253,17 @@ def _compile_internal(
                         if pid in existing_people_by_id:
                             reused_placeholder_ids.add(pid)
                         return pid
+                if len(parent_union.partnerIds) >= 2 and any(
+                    working_people[pid].gender == "unknown" for pid in parent_union.partnerIds
+                ):
+                    raise AppError(
+                        "ERR_VALIDATION_FAILED",
+                        (
+                            "Cannot match paternal or maternal parent because an existing "
+                            "parent's gender is unknown; set Father/Mother gender first."
+                        ),
+                        422,
+                    )
             elif parent_union.partnerIds:
                 pid = parent_union.partnerIds[0]
                 if working_people[pid].isPlaceholder and pid in existing_people_by_id:
@@ -1005,6 +1277,8 @@ def _compile_internal(
             gender=hop_gender,
         )
         working_people[new_parent.id] = new_parent
+        curr_origin = person_origin_key.get(curr_id, str(curr_id))
+        _assign_unique_origin_key(new_parent.id, f"ph:up:{curr_origin}:{hop_gender}:unknown")
         _attach_parent(new_parent.id, curr_id)
         return new_parent.id
 
@@ -1037,6 +1311,8 @@ def _compile_internal(
             gender=hop_gender,
         )
         working_people[new_spouse.id] = new_spouse
+        curr_origin = person_origin_key.get(curr_id, str(curr_id))
+        _assign_unique_origin_key(new_spouse.id, f"ph:spouse:{curr_origin}:{hop_gender}:unknown")
         _link_spouses(curr_id, new_spouse.id)
         return new_spouse.id
 
@@ -1075,6 +1351,10 @@ def _compile_internal(
             gender=hop_gender,
         )
         working_people[new_sib.id] = new_sib
+        curr_origin = person_origin_key.get(curr_id, str(curr_id))
+        _assign_unique_origin_key(
+            new_sib.id, f"ph:sibling:{curr_origin}:{hop_gender}:{hop_seniority}"
+        )
         _link_siblings(curr_id, new_sib.id, seniority_of_other=hop_seniority)
         return new_sib.id
 
@@ -1109,6 +1389,8 @@ def _compile_internal(
             gender=hop_gender,
         )
         working_people[new_child.id] = new_child
+        curr_origin = person_origin_key.get(curr_id, str(curr_id))
+        _assign_unique_origin_key(new_child.id, f"ph:down:{curr_origin}:{hop_gender}:unknown")
         _attach_parent(curr_id, new_child.id)
         return new_child.id
 
@@ -1224,6 +1506,10 @@ def _compile_internal(
         snap_anchor_speaker = anchor_speaker_id
         snap_reused = set(reused_placeholder_ids)
         snap_temp_map = dict(temp_id_for_person_id)
+        snap_origin_key = dict(person_origin_key)
+        snap_union_seq = dict(union_creation_seq)
+        snap_next_union_seq = next_union_seq
+        snap_child_order = dict(child_order_hints)
         snap_overwrites_len = len(field_overwrites)
         snap_overwrite_warns_len = len(overwrite_warnings)
         snap_scalar_warns_len = len(scalar_warnings)
@@ -1241,9 +1527,21 @@ def _compile_internal(
 
             if claim.claimKind == "direct":
                 if claim.directRelation == "parent_of":
-                    _attach_parent(subject_id, object_id, union_status=claim.unionStatus)
+                    _attach_parent(
+                        subject_id,
+                        object_id,
+                        union_status=claim.unionStatus,
+                        union_type=claim.unionType,
+                        birth_order_index=claim.birthOrderIndex,
+                        child_seniority=claim.seniorityHint,
+                    )
                 elif claim.directRelation == "spouse_of":
-                    _link_spouses(subject_id, object_id, union_status=claim.unionStatus)
+                    _link_spouses(
+                        subject_id,
+                        object_id,
+                        union_status=claim.unionStatus,
+                        union_type=claim.unionType,
+                    )
                 elif claim.directRelation == "sibling_of":
                     _link_siblings(
                         object_id,
@@ -1256,22 +1554,48 @@ def _compile_internal(
                 if (
                     subj_person.gender == "unknown"
                     and chosen_candidate.targetGender in ("male", "female")
+                    and claim.subjectRef not in explicit_gender_override_temp_ids
                 ):
                     working_people[subject_id] = subj_person.model_copy(
                         update={"gender": chosen_candidate.targetGender}
                     )
 
+                eff_kinship_union_type = claim.unionType
+                norm_kinship = normalize_relation_term(claim.relationTerm or "")
                 curr_id = object_id
                 hops = chosen_candidate.hops
                 for idx, (edge_type, hop_gender, hop_seniority) in enumerate(hops):
                     is_last = idx == len(hops) - 1
                     if is_last:
                         if edge_type == "up":
-                            _attach_parent(subject_id, curr_id, union_status=claim.unionStatus)
+                            _attach_parent(
+                                subject_id,
+                                curr_id,
+                                union_status=claim.unionStatus,
+                                union_type=eff_kinship_union_type,
+                            )
                         elif edge_type == "down":
-                            _attach_parent(curr_id, subject_id, union_status=claim.unionStatus)
+                            _attach_parent(
+                                curr_id,
+                                subject_id,
+                                union_status=claim.unionStatus,
+                                union_type=eff_kinship_union_type,
+                                birth_order_index=claim.birthOrderIndex,
+                                child_seniority=claim.seniorityHint,
+                            )
                         elif edge_type == "spouse":
-                            _link_spouses(curr_id, subject_id, union_status=claim.unionStatus)
+                            spouse_u_type = (
+                                "marriage"
+                                if eff_kinship_union_type == "unknown"
+                                and norm_kinship in ("husband", "kanavar", "wife", "manaivi")
+                                else eff_kinship_union_type
+                            )
+                            _link_spouses(
+                                curr_id,
+                                subject_id,
+                                union_status=claim.unionStatus,
+                                union_type=spouse_u_type,
+                            )
                         elif edge_type == "sibling":
                             eff_sen: Seniority = (
                                 hop_seniority
@@ -1292,6 +1616,7 @@ def _compile_internal(
                         elif edge_type == "down":
                             curr_id = _resolve_or_create_down_bridge(curr_id, hop_gender)
 
+            _coalesce_compatible_unions()
             candidate_graph = FamilyGraph(
                 schemaVersion=1,
                 people=list(working_people.values()),
@@ -1306,6 +1631,10 @@ def _compile_internal(
             anchor_speaker_id = snap_anchor_speaker
             reused_placeholder_ids = snap_reused
             temp_id_for_person_id = snap_temp_map
+            person_origin_key = snap_origin_key
+            union_creation_seq = snap_union_seq
+            next_union_seq = snap_next_union_seq
+            child_order_hints = snap_child_order
             del field_overwrites[snap_overwrites_len:]
             del overwrite_warnings[snap_overwrite_warns_len:]
             del scalar_warnings[snap_scalar_warns_len:]
@@ -1328,12 +1657,58 @@ def _compile_internal(
             )
 
     # Materialize standalone unclaimed people (0 claims), or explicitly linked people
-    for ext in extraction.people:
+    for ext in extracted_by_id.values():
         if ext.tempId in referenced_temp_ids:
             continue
         if ext.isPlaceholderHint and ext.tempId not in resolutions.entityLinks:
             continue
         _materialize_extracted_person(ext)
+
+    _coalesce_compatible_unions()
+
+    union_key_by_id: dict[UUID, str] = {}
+    new_unions_by_base_key: dict[str, list[Union]] = {}
+    for union in working_unions.values():
+        if union.id in existing_unions_by_id:
+            union_key_by_id[union.id] = f"existing:{union.id}"
+        else:
+            partner_origins = sorted(
+                person_origin_key.get(pid, f"uid:{pid}") for pid in union.partnerIds
+            )
+            base_key = f"new:{'+'.join(partner_origins)}"
+            new_unions_by_base_key.setdefault(base_key, []).append(union)
+
+    for base_key, u_list in new_unions_by_base_key.items():
+        if len(u_list) == 1:
+            union_key_by_id[u_list[0].id] = base_key
+        else:
+            u_list.sort(
+                key=lambda u: (
+                    u.unionStatus,
+                    u.unionType,
+                    tuple(
+                        sorted(person_origin_key.get(cid, f"uid:{cid}") for cid in u.childIds)
+                    ),
+                    union_creation_seq.get(u.id, 0),
+                )
+            )
+            for idx, u in enumerate(u_list, start=1):
+                union_key_by_id[u.id] = f"{base_key}:{idx}"
+
+    for uid, union in list(working_unions.items()):
+        u_key = union_key_by_id.get(uid)
+        if u_key is None:
+            continue
+        union_ov = resolutions.unionOverrides.get(u_key)
+        if union_ov is None:
+            continue
+        updates = {}
+        if union_ov.unionType is not None:
+            updates["unionType"] = union_ov.unionType
+        if union_ov.unionStatus is not None:
+            updates["unionStatus"] = union_ov.unionStatus
+        if updates:
+            working_unions[uid] = union.model_copy(update=updates)
 
     final_candidate = FamilyGraph(
         schemaVersion=1,
@@ -1364,6 +1739,7 @@ def _compile_internal(
                     personId=person.id,
                     displayName=person.displayName,
                     gender=person.gender,
+                    isLiving=person.isLiving,
                     isPlaceholder=person.isPlaceholder,
                     action="create",
                 )
@@ -1379,6 +1755,7 @@ def _compile_internal(
                     personId=person.id,
                     displayName=person.displayName,
                     gender=person.gender,
+                    isLiving=person.isLiving,
                     isPlaceholder=person.isPlaceholder,
                     action="reuse_placeholder",
                 )
@@ -1392,6 +1769,7 @@ def _compile_internal(
                     personId=person.id,
                     displayName=person.displayName,
                     gender=person.gender,
+                    isLiving=person.isLiving,
                     isPlaceholder=person.isPlaceholder,
                     action="update",
                 )
@@ -1403,6 +1781,7 @@ def _compile_internal(
                     personId=person.id,
                     displayName=person.displayName,
                     gender=person.gender,
+                    isLiving=person.isLiving,
                     isPlaceholder=person.isPlaceholder,
                     action="anchor",
                 )
@@ -1430,11 +1809,14 @@ def _compile_internal(
             proposed_unions.append(
                 ProposedUnionSummary(
                     unionId=union.id,
+                    unionKey=union_key_by_id.get(union.id, f"existing:{union.id}"),
                     partnerIds=list(union.partnerIds),
                     partnerNames=[final_people_by_id[pid].displayName for pid in union.partnerIds],
                     childIds=list(union.childIds),
                     childNames=[final_people_by_id[cid].displayName for cid in union.childIds],
+                    unionType=union.unionType,
                     unionStatus=union.unionStatus,
+                    birthOrderKnown=union.birthOrderKnown,
                     action=action,
                 )
             )

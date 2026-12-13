@@ -785,6 +785,7 @@ describe("App black-box integration", () => {
           relationTerm: "chithi",
           sideHint: "unknown" as const,
           seniorityHint: "younger" as const,
+          unionType: "unknown" as const,
           unionStatus: "unknown" as const,
         },
       ],
@@ -948,6 +949,7 @@ describe("App black-box integration", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(screen.getByTestId(`person-card-${kavithaId}`)).toBeInTheDocument();
     });
+    expect(screen.getByText("Anchor: Alice")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/1-click Undo/i);
 
     // 1-click Undo reverts the imported proposal

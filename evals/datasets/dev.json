@@ -17,7 +17,7 @@
           { "tempId": "p4", "displayName": "David", "gender": "male" }
         ],
         "claims": [
-          { "claimId": "c1", "subjectRef": "p1", "objectRef": "p2", "claimKind": "direct", "directRelation": "spouse_of", "unionStatus": "active" },
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "p2", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" },
           { "claimId": "c2", "subjectRef": "p1", "objectRef": "p3", "claimKind": "direct", "directRelation": "parent_of" },
           { "claimId": "c3", "subjectRef": "p2", "objectRef": "p3", "claimKind": "direct", "directRelation": "parent_of" },
           { "claimId": "c4", "subjectRef": "p4", "objectRef": "p1", "claimKind": "direct", "directRelation": "parent_of" }
@@ -42,8 +42,8 @@
           { "tempId": "p5", "displayName": "Ian", "gender": "male" }
         ],
         "claims": [
-          { "claimId": "c1", "subjectRef": "p1", "objectRef": "p2", "claimKind": "direct", "directRelation": "spouse_of", "unionStatus": "divorced" },
-          { "claimId": "c2", "subjectRef": "p1", "objectRef": "p3", "claimKind": "direct", "directRelation": "spouse_of", "unionStatus": "active" },
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "p2", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "divorced" },
+          { "claimId": "c2", "subjectRef": "p1", "objectRef": "p3", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" },
           { "claimId": "c3", "subjectRef": "p1", "objectRef": "p4", "claimKind": "direct", "directRelation": "parent_of" },
           { "claimId": "c4", "subjectRef": "p2", "objectRef": "p4", "claimKind": "direct", "directRelation": "parent_of" },
           { "claimId": "c5", "subjectRef": "p1", "objectRef": "p5", "claimKind": "direct", "directRelation": "parent_of" },
@@ -63,7 +63,7 @@
       "anchorSummary": { "displayName": "Arjun", "gender": "male" },
       "expectedExtraction": {
         "people": [
-          { "tempId": "p1", "displayName": "Sundar", "gender": "male", "nativePlace": "Chennai" },
+          { "tempId": "p1", "displayName": "Sundar", "gender": "male", "isLiving": true, "notes": "Lives in Chennai" },
           { "tempId": "p2", "displayName": "Revathi", "gender": "female", "birthYear": 1968, "nativePlace": "Madurai" },
           { "tempId": "p3", "displayName": "Vignesh", "gender": "male", "birthYear": 1996 }
         ],
@@ -92,7 +92,7 @@
         ],
         "claims": [
           { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "akka", "seniorityHint": "elder" },
-          { "claimId": "c2", "subjectRef": "p1", "objectRef": "p2", "claimKind": "direct", "directRelation": "spouse_of", "unionStatus": "active" },
+          { "claimId": "c2", "subjectRef": "p1", "objectRef": "p2", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" },
           { "claimId": "c3", "subjectRef": "p1", "objectRef": "p3", "claimKind": "direct", "directRelation": "parent_of" },
           { "claimId": "c4", "subjectRef": "p2", "objectRef": "p3", "claimKind": "direct", "directRelation": "parent_of" }
         ],
@@ -110,8 +110,8 @@
       "anchorSummary": { "displayName": "Karthik", "gender": "male" },
       "expectedExtraction": {
         "people": [
-          { "tempId": "p1", "displayName": "Rajesh", "gender": "male", "nativePlace": "Coimbatore" },
-          { "tempId": "p2", "displayName": "Latha", "gender": "female", "nativePlace": "Salem" }
+          { "tempId": "p1", "displayName": "Rajesh", "gender": "male", "isLiving": true, "notes": "Lives in Coimbatore" },
+          { "tempId": "p2", "displayName": "Latha", "gender": "female", "isLiving": true, "notes": "Lives in Salem" }
         ],
         "claims": [
           { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "maama" },
@@ -145,8 +145,8 @@
       "anchorSummary": { "displayName": "Priya", "gender": "female" },
       "expectedExtraction": {
         "people": [
-          { "tempId": "p1", "displayName": "Gopal", "gender": "male", "nativePlace": "Trichy" },
-          { "tempId": "p2", "displayName": "Vasantha", "gender": "female", "nativePlace": "Salem" }
+          { "tempId": "p1", "displayName": "Gopal", "gender": "male", "isLiving": true, "notes": "Lives in Trichy" },
+          { "tempId": "p2", "displayName": "Vasantha", "gender": "female", "isLiving": true, "notes": "Lives in Salem" }
         ],
         "claims": [
           { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "thai maama", "sideHint": "maternal" },
@@ -194,7 +194,7 @@
       "anchorSummary": { "displayName": "Anand", "gender": "male" },
       "expectedExtraction": {
         "people": [
-          { "tempId": "p1", "displayName": "Raghu", "gender": "male", "nativePlace": "Madurai" },
+          { "tempId": "p1", "displayName": "Raghu", "gender": "male", "isLiving": true, "notes": "Lives in Madurai" },
           { "tempId": "p2", "displayName": "Vikram", "gender": "male" },
           { "tempId": "p3", "displayName": "Nithya", "gender": "female" }
         ],
@@ -226,7 +226,7 @@
       },
       "expectedExtraction": {
         "people": [
-          { "tempId": "p1", "displayName": "M. Senthil", "gender": "male", "nativePlace": "Salem" }
+          { "tempId": "p1", "displayName": "M. Senthil", "gender": "male", "isLiving": true, "notes": "Lives in Salem" }
         ],
         "claims": [
           { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "direct", "directRelation": "sibling_of", "seniorityHint": "younger" }
@@ -235,7 +235,8 @@
       },
       "expectedStage2": {
         "expectInitialConflictCount": 1,
-        "expectFuzzyMatchCount": 0
+        "expectFuzzyMatchCount": 0,
+        "expectZeroFuzzyMatches": true
       }
     },
     {
@@ -257,7 +258,7 @@
       },
       "expectedExtraction": {
         "people": [
-          { "tempId": "p1", "displayName": "S. Murugan", "gender": "male", "nativePlace": "Madurai" }
+          { "tempId": "p1", "displayName": "S. Murugan", "gender": "male", "isLiving": true, "notes": "Lives in Madurai" }
         ],
         "claims": [
           { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "thambi", "seniorityHint": "younger" }
@@ -266,7 +267,8 @@
       },
       "expectedStage2": {
         "expectInitialConflictCount": 1,
-        "expectFuzzyMatchCount": 0
+        "expectFuzzyMatchCount": 0,
+        "expectZeroFuzzyMatches": true
       }
     },
     {
@@ -279,9 +281,9 @@
       "anchorSummary": { "displayName": "Arjun", "gender": "male" },
       "expectedExtraction": {
         "people": [
-          { "tempId": "p1", "displayName": "Balaji", "gender": "male", "nativePlace": "Erode" },
-          { "tempId": "p2", "displayName": "Saroja", "gender": "female", "nativePlace": "Erode" },
-          { "tempId": "p3", "displayName": "Preethi", "gender": "female", "nativePlace": "Chennai" }
+          { "tempId": "p1", "displayName": "Balaji", "gender": "male", "isLiving": true, "notes": "Lives in Erode" },
+          { "tempId": "p2", "displayName": "Saroja", "gender": "female", "isLiving": true, "notes": "Lives in Erode" },
+          { "tempId": "p3", "displayName": "Preethi", "gender": "female", "isLiving": true, "notes": "Studies in Chennai" }
         ],
         "claims": [
           { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "periyapa" },
@@ -322,12 +324,12 @@
       },
       "expectedExtraction": {
         "people": [
-          { "tempId": "p1", "displayName": "Kavitha", "gender": "female", "nativePlace": "Trichy" },
+          { "tempId": "p1", "displayName": "Kavitha", "gender": "female", "isLiving": true, "notes": "Lives in Trichy" },
           { "tempId": "p2", "displayName": "Prakash", "gender": "male" }
         ],
         "claims": [
           { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "chithi" },
-          { "claimId": "c2", "subjectRef": "p2", "objectRef": "p1", "claimKind": "direct", "directRelation": "spouse_of", "unionStatus": "active" }
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "p1", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" }
         ],
         "ambiguityNotes": []
       },
@@ -356,7 +358,7 @@
         ],
         "claims": [
           { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "chithi" },
-          { "claimId": "c2", "subjectRef": "p2", "objectRef": "p1", "claimKind": "direct", "directRelation": "spouse_of" }
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "p1", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage" }
         ],
         "ambiguityNotes": ["chithi side unspecified"]
       },
@@ -463,7 +465,7 @@
       "language": "en",
       "slice": "incremental_graph_linking",
       "description": "Pre-populated graph testing existing Unknown Mother placeholder reuse and nativePlace field overwrite.",
-      "noteText": "My mother Meenakshi was born in 1966. My brother Prakash lives in Bengaluru.",
+      "noteText": "My mother Meenakshi was born in 1966. My brother Prakash is from Bengaluru.",
       "anchorSummary": { "displayName": "Divya", "gender": "female" },
       "anchorPersonId": "11111111-1111-4111-8111-000000000401",
       "existingGraph": {
@@ -501,6 +503,209 @@
       "expectedStage2": {
         "expectPlaceholderReuseCount": 1,
         "expectFieldOverwriteFields": ["nativePlace"]
+      }
+    },
+    {
+      "caseId": "dev-19",
+      "split": "dev",
+      "language": "en",
+      "slice": "seniority_and_birth_order",
+      "description": "Same-couple union coalescing with two birth-ordered children and NRI living vs birthplace.",
+      "noteText": "My anna Karthik and his wife Meena live in Singapore. Their eldest daughter Malar and younger son Deepan were born in Trichy.",
+      "anchorSummary": { "displayName": "Uday", "gender": "male" },
+      "expectedExtraction": {
+        "people": [
+          { "tempId": "p1", "displayName": "Karthik", "gender": "male", "isLiving": true, "notes": "Lives in Singapore" },
+          { "tempId": "p2", "displayName": "Meena", "gender": "female", "isLiving": true, "notes": "Lives in Singapore" },
+          { "tempId": "p3", "displayName": "Malar", "gender": "female", "nativePlace": "Trichy" },
+          { "tempId": "p4", "displayName": "Deepan", "gender": "male", "nativePlace": "Trichy" }
+        ],
+        "claims": [
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "anna", "seniorityHint": "elder" },
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "p1", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" },
+          { "claimId": "c3", "subjectRef": "p1", "objectRef": "p3", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 1 },
+          { "claimId": "c4", "subjectRef": "p2", "objectRef": "p3", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 1 },
+          { "claimId": "c5", "subjectRef": "p1", "objectRef": "p4", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 2 },
+          { "claimId": "c6", "subjectRef": "p2", "objectRef": "p4", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 2 }
+        ],
+        "ambiguityNotes": []
+      },
+      "expectedStage2": {
+        "expectNewUnionsCount": 2,
+        "expectOrderedUnionChildNames": [["Malar", "Deepan"]]
+      }
+    },
+    {
+      "caseId": "dev-20",
+      "split": "dev",
+      "language": "tanglish",
+      "slice": "tanglish_prose",
+      "description": "Tanglish appa/amma gender inference, simultaneous NRI work notes and ooru nativePlace, alias, and deceased paternal grandfather.",
+      "noteText": "En appa Sundaram ippo Saudi la work panrar, enga ooru Kallakurichi. En amma Revathi veetla Revu nu koopduvanga. Enga paternal grandfather Velu thavari poittanga.",
+      "anchorSummary": { "displayName": "Kavin", "gender": "male" },
+      "expectedExtraction": {
+        "people": [
+          { "tempId": "p1", "displayName": "Sundaram", "gender": "male", "isLiving": true, "nativePlace": "Kallakurichi", "notes": "Works in Saudi" },
+          { "tempId": "p2", "displayName": "Revathi", "aliases": ["Revu"], "gender": "female" },
+          { "tempId": "p3", "displayName": "Velu", "gender": "male", "isLiving": false }
+        ],
+        "claims": [
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "appa" },
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "amma" },
+          { "claimId": "c3", "subjectRef": "p3", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "paternal grandfather", "sideHint": "paternal" }
+        ],
+        "ambiguityNotes": []
+      },
+      "expectedStage2": {
+        "expectNewUnionsCount": 2
+      }
+    },
+    {
+      "caseId": "dev-21",
+      "split": "dev",
+      "language": "tanglish",
+      "slice": "incremental_graph_linking",
+      "description": "Existing two-parent union with unknown father gender triggers actionable quarantine on paternal grandfather.",
+      "noteText": "Enga paternal grandfather Muthusamy 1938 la born.",
+      "anchorSummary": { "displayName": "Kavin", "gender": "male" },
+      "anchorPersonId": "11111111-1111-4111-8111-000000000501",
+      "existingGraph": {
+        "schemaVersion": 1,
+        "people": [
+          { "id": "11111111-1111-4111-8111-000000000501", "displayName": "Kavin", "gender": "male" },
+          { "id": "11111111-1111-4111-8111-000000000502", "displayName": "Selvan", "gender": "unknown" },
+          { "id": "11111111-1111-4111-8111-000000000503", "displayName": "Padma", "gender": "female" }
+        ],
+        "unions": [
+          {
+            "id": "11111111-1111-4111-8111-000000000599",
+            "partnerIds": ["11111111-1111-4111-8111-000000000502", "11111111-1111-4111-8111-000000000503"],
+            "childIds": ["11111111-1111-4111-8111-000000000501"]
+          }
+        ]
+      },
+      "expectedExtraction": {
+        "people": [
+          { "tempId": "p1", "displayName": "Muthusamy", "gender": "male", "birthYear": 1938 }
+        ],
+        "claims": [
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "paternal grandfather", "sideHint": "paternal" }
+        ],
+        "ambiguityNotes": []
+      },
+      "expectedStage2": {
+        "expectQuarantinedClaimCount": 1,
+        "expectQuarantineWarningCount": 1
+      }
+    },
+    {
+      "caseId": "dev-22",
+      "split": "dev",
+      "language": "tanglish",
+      "slice": "verbatim_kinship_terms",
+      "description": "Tanglish spouse-side in-law terms (anni, naathanaar, marumagal) plus unmapped sammandhi term.",
+      "noteText": "En anni Saranya and en naathanaar Divya Trichy la irukkanga. En marumagal Kavya Chennai la padikkiranga. En sammandhi Natarajan Madurai la irukkar.",
+      "anchorSummary": { "displayName": "Priya", "gender": "female" },
+      "expectedExtraction": {
+        "people": [
+          { "tempId": "p1", "displayName": "Saranya", "gender": "female", "isLiving": true, "notes": "Lives in Trichy" },
+          { "tempId": "p2", "displayName": "Divya", "gender": "female", "isLiving": true, "notes": "Lives in Trichy" },
+          { "tempId": "p3", "displayName": "Kavya", "gender": "female", "isLiving": true, "notes": "Studies in Chennai" },
+          { "tempId": "p4", "displayName": "Natarajan", "gender": "male", "isLiving": true, "notes": "Lives in Madurai" }
+        ],
+        "claims": [
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "anni" },
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "naathanaar" },
+          { "claimId": "c3", "subjectRef": "p3", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "marumagal" },
+          { "claimId": "c4", "subjectRef": "p4", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "sammandhi" }
+        ],
+        "ambiguityNotes": []
+      },
+      "expectedStage2": {
+        "expectedAmbiguities": [
+          {
+            "relationTerm": "marumagal",
+            "requiredPatternKeys": ["daughter_in_law", "sisters_daughter", "brothers_daughter"]
+          }
+        ],
+        "expectUnmappedTermCount": 1
+      }
+    },
+    {
+      "caseId": "dev-23",
+      "split": "dev",
+      "language": "en",
+      "slice": "verbatim_kinship_terms",
+      "description": "Ambiguous English kinship terms uncle, cousin, and sister-in-law without invented sides.",
+      "noteText": "My uncle Ramesh and my cousin Priya live in Bengaluru. My sister-in-law Nithya lives in Kochi.",
+      "anchorSummary": { "displayName": "Anand", "gender": "male" },
+      "expectedExtraction": {
+        "people": [
+          { "tempId": "p1", "displayName": "Ramesh", "gender": "male", "isLiving": true, "notes": "Lives in Bengaluru" },
+          { "tempId": "p2", "displayName": "Priya", "gender": "unknown", "isLiving": true, "notes": "Lives in Bengaluru" },
+          { "tempId": "p3", "displayName": "Nithya", "gender": "female", "isLiving": true, "notes": "Lives in Kochi" }
+        ],
+        "claims": [
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "uncle" },
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "cousin" },
+          { "claimId": "c3", "subjectRef": "p3", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "sister-in-law" }
+        ],
+        "ambiguityNotes": []
+      },
+      "expectedStage2": {
+        "expectedAmbiguities": [
+          {
+            "relationTerm": "uncle",
+            "requiredPatternKeys": [
+              "fathers_elder_brother",
+              "fathers_younger_brother",
+              "mothers_brother",
+              "fathers_sisters_husband",
+              "mothers_elder_sisters_husband",
+              "mothers_younger_sisters_husband"
+            ]
+          },
+          {
+            "relationTerm": "cousin",
+            "requiredPatternKeys": [
+              "fathers_sisters_daughter",
+              "mothers_brothers_daughter",
+              "fathers_brothers_daughter",
+              "mothers_sisters_daughter"
+            ]
+          },
+          {
+            "relationTerm": "sister-in-law",
+            "requiredPatternKeys": ["brothers_wife", "husbands_sister", "wifes_sister"]
+          }
+        ]
+      }
+    },
+    {
+      "caseId": "dev-24",
+      "split": "dev",
+      "language": "en",
+      "slice": "core_topologies",
+      "description": "Dravidian uncle-niece (maaman-marumagal) inter-generational marriage diamond.",
+      "noteText": "Vasantha is Raghu's elder sister. Meena is Vasantha's daughter. Raghu married Meena, and he and Meena have a son Arjun.",
+      "expectedExtraction": {
+        "people": [
+          { "tempId": "p1", "displayName": "Raghu", "gender": "male" },
+          { "tempId": "p2", "displayName": "Vasantha", "gender": "female" },
+          { "tempId": "p3", "displayName": "Meena", "gender": "female" },
+          { "tempId": "p4", "displayName": "Arjun", "gender": "male" }
+        ],
+        "claims": [
+          { "claimId": "c1", "subjectRef": "p2", "objectRef": "p1", "claimKind": "direct", "directRelation": "sibling_of", "seniorityHint": "elder" },
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "p3", "claimKind": "direct", "directRelation": "parent_of" },
+          { "claimId": "c3", "subjectRef": "p1", "objectRef": "p3", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" },
+          { "claimId": "c4", "subjectRef": "p1", "objectRef": "p4", "claimKind": "direct", "directRelation": "parent_of" },
+          { "claimId": "c5", "subjectRef": "p3", "objectRef": "p4", "claimKind": "direct", "directRelation": "parent_of" }
+        ],
+        "ambiguityNotes": []
+      },
+      "expectedStage2": {
+        "expectNewUnionsCount": 3
       }
     }
   ]

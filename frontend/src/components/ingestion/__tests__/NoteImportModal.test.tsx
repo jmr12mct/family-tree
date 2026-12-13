@@ -87,6 +87,7 @@ function makeProposal(overrides: Partial<ProposalResponse> = {}): ProposalRespon
           relationTerm: "chithi",
           sideHint: "unknown",
           seniorityHint: "younger",
+          unionType: "unknown",
           unionStatus: "unknown",
         },
         {
@@ -97,6 +98,7 @@ function makeProposal(overrides: Partial<ProposalResponse> = {}): ProposalRespon
           relationTerm: "cousin_unknown",
           sideHint: "unknown",
           seniorityHint: "unknown",
+          unionType: "unknown",
           unionStatus: "unknown",
         },
       ],
@@ -187,6 +189,7 @@ function makeProposal(overrides: Partial<ProposalResponse> = {}): ProposalRespon
           personId: ALICE_ID,
           displayName: "Alice",
           gender: "female",
+          isLiving: true,
           isPlaceholder: false,
           action: "anchor",
         },
@@ -195,6 +198,7 @@ function makeProposal(overrides: Partial<ProposalResponse> = {}): ProposalRespon
           personId: KAVITHA_ID,
           displayName: "Kavitha",
           gender: "female",
+          isLiving: null,
           isPlaceholder: false,
           action: "update",
         },
@@ -202,11 +206,14 @@ function makeProposal(overrides: Partial<ProposalResponse> = {}): ProposalRespon
       unions: [
         {
           unionId: "44444444-4444-4444-8444-444444444444",
+          unionKey: `new:ex:${ALICE_ID}+ex:${KAVITHA_ID}`,
           partnerIds: [ALICE_ID, KAVITHA_ID],
           partnerNames: ["Alice", "Kavitha"],
           childIds: [],
           childNames: [],
+          unionType: "unknown",
           unionStatus: "unknown",
+          birthOrderKnown: false,
           action: "create",
         },
       ],
@@ -424,6 +431,8 @@ describe("NoteImportModal", () => {
           termChoices: {},
           entityLinks: {},
           skippedClaimIds: ["c1"],
+          personOverrides: {},
+          unionOverrides: {},
         },
       });
     });
@@ -443,6 +452,8 @@ describe("NoteImportModal", () => {
           termChoices: {},
           entityLinks: { p1: KAVITHA_ID },
           skippedClaimIds: ["c1"],
+          personOverrides: {},
+          unionOverrides: {},
         },
       });
     });
@@ -460,6 +471,8 @@ describe("NoteImportModal", () => {
           termChoices: {},
           entityLinks: { p1: KAVITHA_ID },
           skippedClaimIds: ["c1"],
+          personOverrides: {},
+          unionOverrides: {},
         },
       });
     });
@@ -660,5 +673,190 @@ describe("NoteImportModal", () => {
     });
     expect(within(screen.getByRole("dialog")).queryByTestId("diff-preview-panel")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Family Notes")).toHaveValue("");
+  });
+
+  it("supports non-blocking inline Person/Union overrides, Set Married · Active shortcut, and Ordered children badge", async () => {
+    const client = makeMockIngestionClient();
+    const onApply = vi.fn().mockResolvedValue(undefined);
+    const unionKey = "new:tmp:p1+tmp:p2";
+
+    const propInitial = makeProposal({
+      ambiguities: [],
+      unresolvedAmbiguityCount: 0,
+      fuzzyMatches: [],
+      initialConflicts: [],
+      fieldOverwrites: [],
+      quarantinedClaims: [],
+      diff: {
+        newPeopleCount: 2,
+        updatedPeopleCount: 0,
+        reusedPlaceholderCount: 0,
+        newUnionsCount: 1,
+        updatedUnionsCount: 0,
+        people: [
+          {
+            tempId: "p1",
+            personId: "55555555-5555-4555-8555-555555555551",
+            displayName: "Sundar",
+            gender: "unknown",
+            isLiving: null,
+            isPlaceholder: false,
+            action: "create",
+          },
+          {
+            tempId: "p2",
+            personId: "55555555-5555-4555-8555-555555555552",
+            displayName: "Revathi",
+            gender: "female",
+            isLiving: true,
+            isPlaceholder: false,
+            action: "create",
+          },
+        ],
+        unions: [
+          {
+            unionId: "66666666-6666-4666-8666-666666666661",
+            unionKey,
+            partnerIds: [
+              "55555555-5555-4555-8555-555555555551",
+              "55555555-5555-4555-8555-555555555552",
+            ],
+            partnerNames: ["Sundar", "Revathi"],
+            childIds: [ALICE_ID, KAVITHA_ID],
+            childNames: ["Alice", "Kavitha"],
+            unionType: "unknown",
+            unionStatus: "unknown",
+            birthOrderKnown: true,
+            action: "create",
+          },
+        ],
+      },
+    });
+
+    const propAfterGender = {
+      ...propInitial,
+      diff: {
+        ...propInitial.diff,
+        people: [
+          { ...propInitial.diff.people[0], gender: "male" as const },
+          propInitial.diff.people[1],
+        ],
+      },
+    };
+    const propAfterLiving = {
+      ...propAfterGender,
+      diff: {
+        ...propAfterGender.diff,
+        people: [
+          { ...propAfterGender.diff.people[0], isLiving: true },
+          propAfterGender.diff.people[1],
+        ],
+      },
+    };
+    const propAfterUnionShortcut = {
+      ...propAfterLiving,
+      diff: {
+        ...propAfterLiving.diff,
+        unions: [
+          {
+            ...propAfterLiving.diff.unions[0],
+            unionType: "marriage" as const,
+            unionStatus: "active" as const,
+          },
+        ],
+      },
+    };
+
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(propInitial);
+    vi.mocked(client.recompileIngestion)
+      .mockResolvedValueOnce(propAfterGender)
+      .mockResolvedValueOnce(propAfterLiving)
+      .mockResolvedValueOnce(propAfterUnionShortcut);
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={onApply}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "My appa Sundar and my amma Revathi." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    // Non-blocking: Approve All is already enabled even when fields are Unknown
+    expect(screen.getByRole("button", { name: "Approve All" })).toBeEnabled();
+    expect(screen.getByText("Ordered")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Gender for Sundar"), {
+      target: { value: "male" },
+    });
+    await waitFor(() => {
+      expect(client.recompileIngestion).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          resolutions: expect.objectContaining({
+            personOverrides: { p1: { gender: "male" } },
+          }),
+        }),
+      );
+    });
+
+    fireEvent.change(screen.getByLabelText("Living status for Sundar"), {
+      target: { value: "living" },
+    });
+    await waitFor(() => {
+      expect(client.recompileIngestion).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          resolutions: expect.objectContaining({
+            personOverrides: { p1: { gender: "male", isLiving: "living" } },
+          }),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Set Married · Active" }));
+    await waitFor(() => {
+      expect(client.recompileIngestion).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          resolutions: expect.objectContaining({
+            unionOverrides: {
+              [unionKey]: { unionType: "marriage", unionStatus: "active" },
+            },
+          }),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve All" }));
+    await waitFor(() => {
+      expect(onApply).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resolutions: expect.objectContaining({
+            personOverrides: { p1: { gender: "male", isLiving: "living" } },
+            unionOverrides: {
+              [unionKey]: { unionType: "marriage", unionStatus: "active" },
+            },
+          }),
+        }),
+      );
+    });
   });
 });
