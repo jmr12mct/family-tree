@@ -15,6 +15,7 @@ context: |
   - Strictly 100% local runtime (127.0.0.1 bind, loopback CORS/Origin checks, zero cloud SDKs/keys in web backend, zero real family PII or secrets in Git).
   - Workflow: GitHub Flow — branch from up-to-date main (docs/..., feat/..., fix/..., chore/...) and merge via Pull Request; never commit directly to main.
 
-  Milestone 1 Status (Complete & Archived):
-  - Milestone 1 (m1-core-tree-mvp, US-101–US-106) shipped via Wave 1 (PR #11) and Wave 2 (PR #12); canonical specs live in openspec/specs/ and archive in openspec/changes/archive/2026-12-08-m1-core-tree-mvp/.
-  - Next Up: Milestone 2 OpenSpec change proposal (US-201–US-206, governed by accepted ADR-003).
+  Milestone Status (Milestones 1 & 2 Complete & Archived):
+  - Milestone 1 (m1-core-tree-mvp, US-101–US-106) shipped via Wave 1 (PR #11) and Wave 2 (PR #12), archived in PR #13; canonical specs live in openspec/specs/ and archive in openspec/changes/archive/2026-12-08-m1-core-tree-mvp/.
+  - Milestone 2 (m2-kinship-ingestion-evals, US-201–US-206, governed by ADR-003) shipped via Wave 1 (PR #22), Wave 2 (PR #23), and Wave 3 (PR #24); all 10 canonical capability specs live in openspec/specs/ and archive in openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/.
+  - Next Up: Public-Release Security Audit & Main Branch Protection Checklist (Issue #10) before transitioning repository visibility from private to public.

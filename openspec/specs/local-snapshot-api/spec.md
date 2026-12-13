@@ -7,7 +7,7 @@ Defines local SQLite WAL append-only snapshot persistence, stack-pop multi-step 
 ## Requirements
 
 ### Requirement: Local SQLite WAL Snapshot Persistence
-The backend SHALL persist whole-graph JSON snapshots in gitignored `data/personal/personal.db` (overrideable via `FAMILYTREE_DB_PATH`) using SQLite WAL mode (`synchronous=FULL`, `busy_timeout=5000`), an empty `init` baseline on startup, closed-enum PII-free `action_type` metadata, and a rolling `100`-snapshot retention cap.
+The backend SHALL persist whole-graph JSON snapshots in gitignored `data/personal/personal.db` (overrideable via `FAMILYTREE_DB_PATH`) using SQLite WAL mode (`synchronous=FULL`, `busy_timeout=5000`), an empty `init` baseline on startup, closed-enum PII-free `action_type` metadata (including `"ingestion_apply"`), and a rolling `100`-snapshot retention cap.
 
 #### Scenario: Initialize fresh database and persist across restarts
 - **WHEN** the backend starts against a new database file and commits a person creation
@@ -16,6 +16,10 @@ The backend SHALL persist whole-graph JSON snapshots in gitignored `data/persona
 #### Scenario: Enforce rolling 100-snapshot cap and zero partial writes
 - **WHEN** more than `100` valid mutations occur OR a mutation fails validation
 - **THEN** the database MUST retain only the most recent `100` snapshots and failed validations MUST create zero new snapshot rows
+
+#### Scenario: Commit confirmed AI ingestion as a single undoable snapshot
+- **WHEN** `POST /api/ingestion/apply` commits multiple extracted people and unions
+- **THEN** `SnapshotStore` MUST persist exactly one new snapshot row with `action_type="ingestion_apply"` so 1-click Undo reverts the entire batch cleanly
 
 ### Requirement: Stack-Pop Multi-Step Undo
 The backend SHALL implement `POST /api/graph/undo` (with `application/json` body `{}`) as an atomic stack-pop that deletes the head snapshot and restores the immediately preceding snapshot, supporting consecutive undo steps including undoing JSON imports.
@@ -67,3 +71,17 @@ Validation errors, unhandled exceptions, and HTTP server logs SHALL strip raw Py
 #### Scenario: Scrub canary PII across validation and server errors
 - **WHEN** a malformed or invalid payload containing a canary personal name triggers a `422` validation error or an internal error
 - **THEN** neither the HTTP error envelope (`{ error: { code, message, details } }`) nor server logs MUST contain the canary personal name
+
+### Requirement: Milestone 2 Kinship and Ingestion API Endpoints
+The backend SHALL expose read-only `GET /api/kinship/between` and `GET /api/kinship/from/{egoId}` plus two-stage ingestion endpoints (`GET /api/ingestion/status`, `POST /api/ingestion/extract`, `POST /api/ingestion/recompile`, `POST /api/ingestion/apply`, `POST /api/ingestion/reject`), preserving OpenAPI-to-TypeScript parity.
+
+#### Scenario: Route all 7 Milestone 2 endpoints and preserve OpenAPI parity
+- **WHEN** callers invoke the Milestone 2 kinship and ingestion routes and regenerate `frontend/src/api/schema.d.ts` from `backend/openapi.json`
+- **THEN** every endpoint MUST enforce standard `application/json`, loopback Origin/CORS, and payload caps, and regenerated TypeScript types MUST produce zero `git diff`
+
+### Requirement: Milestone 2 Error Codes and Warning Codes
+The API error and warning contracts SHALL include additive Milestone 2 codes (`ERR_LOOPBACK_VIOLATION`, `ERR_OLLAMA_UNAVAILABLE`, `ERR_LLM_SCHEMA_FAILED`, `ERR_INGESTION_BUSY`, `ERR_STALE_SNAPSHOT`, `ERR_UNRESOLVED_AMBIGUITIES`) and compiler warnings (`WARN_VRAM_OFFLOAD`, `WARN_UNMAPPED_KINSHIP_TERM`, `WARN_INITIAL_CONFLICT`, `WARN_FUZZY_MATCH_CANDIDATE`, `WARN_FIELD_OVERWRITE`, `WARN_CLAIM_QUARANTINED`).
+
+#### Scenario: Surface machine-readable Milestone 2 errors without PII leakage
+- **WHEN** an ingestion conflict, stale snapshot, busy GPU lock, or schema retry exhaustion occurs
+- **THEN** the backend MUST return the standardized `{ error: { code, message, details } }` envelope with zero raw user notes or model text
