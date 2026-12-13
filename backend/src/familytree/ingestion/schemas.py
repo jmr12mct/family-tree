@@ -31,10 +31,25 @@ MAX_EXTRACTED_CLAIMS: int = 60
 MAX_AMBIGUITY_NOTES: int = 20
 MAX_EXTRACTED_ALIASES: int = 10
 MAX_RELATION_TERM_LEN: int = 80
+_LEADING_POSSESSIVE_PREFIX_RE = re.compile(r"^\s*(?:my|en|enoda)\s+", re.IGNORECASE)
 _POSSESSIVE_SPLIT_RE = re.compile(
     r"^\s*(?:my\s+|en\s+|enoda\s+)?(?P<base>.+?)\s*(?:['’]s|\boda\b|\budaiya\b)\s+(?P<tail>.+?)\s*$",
     re.IGNORECASE,
 )
+_CHILD_TAIL_MODIFIER_RE = re.compile(
+    r"^(?P<mod>first|eldest|elder|oldest|second|third|fourth|fifth|younger|youngest)\s+"
+    r"(?P<noun>son|magan|daughter|magal|child)$",
+    re.IGNORECASE,
+)
+_ORDINAL_TO_BIRTH_ORDER: dict[str, int] = {
+    "first": 1,
+    "eldest": 1,
+    "oldest": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+}
 _CHAIN_TAIL_TO_DIRECT: dict[
     str,
     tuple[
@@ -56,23 +71,54 @@ _CHAIN_TAIL_TO_DIRECT: dict[
     "child": ("parent_of", True, "unknown", "unknown"),
     "father": ("parent_of", False, "unknown", "male"),
     "appa": ("parent_of", False, "unknown", "male"),
+    "apa": ("parent_of", False, "unknown", "male"),
     "mother": ("parent_of", False, "unknown", "female"),
     "amma": ("parent_of", False, "unknown", "female"),
+    "ama": ("parent_of", False, "unknown", "female"),
     "parent": ("parent_of", False, "unknown", "unknown"),
     "elder brother": ("sibling_of", False, "elder", "male"),
     "anna": ("sibling_of", False, "elder", "male"),
     "annan": ("sibling_of", False, "elder", "male"),
     "younger brother": ("sibling_of", False, "younger", "male"),
     "thambi": ("sibling_of", False, "younger", "male"),
+    "tambi": ("sibling_of", False, "younger", "male"),
     "elder sister": ("sibling_of", False, "elder", "female"),
     "akka": ("sibling_of", False, "elder", "female"),
+    "aka": ("sibling_of", False, "elder", "female"),
     "younger sister": ("sibling_of", False, "younger", "female"),
     "thangai": ("sibling_of", False, "younger", "female"),
     "thangachi": ("sibling_of", False, "younger", "female"),
+    "tangai": ("sibling_of", False, "younger", "female"),
+    "tangachi": ("sibling_of", False, "younger", "female"),
     "brother": ("sibling_of", False, "unknown", "male"),
     "sister": ("sibling_of", False, "unknown", "female"),
     "sibling": ("sibling_of", False, "unknown", "unknown"),
 }
+
+
+def _resolve_chain_tail(
+    tail_norm: str,
+) -> (
+    tuple[
+        Literal["spouse_of", "parent_of", "sibling_of"],
+        bool,
+        Literal["elder", "younger", "unknown"],
+        Gender,
+        int | None,
+    ]
+    | None
+):
+    direct = _CHAIN_TAIL_TO_DIRECT.get(tail_norm)
+    if direct is not None:
+        return (*direct, None)
+    mod_match = _CHILD_TAIL_MODIFIER_RE.match(tail_norm)
+    if mod_match is None:
+        return None
+    noun_spec = _CHAIN_TAIL_TO_DIRECT.get(mod_match.group("noun").lower())
+    if noun_spec is None:
+        return None
+    inferred_order = _ORDINAL_TO_BIRTH_ORDER.get(mod_match.group("mod").lower())
+    return (*noun_spec, inferred_order)
 
 
 def _trim_optional_text(value: Any, max_len: int, error_msg: str) -> Any:
@@ -313,8 +359,13 @@ class Stage1Extraction(BaseModel):
                 new_claims.append(claim)
                 continue
 
-            if normalize_relation_term(claim.relationTerm) in REVERSE_KINSHIP_LEXICON:
+            norm_full = normalize_relation_term(claim.relationTerm)
+            if norm_full in REVERSE_KINSHIP_LEXICON:
                 new_claims.append(claim)
+                continue
+            stripped_full = _LEADING_POSSESSIVE_PREFIX_RE.sub("", norm_full)
+            if stripped_full != norm_full and stripped_full in REVERSE_KINSHIP_LEXICON:
+                new_claims.append(claim.model_copy(update={"relationTerm": stripped_full}))
                 continue
 
             match = _POSSESSIVE_SPLIT_RE.match(claim.relationTerm)
@@ -325,7 +376,7 @@ class Stage1Extraction(BaseModel):
             base_norm = normalize_relation_term(match.group("base"))
             tail_norm = normalize_relation_term(match.group("tail"))
             base_candidates = REVERSE_KINSHIP_LEXICON.get(base_norm)
-            tail_spec = _CHAIN_TAIL_TO_DIRECT.get(tail_norm)
+            tail_spec = _resolve_chain_tail(tail_norm)
             if not base_candidates or tail_spec is None:
                 new_claims.append(claim)
                 continue
@@ -369,7 +420,13 @@ class Stage1Extraction(BaseModel):
             people_index_by_id[bridge_tid] = len(new_people)
             new_people.append(bridge_person)
 
-            direct_rel, bridge_is_subject, tail_seniority, subject_inferred_gender = tail_spec
+            (
+                direct_rel,
+                bridge_is_subject,
+                tail_seniority,
+                subject_inferred_gender,
+                tail_birth_order,
+            ) = tail_spec
             subj_idx = people_index_by_id.get(claim.subjectRef)
             if subj_idx is not None:
                 subj_person = new_people[subj_idx]
@@ -386,7 +443,7 @@ class Stage1Extraction(BaseModel):
                     tail_seniority if tail_seniority != "unknown" else claim.seniorityHint
                 )
                 bridge_seniority: Seniority = "unknown"
-            else:
+            elif direct_rel == "spouse_of":
                 direct_seniority = tail_seniority
                 if claim.seniorityHint != "unknown" and lookup_relation_term(
                     base_norm,
@@ -396,6 +453,15 @@ class Stage1Extraction(BaseModel):
                     bridge_seniority = claim.seniorityHint
                 else:
                     bridge_seniority = "unknown"
+            else:
+                # For parent_of tails (e.g. "uncle's son" with seniorityHint="elder"),
+                # never silently narrow the bridge term using a child's seniority hint.
+                direct_seniority = tail_seniority
+                bridge_seniority = "unknown"
+
+            effective_birth_order = (
+                claim.birthOrderIndex if claim.birthOrderIndex is not None else tail_birth_order
+            )
 
             bridge_claim = ExtractedClaim(
                 claimId=bridge_cid,
@@ -414,7 +480,7 @@ class Stage1Extraction(BaseModel):
                     claimKind="direct",
                     directRelation=direct_rel,
                     seniorityHint=direct_seniority,
-                    birthOrderIndex=claim.birthOrderIndex,
+                    birthOrderIndex=effective_birth_order,
                     unionStatus=claim.unionStatus,
                 )
             else:
@@ -425,7 +491,7 @@ class Stage1Extraction(BaseModel):
                     claimKind="direct",
                     directRelation=direct_rel,
                     seniorityHint=direct_seniority,
-                    birthOrderIndex=claim.birthOrderIndex,
+                    birthOrderIndex=effective_birth_order,
                     unionStatus=claim.unionStatus,
                 )
             new_claims.append(bridge_claim)

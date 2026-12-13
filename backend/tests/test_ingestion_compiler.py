@@ -219,6 +219,121 @@ def test_ingestion_schemas_and_prompt_builder_bounds_and_isolation() -> None:
     assert len(capped_ext.claims) == 1
     assert capped_ext.claims[0].relationTerm == "periyappa's wife"
 
+    # Regression: child tail seniority ("uncle's son" + seniorityHint="elder") must NOT narrow
+    # the ambiguous "uncle" bridge claim; ordinal child tails ("periyappa oda second son") and
+    # Tamil spelling variant tails ("chithi oda tangachi") must expand cleanly.
+    child_tail_ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Karthik", gender="unknown"),
+            ExtractedPerson(tempId="p2", displayName="Arun", gender="unknown"),
+            ExtractedPerson(tempId="p3", displayName="Keerthi", gender="unknown"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="uncle's son",
+                seniorityHint="elder",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="periyappa oda second son",
+            ),
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p3",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi oda tangachi",
+            ),
+        ],
+    )
+    ct_by_cid = {c.claimId: c for c in child_tail_ext.claims}
+    assert ct_by_cid["c1_b"].relationTerm == "uncle"
+    assert ct_by_cid["c1_b"].seniorityHint == "unknown"
+    assert ct_by_cid["c1"].directRelation == "parent_of"
+    assert ct_by_cid["c2_b"].relationTerm == "periyappa"
+    assert ct_by_cid["c2"].directRelation == "parent_of"
+    assert ct_by_cid["c2"].birthOrderIndex == 2
+    assert ct_by_cid["c3_b"].relationTerm == "chithi"
+    assert ct_by_cid["c3"].directRelation == "sibling_of"
+    assert ct_by_cid["c3"].seniorityHint == "younger"
+
+    # Regression: canonical English parent chains ("father's elder brother", "my father's
+    # brother's wife") must resolve via tamil_pack.py and reuse existing Father on a 2-parent
+    # graph (zero ERR_MULTIPLE_PARENT_UNIONS quarantine); unmapped 3-hop chains must quarantine
+    # cleanly as WARN_UNMAPPED_KINSHIP_TERM.
+    anchor_id = uuid4()
+    dad_id = uuid4()
+    mom_id = uuid4()
+    two_parent_graph = FamilyGraph(
+        schemaVersion=1,
+        people=[
+            Person(id=anchor_id, displayName="Arjun", gender="male"),
+            Person(id=dad_id, displayName="Sundar", gender="male"),
+            Person(id=mom_id, displayName="Revathi", gender="female"),
+        ],
+        unions=[Union(id=uuid4(), partnerIds=[dad_id, mom_id], childIds=[anchor_id])],
+    )
+    english_chain_ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Balaji", gender="male"),
+            ExtractedPerson(tempId="p2", displayName="Radha", gender="female"),
+            ExtractedPerson(tempId="p3", displayName="Selvaraj", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="father's elder brother",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="my father's brother's wife",
+            ),
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p3",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi's husband's father",
+            ),
+        ],
+    )
+    # Neither c1 nor c2 should spawn an extra "Anchor's Father" placeholder
+    assert not any(p.isPlaceholderHint for p in english_chain_ext.people)
+    prop_two_parent = compile_ingestion_proposal(
+        two_parent_graph,
+        english_chain_ext,
+        UserResolutions(anchorPersonId=anchor_id),
+    )
+    # c1 applied cleanly (reusing existing Sundar); c2 is a 2-option Periyamma/Chithi ambiguity;
+    # c3 quarantined cleanly as WARN_UNMAPPED_KINSHIP_TERM
+    assert [q.claimId for q in prop_two_parent.quarantinedClaims] == ["c3"]
+    assert prop_two_parent.quarantinedClaims[0].warningCode == "WARN_UNMAPPED_KINSHIP_TERM"
+    assert any(
+        a.claimId == "c2"
+        and {cand.patternKey for cand in a.candidates}
+        == {"fathers_elder_brothers_wife", "fathers_younger_brothers_wife"}
+        for a in prop_two_parent.ambiguities
+    )
+    # Verify Balaji became Sundar's elder sibling (reusing Sundar, not creating a 3rd parent)
+    balaji = next(p for p in prop_two_parent.proposedGraph.people if p.displayName == "Balaji")
+    assert any(
+        balaji.id in u.childIds and dad_id in u.childIds
+        for u in prop_two_parent.proposedGraph.unions
+    )
+
 
 def test_fuzzy_matcher_suffix_guard_and_initial_conflict_guard() -> None:
     # Must keep at least one base token (never strip sole token like "Anna" or "Uncle")

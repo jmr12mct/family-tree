@@ -445,3 +445,14 @@ def test_reverse_lexicon_and_hint_lookup() -> None:
     assert len(lookup_relation_term("maapillai")) >= 2
     assert len(lookup_relation_term("madhini")) >= 2
     assert lookup_relation_term("nonexistent_term") == []
+
+    # Curly apostrophes and canonical English descriptive possessive phrases
+    assert normalize_relation_term("Father’s Brother's Wife") == "father's brother's wife"
+    assert [c.patternKey for c in lookup_relation_term("father's elder brother")] == [
+        "fathers_elder_brother"
+    ]
+    assert [c.patternKey for c in lookup_relation_term("mother's brother")] == ["mothers_brother"]
+    assert [c.patternKey for c in lookup_relation_term("father’s brother’s wife")] == [
+        "fathers_elder_brothers_wife",
+        "fathers_younger_brothers_wife",
+    ]

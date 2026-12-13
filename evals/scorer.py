@@ -89,6 +89,38 @@ _YOUNGER_SIBLING_TERMS: frozenset[str] = frozenset(
     }
 )
 _NEUTRAL_SIBLING_TERMS: frozenset[str] = frozenset({"brother", "sister", "sibling"})
+_DIRECT_TERM_GENDER: dict[str, Gender] = {
+    "father": "male",
+    "appa": "male",
+    "apa": "male",
+    "mother": "female",
+    "amma": "female",
+    "ama": "female",
+    "son": "male",
+    "magan": "male",
+    "daughter": "female",
+    "magal": "female",
+    "husband": "male",
+    "kanavar": "male",
+    "wife": "female",
+    "manaivi": "female",
+    "anna": "male",
+    "annan": "male",
+    "elder brother": "male",
+    "akka": "female",
+    "aka": "female",
+    "elder sister": "female",
+    "thambi": "male",
+    "tambi": "male",
+    "younger brother": "male",
+    "thangai": "female",
+    "thangachi": "female",
+    "tangai": "female",
+    "tangachi": "female",
+    "younger sister": "female",
+    "brother": "male",
+    "sister": "female",
+}
 
 
 class ExpectedAmbiguityCheck(BaseModel):
@@ -374,11 +406,21 @@ def _named_person_similarity(pred: ExtractedPerson, exp: ExtractedPerson) -> tup
         for ev in exp_variants:
             if not ev.base_name:
                 continue
+            ratio = difflib.SequenceMatcher(None, pv.base_name, ev.base_name).ratio()
+            # Conflict guard across primary names AND aliases: if a matching base-name
+            # variant carries differing explicit patronymic initials (e.g. R. vs M.),
+            # reject the whole candidate pair (consistent with fuzzy_match.py).
+            if (
+                ratio >= FUZZY_SIMILARITY_THRESHOLD
+                and pv.initials
+                and ev.initials
+                and pv.initials != ev.initials
+            ):
+                return 0.0, 0
             if pv.initials and ev.initials and pv.initials != ev.initials:
                 continue
             if exp_primary.initials and pv.initials != exp_primary.initials:
                 continue
-            ratio = difflib.SequenceMatcher(None, pv.base_name, ev.base_name).ratio()
             initials_bonus = (
                 1 if (pv.initials and ev.initials and pv.initials == ev.initials) else 0
             )
@@ -415,13 +457,18 @@ def _placeholder_incident_signatures(
     sigs: set[tuple[str, str, str]] = set()
     for claim in claims:
         rel_tag = _claim_relation_tag(claim)
+        subj_ref = claim.subjectRef
+        obj_ref = claim.objectRef
+        if rel_tag == "direct:child_of":
+            rel_tag = "direct:parent_of"
+            subj_ref, obj_ref = obj_ref, subj_ref
         is_symmetric = rel_tag in ("direct:spouse_of", "direct:sibling_of")
-        if claim.subjectRef == temp_id:
-            other = ref_to_canonical.get(claim.objectRef, "<other_ph>")
+        if subj_ref == temp_id:
+            other = ref_to_canonical.get(obj_ref, "<other_ph>")
             pos = "sym" if is_symmetric else "subj"
             sigs.add((pos, rel_tag, other))
-        elif claim.objectRef == temp_id:
-            other = ref_to_canonical.get(claim.subjectRef, "<other_ph>")
+        elif obj_ref == temp_id:
+            other = ref_to_canonical.get(subj_ref, "<other_ph>")
             pos = "sym" if is_symmetric else "obj"
             sigs.add((pos, rel_tag, other))
     return sigs
@@ -513,13 +560,16 @@ def canonicalize_claim(
     o = ref_map.get(claim.objectRef, f"UNALIGNED:{claim.objectRef}")
 
     if claim.claimKind == "direct":
+        side_conflict = f"conflict:side:{claim.sideHint}" if claim.sideHint != "unknown" else ""
         if claim.directRelation == "parent_of":
-            return CanonicalClaim(kind="parent_of", ref_a=s, ref_b=o, qualifier="")
+            return CanonicalClaim(kind="parent_of", ref_a=s, ref_b=o, qualifier=side_conflict)
         if claim.directRelation == "spouse_of":
             a, b = (s, o) if s <= o else (o, s)
-            return CanonicalClaim(kind="spouse_of", ref_a=a, ref_b=b, qualifier="")
+            return CanonicalClaim(kind="spouse_of", ref_a=a, ref_b=b, qualifier=side_conflict)
         # sibling_of
         a, b = (s, o) if s <= o else (o, s)
+        if side_conflict:
+            return CanonicalClaim(kind="sibling_of", ref_a=a, ref_b=b, qualifier=side_conflict)
         if claim.seniorityHint == "elder":
             qual = f"elder:{s}"
         elif claim.seniorityHint == "younger":
@@ -529,6 +579,38 @@ def canonicalize_claim(
         return CanonicalClaim(kind="sibling_of", ref_a=a, ref_b=b, qualifier=qual)
 
     norm_term = normalize_relation_term(claim.relationTerm or "")
+    subj_gender = gender_by_ref.get(claim.subjectRef, "unknown")
+    is_direct_mapped = norm_term in (
+        _PARENT_TERMS
+        | _CHILD_TERMS
+        | _SPOUSE_TERMS
+        | _ELDER_SIBLING_TERMS
+        | _YOUNGER_SIBLING_TERMS
+        | _NEUTRAL_SIBLING_TERMS
+    )
+    if is_direct_mapped:
+        expected_gender = _DIRECT_TERM_GENDER.get(norm_term, "unknown")
+        if (
+            subj_gender in ("male", "female")
+            and expected_gender in ("male", "female")
+            and subj_gender != expected_gender
+        ):
+            return CanonicalClaim(
+                kind="unmapped_term",
+                ref_a=s,
+                ref_b=o,
+                qualifier=f"conflict:gender:{norm_term}:{subj_gender}",
+                candidate_keys=(),
+            )
+        if claim.sideHint != "unknown":
+            return CanonicalClaim(
+                kind="unmapped_term",
+                ref_a=s,
+                ref_b=o,
+                qualifier=f"conflict:side:{norm_term}:{claim.sideHint}",
+                candidate_keys=(),
+            )
+
     if norm_term in _PARENT_TERMS:
         return CanonicalClaim(kind="parent_of", ref_a=s, ref_b=o, qualifier="")
     if norm_term in _CHILD_TERMS:
@@ -566,7 +648,6 @@ def canonicalize_claim(
             qual = "unknown"
         return CanonicalClaim(kind="sibling_of", ref_a=a, ref_b=b, qualifier=qual)
 
-    subj_gender = gender_by_ref.get(claim.subjectRef, "unknown")
     candidates = lookup_relation_term(
         norm_term,
         side_hint=claim.sideHint,
@@ -598,40 +679,42 @@ def canonicalize_claim(
     )
 
 
-def _is_ungrounded_hallucinated_claim(
+def _find_underspecified_expected_match(
     pred_claim: CanonicalClaim,
-    expected_claims: Sequence[CanonicalClaim],
-) -> bool:
+    unmatched_expected: Sequence[CanonicalClaim],
+    used_indices: set[int],
+) -> int | None:
+    """Return index of an unconsumed expected claim that pred_claim strictly underspecifies.
+
+    Underspecification (e.g. omitting seniority on a sibling edge, or emitting a broader
+    ambiguous kinship term whose candidate set subsumes the expected candidate set) lowers F1
+    without counting as an invented/hallucinated edge. Narrowing without evidence, contradicting
+    hints, unaligned entities, or emitting duplicate extra copies of already-matched claims are
+    all counted as ungrounded hallucinations.
+    """
     if pred_claim.ref_a.startswith("UNALIGNED:") or pred_claim.ref_b.startswith("UNALIGNED:"):
-        return True
+        return None
 
-    same_link_same_kind = [
-        ec
-        for ec in expected_claims
-        if ec.kind == pred_claim.kind
-        and ec.ref_a == pred_claim.ref_a
-        and ec.ref_b == pred_claim.ref_b
-    ]
-    if not same_link_same_kind:
-        return True
+    for idx, ec in enumerate(unmatched_expected):
+        if idx in used_indices:
+            continue
+        if (
+            ec.kind != pred_claim.kind
+            or ec.ref_a != pred_claim.ref_a
+            or ec.ref_b != pred_claim.ref_b
+        ):
+            continue
 
-    if pred_claim.kind == "kinship_term":
-        pred_set = set(pred_claim.candidate_keys)
-        # Underspecified (predicted candidate set strictly subsumes an expected candidate set)
-        # lowers F1 but is NOT an invented/hallucinated edge. Narrowing without evidence IS.
-        for ec in same_link_same_kind:
+        if pred_claim.kind == "kinship_term":
+            pred_set = set(pred_claim.candidate_keys)
             exp_set = set(ec.candidate_keys)
             if exp_set and exp_set.issubset(pred_set):
-                return False
-        return True
+                return idx
 
-    if pred_claim.kind == "sibling_of":
-        # Missing seniority ("unknown") when expected had "elder:X" is underspecified, not invented.
-        if pred_claim.qualifier == "unknown":
-            return False
-        return True
+        if pred_claim.kind == "sibling_of" and pred_claim.qualifier == "unknown":
+            return idx
 
-    return True
+    return None
 
 
 def _build_stage2_resolutions(
@@ -693,17 +776,21 @@ def _score_stage2(
     for exp_amb in checks.expectedAmbiguities:
         req_keys = set(exp_amb.requiredPatternKeys)
         norm_exp_term = normalize_relation_term(exp_amb.relationTerm)
+        exp_lex_keys = {c.patternKey for c in lookup_relation_term(norm_exp_term)}
         matched_idx: int | None = None
         for idx, item in enumerate(proposal.ambiguities):
             if idx in used_amb_indices:
                 continue
             cand_keys = {c.patternKey for c in item.candidates}
-            if req_keys.issubset(cand_keys):
-                if normalize_relation_term(item.relationTerm) == norm_exp_term:
-                    matched_idx = idx
-                    break
-                if matched_idx is None:
-                    matched_idx = idx
+            if not req_keys.issubset(cand_keys):
+                continue
+            if normalize_relation_term(item.relationTerm) == norm_exp_term:
+                matched_idx = idx
+                break
+            # Allow spelling variants / synonyms with the exact same candidate set (e.g.
+            # "chitti"/"sithi" for "chithi"), but reject overly broad wrong terms ("aunt").
+            if exp_lex_keys and cand_keys == exp_lex_keys and matched_idx is None:
+                matched_idx = idx
         if matched_idx is not None:
             used_amb_indices.add(matched_idx)
             ambiguity_hits += 1
@@ -718,12 +805,11 @@ def _score_stage2(
         for f in expected_overwrite_counts
     )
 
-    q_claim_hits = min(len(proposal.quarantinedClaims), checks.expectQuarantinedClaimCount)
-    actual_q_warnings = sum(
-        1
-        for w in proposal.warnings
-        if w.code in ("WARN_CLAIM_QUARANTINED", "WARN_UNMAPPED_KINSHIP_TERM")
+    actual_q_claims = sum(
+        1 for q in proposal.quarantinedClaims if q.warningCode == "WARN_CLAIM_QUARANTINED"
     )
+    q_claim_hits = min(actual_q_claims, checks.expectQuarantinedClaimCount)
+    actual_q_warnings = sum(1 for w in proposal.warnings if w.code == "WARN_CLAIM_QUARANTINED")
     q_warn_hits = min(actual_q_warnings, checks.expectQuarantineWarningCount)
 
     ph_reuse_hits = min(
@@ -736,8 +822,11 @@ def _score_stage2(
         noop_passed = (
             proposal.diff.newPeopleCount == 0
             and proposal.diff.updatedPeopleCount == 0
+            and proposal.diff.reusedPlaceholderCount == 0
             and proposal.diff.newUnionsCount == 0
             and proposal.diff.updatedUnionsCount == 0
+            and len(proposal.ambiguities) == 0
+            and len(proposal.quarantinedClaims) == 0
         )
 
     return Stage2CaseScore(
@@ -838,14 +927,30 @@ def score_case(case: EvalCase, prediction: CasePrediction) -> CaseScore:
     claim_fn = sum(max(0, exp_counter[k] - pred_counter.get(k, 0)) for k in exp_counter)
     _, _, claim_f1 = _compute_prf(claim_tp, claim_fp, claim_fn)
 
-    # Count ungrounded hallucinated edges among unmatched predicted claims
+    # Count ungrounded hallucinated edges among unmatched predicted claims, consuming
+    # each remaining unmatched expected claim at most once to prevent duplicate-claim dilution.
     remaining_exp_matches: Counter[tuple[str, str, str, str]] = Counter(exp_counter)
-    hallucinated_edges = 0
+    unmatched_pred: list[CanonicalClaim] = []
     for pc in pred_canonical:
         if remaining_exp_matches[pc.key] > 0:
             remaining_exp_matches[pc.key] -= 1
-            continue
-        if _is_ungrounded_hallucinated_claim(pc, exp_canonical):
+        else:
+            unmatched_pred.append(pc)
+
+    unmatched_exp: list[CanonicalClaim] = []
+    exp_remaining_copy: Counter[tuple[str, str, str, str]] = Counter(remaining_exp_matches)
+    for ec in exp_canonical:
+        if exp_remaining_copy[ec.key] > 0:
+            exp_remaining_copy[ec.key] -= 1
+            unmatched_exp.append(ec)
+
+    hallucinated_edges = 0
+    used_exp_indices: set[int] = set()
+    for pc in unmatched_pred:
+        matched_idx = _find_underspecified_expected_match(pc, unmatched_exp, used_exp_indices)
+        if matched_idx is not None:
+            used_exp_indices.add(matched_idx)
+        else:
             hallucinated_edges += 1
 
     stage2_score = _score_stage2(case, pred, pred_to_exp)

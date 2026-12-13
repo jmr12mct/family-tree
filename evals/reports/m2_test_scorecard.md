@@ -1,6 +1,6 @@
 # Milestone 2 Deterministic Evaluation Scorecard
 
-- **Generated:** `2026-12-13 10:17 UTC`
+- **Generated:** `2026-12-13 10:47 UTC`
 - **Dataset Split:** `test` (`28` synthetic cases; `14` EN / `14` Tanglish)
 - **Dataset SHA-256:** `f0cf74b2694e1c893d78020b5917fd2d3e785d884cb6b9f47909a374600c4139`
 - **Grading Method:** 100% deterministic Python (`evals/scorer.py`, zero LLM-as-a-Judge)
@@ -12,11 +12,11 @@ PRD §9 held-out gates: Schema Validity `= 100%`, English Claim F1 `>= 0.75`, Ta
 
 | Model | Mode | Valid JSON (Post-Retry) | Retry Rate | EN Entity F1 | EN Claim F1 | Tanglish Entity F1 | Tanglish Claim F1 | Combined F1 | Halluc. Rate | Median / p95 Latency | VRAM Residency | PRD Gates |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
-| `gemma4:e4b` | `ollama` | 100.0% (28/28) | 0.0% | 1.000 | 0.971 | 1.000 | 1.000 | 0.992 | 1.6% (1/64) | 2066 ms / 4671 ms | 0.23/0.23 GiB (100% VRAM) | **PASS** |
-| `qwen3.5:4b` | `ollama` | 100.0% (28/28) | 10.7% | 0.923 | 0.426 | 0.931 | 0.632 | 0.730 | 40.7% (22/54) | 2516 ms / 5436 ms | 2.86/2.86 GiB (100% VRAM) | **FAIL** |
-| `granite4:3b` | `ollama` | 96.4% (27/28) | 3.6% | 0.906 | 0.459 | 0.909 | 0.764 | 0.757 | 32.7% (17/52) | 2668 ms / 6508 ms | 2.18/2.18 GiB (100% VRAM) | **FAIL** |
-| `gemini-4-hydrogen` | `gemini` | 100.0% (28/28) | 0.0% | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.0% (0/64) | 2775 ms / 3806 ms | N/A | **PASS** |
-| `claude-sonnet-5-5` | `claude` | 100.0% (28/28) | 0.0% | 1.000 | 0.957 | 1.000 | 1.000 | 0.988 | 3.1% (2/65) | 1815 ms / 3242 ms | N/A | **PASS** |
+| `gemma4:e4b` | `ollama` | 100.0% (28/28) | 0.0% | 1.000 | 0.971 | 1.000 | 1.000 | 0.992 | 1.6% (1/64) | 1616 ms / 3961 ms | 0.23/0.23 GiB (100% VRAM) | **PASS** |
+| `qwen3.5:4b` | `ollama` | 100.0% (28/28) | 10.7% | 0.923 | 0.426 | 0.931 | 0.632 | 0.730 | 40.7% (22/54) | 2492 ms / 5353 ms | 2.86/2.86 GiB (100% VRAM) | **FAIL** |
+| `granite4:3b` | `ollama` | 96.4% (27/28) | 3.6% | 0.906 | 0.459 | 0.909 | 0.764 | 0.757 | 32.7% (17/52) | 2640 ms / 6369 ms | 2.18/2.18 GiB (100% VRAM) | **FAIL** |
+| `gemini-4-hydrogen` | `gemini` | 100.0% (28/28) | 0.0% | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.0% (0/64) | 3180 ms / 7311 ms | N/A | **PASS** |
+| `claude-sonnet-5-5` | `claude` | 100.0% (28/28) | 0.0% | 1.000 | 0.957 | 1.000 | 1.000 | 0.988 | 3.1% (2/65) | 1810 ms / 3633 ms | N/A | **PASS** |
 
 ## 2. Stage 2 Deterministic Compiler Checks
 
@@ -45,8 +45,8 @@ PRD §9 held-out gates: Schema Validity `= 100%`, English Claim F1 `>= 0.75`, Ta
 
 ## 4. Benchmark Notes & Model Selection
 
-- Winning local default locked to gemma4:e4b in .env.example and backend/src/familytree/config.py based on held-out test.json accuracy (100.0% valid JSON, 0.971 EN Claim F1, 1.000 Tanglish Claim F1, 0.992 Combined F1, 1.6% hallucination rate, 0 no-op hallucinations), 100% GPU residency, and 2.1s median latency.
+- Winning local default locked to gemma4:e4b in .env.example and backend/src/familytree/config.py based on held-out test.json accuracy (100.0% valid JSON, 0.971 EN Claim F1, 1.000 Tanglish Claim F1, 0.992 Combined F1, 1.6% hallucination rate, 0 no-op hallucinations), 100% GPU residency, and 1.6s median latency.
 - Local vs. frontier comparison on identical Stage1Extraction prompt & deterministic scorer: local gemma4:e4b (0.992 Combined F1, 1.6% halluc.) tracks closely behind offline Gemini frontier baseline gemini-4-hydrogen (1.000 Combined F1, 0.0% halluc., 100% Stage 2 recall across all checks) and matches/exceeds offline Claude frontier baseline claude-sonnet-5-5 (0.988 Combined F1, 3.1% halluc.), while running 100% locally with zero cloud calls in the live app.
 - Note on Ollama 0.32.6 /api/ps reporting for gemma4:e4b: Ollama reports size == size_vram (100% GPU, zero WARN_VRAM_OFFLOAD) with a 0.23 GiB active runtime figure while model weights are 5.5 GB + 1.0 GB projector on disk; qwen3.5:4b (2.86 GiB) and granite4:3b (2.18 GiB) also ran 100% GPU-resident.
-- Stage 1 prompt tuning was performed strictly on evals/datasets/dev.json (baseline EN 0.488 / TA 0.714 -> tuned EN 1.000 / TA 0.878, 2.5% hallucinations); deterministic possessive-chain desugaring in Stage1Extraction handles compound possessive kinship phrases (e.g., periyappa's wife, chithi oda son) without relying on fragile 4B retries.
+- Stage 1 prompt tuning was performed strictly on evals/datasets/dev.json (baseline EN 0.488 / TA 0.714 -> tuned EN 1.000 / TA 0.878, 2.5% hallucinations); deterministic possessive-chain desugaring in Stage1Extraction plus canonical English descriptive patterns in tamil_pack.py handle compound possessive kinship phrases cleanly without relying on fragile 4B retries.
 - Offline cloud frontier baselines ran strictly on synthetic evals/datasets/test.json via isolated evals/ --extra baselines (zero cloud SDKs or credentials in backend/).

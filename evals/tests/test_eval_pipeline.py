@@ -20,7 +20,7 @@ from familytree.ingestion.schemas import (
     Stage1Extraction,
     UserResolutions,
 )
-from familytree.models import FamilyGraph, PartialDate, Person
+from familytree.models import FamilyGraph, PartialDate, Person, Union
 
 import runner
 import scorer
@@ -168,6 +168,73 @@ def test_entity_alignment_guards_patronymic_initials_and_aligns_placeholders() -
         [],
     )
     assert alias_align == {"z1": "p1"}
+
+    # Differing patronymic initial on an expected alias ("Senthil" alias "R. Senthil" vs
+    # "M. Senthil") must reject alignment, matching fuzzy_match.py's conflict guard.
+    alias_conflict = scorer.align_entities(
+        [ExtractedPerson(tempId="z1", displayName="M. Senthil", gender="male")],
+        [
+            ExtractedPerson(
+                tempId="p1", displayName="Senthil", aliases=["R. Senthil"], gender="male"
+            )
+        ],
+        [],
+        [],
+    )
+    assert alias_conflict == {}
+
+    # Placeholder alignment must invert child_of ("son"/"daughter") to parent_of identically
+    # to canonicalize_claim so valid placeholders align regardless of claim direction.
+    ph_child_align = scorer.align_entities(
+        [
+            ExtractedPerson(
+                tempId="z1",
+                displayName="Unnamed Relative",
+                gender="unknown",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="z2", displayName="Arun", gender="male"),
+        ],
+        [
+            ExtractedPerson(
+                tempId="p1", displayName="Anchor's Chithi", gender="female", isPlaceholderHint=True
+            ),
+            ExtractedPerson(tempId="p2", displayName="Arun", gender="male"),
+        ],
+        [
+            ExtractedClaim(
+                claimId="k1",
+                subjectRef="z1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="k2",
+                subjectRef="z2",
+                objectRef="z1",
+                claimKind="kinship_term",
+                relationTerm="son",
+            ),
+        ],
+        [
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p1",
+                objectRef="p2",
+                claimKind="direct",
+                directRelation="parent_of",
+            ),
+        ],
+    )
+    assert ph_child_align == {"z2": "p2", "z1": "p1"}
 
 
 def test_canonical_claim_symmetry_seniority_and_hallucination_rules() -> None:
@@ -350,6 +417,119 @@ def test_canonical_claim_symmetry_seniority_and_hallucination_rules() -> None:
     assert contradiction_score.claimTp == 0
     assert contradiction_score.ungroundedHallucinatedEdges == 2
 
+    # 4. Gender contradiction ("father" for female Padma) and sideHint contradiction
+    # ("mother" with sideHint="paternal", or direct parent_of with sideHint="paternal")
+    # must NOT score as true positives and must count as hallucinations.
+    parent_case = scorer.EvalCase(
+        caseId="unit-03",
+        split="dev",
+        language="en",
+        slice="core_topologies",
+        description="Direct-mapped gender and sideHint conflict checks.",
+        noteText="My mother Padma.",
+        anchorSummary=AnchorSummary(displayName="Kavin", gender="male"),
+        expectedExtraction=Stage1Extraction(
+            people=[ExtractedPerson(tempId="p1", displayName="Padma", gender="female")],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="ANCHOR",
+                    claimKind="direct",
+                    directRelation="parent_of",
+                )
+            ],
+        ),
+    )
+    for bad_claim in (
+        ExtractedClaim(
+            claimId="k1",
+            subjectRef="x1",
+            objectRef="ANCHOR",
+            claimKind="kinship_term",
+            relationTerm="father",
+        ),
+        ExtractedClaim(
+            claimId="k1",
+            subjectRef="x1",
+            objectRef="ANCHOR",
+            claimKind="kinship_term",
+            relationTerm="mother",
+            sideHint="paternal",
+        ),
+        ExtractedClaim(
+            claimId="k1",
+            subjectRef="x1",
+            objectRef="ANCHOR",
+            claimKind="direct",
+            directRelation="parent_of",
+            sideHint="paternal",
+        ),
+    ):
+        bad_parent_score = scorer.score_case(
+            parent_case,
+            scorer.CasePrediction(
+                caseId="unit-03",
+                schemaValidPostRetry=True,
+                extraction=Stage1Extraction(
+                    people=[ExtractedPerson(tempId="x1", displayName="Padma", gender="female")],
+                    claims=[bad_claim],
+                ),
+            ),
+        )
+        assert bad_parent_score.claimTp == 0
+        assert bad_parent_score.ungroundedHallucinatedEdges == 1
+
+    # 5. Duplicate extra underspecified claims must count as hallucinations (never excuse
+    # extra copies of already-matched claims or dilute hallucinatedEdgeRate).
+    dup_pred = scorer.CasePrediction(
+        caseId="unit-01",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="a1", displayName="Alice", gender="female"),
+                ExtractedPerson(tempId="a2", displayName="Bob", gender="male"),
+                ExtractedPerson(tempId="a3", displayName="Latha", gender="female"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="x1",
+                    subjectRef="a1",
+                    objectRef="a2",
+                    claimKind="direct",
+                    directRelation="sibling_of",
+                    seniorityHint="elder",
+                ),
+                ExtractedClaim(
+                    claimId="x2",
+                    subjectRef="a1",
+                    objectRef="a2",
+                    claimKind="direct",
+                    directRelation="sibling_of",
+                    seniorityHint="unknown",
+                ),
+                ExtractedClaim(
+                    claimId="x3",
+                    subjectRef="a3",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="chithi",
+                ),
+                ExtractedClaim(
+                    claimId="x4",
+                    subjectRef="a3",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="chithi",
+                ),
+            ],
+        ),
+    )
+    dup_score = scorer.score_case(base_case, dup_pred)
+    assert dup_score.claimTp == 2
+    assert dup_score.claimFp == 2
+    assert dup_score.ungroundedHallucinatedEdges == 2
+
 
 def test_noop_hallucination_fails_release_gates() -> None:
     noop_case = scorer.EvalCase(
@@ -509,6 +689,170 @@ def test_stage2_entity_link_remapping_with_permuted_temp_ids() -> None:
     assert cs_dup.stage2.fieldOverwriteExpected == 2
     assert cs_dup.stage2.fieldOverwriteHits == 1
 
+    # Stage 2 ambiguity recall must NOT credit an overly broad wrong term ("aunt" with 6
+    # candidates) for an expected specific Tamil ambiguity ("chithi" with 2 candidates).
+    amb_case = scorer.EvalCase(
+        caseId="amb-strict-01",
+        split="dev",
+        language="en",
+        slice="verbatim_kinship_terms",
+        description="Broad wrong term must not earn ambiguity recall credit.",
+        noteText="My chithi Latha.",
+        expectedExtraction=Stage1Extraction(
+            people=[ExtractedPerson(tempId="p1", displayName="Latha", gender="female")],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="chithi",
+                )
+            ],
+        ),
+        expectedStage2=scorer.ExpectedStage2Checks(
+            expectedAmbiguities=[
+                scorer.ExpectedAmbiguityCheck(
+                    relationTerm="chithi",
+                    requiredPatternKeys=["mothers_younger_sister", "fathers_younger_brothers_wife"],
+                )
+            ]
+        ),
+    )
+    broad_pred = scorer.CasePrediction(
+        caseId="amb-strict-01",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[ExtractedPerson(tempId="x1", displayName="Latha", gender="female")],
+            claims=[
+                ExtractedClaim(
+                    claimId="k1",
+                    subjectRef="x1",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="aunt",
+                )
+            ],
+        ),
+    )
+    assert scorer.score_case(amb_case, broad_pred).stage2.ambiguityHits == 0
+
+    # Spelling variant ("sithi") has the exact same candidate set as "chithi" and MUST hit
+    variant_pred = scorer.CasePrediction(
+        caseId="amb-strict-01",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[ExtractedPerson(tempId="x1", displayName="Latha", gender="female")],
+            claims=[
+                ExtractedClaim(
+                    claimId="k1",
+                    subjectRef="x1",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="sithi",
+                )
+            ],
+        ),
+    )
+    assert scorer.score_case(amb_case, variant_pred).stage2.ambiguityHits == 1
+
+    # Stage 2 noop check must fail if a hallucinated extraction promotes an existing placeholder
+    ph_id = UUID("33333333-3333-4333-8333-000000000010")
+    noop_ph_case = scorer.EvalCase(
+        caseId="noop-ph-01",
+        split="dev",
+        language="en",
+        slice="negative_noop",
+        description="Hallucinating a parent that reuses a placeholder must fail noopPassed.",
+        noteText="Buy milk.",
+        anchorPersonId=anchor_id,
+        existingGraph=FamilyGraph(
+            schemaVersion=1,
+            people=[
+                Person(id=anchor_id, displayName="Arjun", gender="male"),
+                Person(id=ph_id, displayName="Unknown Father", gender="male", isPlaceholder=True),
+            ],
+            unions=[
+                Union(
+                    id=UUID("33333333-3333-4333-8333-000000000099"),
+                    partnerIds=[ph_id],
+                    childIds=[anchor_id],
+                )
+            ],
+        ),
+        expectedExtraction=Stage1Extraction(people=[], claims=[]),
+        expectedStage2=scorer.ExpectedStage2Checks(expectZeroProposedChanges=True),
+    )
+    noop_ph_pred = scorer.CasePrediction(
+        caseId="noop-ph-01",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[ExtractedPerson(tempId="x1", displayName="Milkman", gender="male")],
+            claims=[
+                ExtractedClaim(
+                    claimId="k1",
+                    subjectRef="x1",
+                    objectRef="ANCHOR",
+                    claimKind="direct",
+                    directRelation="parent_of",
+                )
+            ],
+        ),
+    )
+    assert scorer.score_case(noop_ph_case, noop_ph_pred).stage2.noopPassed is False
+
+    # Stage 2 quarantine warning/claim recall must NOT credit WARN_UNMAPPED_KINSHIP_TERM on
+    # contradictory_dates cases expecting WARN_CLAIM_QUARANTINED.
+    q_case = scorer.EvalCase(
+        caseId="q-strict-01",
+        split="dev",
+        language="en",
+        slice="contradictory_dates",
+        description="Unmapped term must not earn date-quarantine recall credit.",
+        noteText="Harish born 1995, father Mohan born 2002.",
+        expectedExtraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="p1", displayName="Harish", gender="male", birthYear=1995),
+                ExtractedPerson(tempId="p2", displayName="Mohan", gender="male", birthYear=2002),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p2",
+                    objectRef="p1",
+                    claimKind="direct",
+                    directRelation="parent_of",
+                )
+            ],
+        ),
+        expectedStage2=scorer.ExpectedStage2Checks(
+            expectQuarantinedClaimCount=1,
+            expectQuarantineWarningCount=1,
+        ),
+    )
+    unmapped_pred = scorer.CasePrediction(
+        caseId="q-strict-01",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="p1", displayName="Harish", gender="male"),
+                ExtractedPerson(tempId="p2", displayName="Mohan", gender="male"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p2",
+                    objectRef="p1",
+                    claimKind="kinship_term",
+                    relationTerm="invented_unmapped_role",
+                )
+            ],
+        ),
+    )
+    q_score = scorer.score_case(q_case, unmapped_pred)
+    assert q_score.stage2.quarantinedClaimHits == 0
+    assert q_score.stage2.quarantineWarningHits == 0
+
 
 def test_runner_refuses_non_synthetic_dataset_paths_for_cloud_and_personal(
     tmp_path: Path,
@@ -562,6 +906,77 @@ def test_runner_refuses_non_synthetic_dataset_paths_for_cloud_and_personal(
     assert runner.main(["--merge-json", str(personal_path)]) == 2
     assert (
         runner.main(["--mode", "ollama", "--dataset", str(TEST_DATASET_PATH), "--model", " , "])
+        == 2
+    )
+    # Cloud modes must also reject blank --model cleanly before checking API keys, and
+    # --report-out / --json-out must reject data/personal/ paths; malformed JSON must exit 2.
+    assert (
+        runner.main(["--mode", "gemini", "--dataset", str(TEST_DATASET_PATH), "--model", "   "])
+        == 2
+    )
+    assert (
+        runner.main(["--mode", "claude", "--dataset", str(TEST_DATASET_PATH), "--model", "   "])
+        == 2
+    )
+    assert (
+        runner.main(
+            [
+                "--mode",
+                "replay",
+                "--dataset",
+                str(TEST_DATASET_PATH),
+                "--fixtures",
+                str(RECORDED_FIXTURES_PATH),
+                "--report-out",
+                str(tmp_path / "data" / "personal" / "leak.md"),
+            ]
+        )
+        == 2
+    )
+    assert (
+        runner.main(
+            [
+                "--mode",
+                "replay",
+                "--dataset",
+                str(TEST_DATASET_PATH),
+                "--fixtures",
+                str(RECORDED_FIXTURES_PATH),
+                "--json-out",
+                str(tmp_path / "data" / "personal" / "leak.json"),
+            ]
+        )
+        == 2
+    )
+    malformed_ds = tmp_path / "malformed.json"
+    malformed_ds.write_text("{not valid json", encoding="utf-8")
+    assert runner.main(["--mode", "replay", "--dataset", str(malformed_ds)]) == 2
+
+    dup_fixture = tmp_path / "dup_fixture.json"
+    dup_fixture.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "modelLabel": "dup",
+                "entries": [
+                    {"caseId": "test-01", "attempt1Raw": '{"people":[],"claims":[]}'},
+                    {"caseId": "test-01", "attempt1Raw": '{"people":[],"claims":[]}'},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        runner.main(
+            [
+                "--mode",
+                "replay",
+                "--dataset",
+                str(TEST_DATASET_PATH),
+                "--fixtures",
+                str(dup_fixture),
+            ]
+        )
         == 2
     )
 
@@ -742,3 +1157,98 @@ def test_merge_json_renders_multi_model_markdown_scorecard(tmp_path: Path) -> No
     empty_json = tmp_path / "empty.json"
     empty_json.write_text("[]", encoding="utf-8")
     assert runner.main(["--merge-json", str(empty_json)]) == 2
+
+
+def test_ollama_runner_preserves_offloaded_vram_bytes_when_sticky(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from familytree.llm.adapter import ExtractionCallMetrics, ExtractionResult, OllamaStatusInfo
+
+    dev = scorer.load_eval_dataset(DEV_DATASET_PATH)
+    mini_ds = scorer.EvalDataset(split="dev", cases=dev.cases[:2])
+
+    statuses = iter(
+        [
+            # Pre-flight status: model available, not yet loaded
+            OllamaStatusInfo(
+                ollamaReachable=True,
+                modelConfigured="gemma4:e4b",
+                modelAvailable=True,
+                modelLoaded=False,
+                vramFullyResident=None,
+                sizeBytes=None,
+                sizeVramBytes=None,
+                warnings=[],
+                guidance="Ready",
+            ),
+            # After case 0: offloaded sample (4 GiB / 6 GiB)
+            OllamaStatusInfo(
+                ollamaReachable=True,
+                modelConfigured="gemma4:e4b",
+                modelAvailable=True,
+                modelLoaded=True,
+                vramFullyResident=False,
+                sizeBytes=6 * (1024**3),
+                sizeVramBytes=4 * (1024**3),
+                warnings=[],
+                guidance="Offload",
+            ),
+            # After last case: later sample reports 100% resident (6 GiB / 6 GiB)
+            OllamaStatusInfo(
+                ollamaReachable=True,
+                modelConfigured="gemma4:e4b",
+                modelAvailable=True,
+                modelLoaded=True,
+                vramFullyResident=True,
+                sizeBytes=6 * (1024**3),
+                sizeVramBytes=6 * (1024**3),
+                warnings=[],
+                guidance="Resident",
+            ),
+        ]
+    )
+
+    async def _fake_check_status(self: Any) -> OllamaStatusInfo:
+        return next(statuses)
+
+    call_idx = 0
+
+    async def _fake_extract(self: Any, **kwargs: Any) -> ExtractionResult[Stage1Extraction]:
+        nonlocal call_idx
+        case = mini_ds.cases[call_idx]
+        call_idx += 1
+        return ExtractionResult(
+            parsed=case.expectedExtraction,
+            metrics=ExtractionCallMetrics(
+                requestId=f"req-{call_idx}",
+                model="gemma4:e4b",
+                latencyMs=100.0,
+                promptTokens=50,
+                completionTokens=25,
+                schemaValid=True,
+                retryTriggered=False,
+                errorType="none",
+            ),
+        )
+
+    monkeypatch.setattr(runner.OllamaAdapter, "check_status", _fake_check_status)
+    monkeypatch.setattr(runner.OllamaAdapter, "extract_structured", _fake_extract)
+
+    preds, vram_ok, size_b, vram_b = asyncio.run(
+        runner._run_ollama_predictions_async(
+            mini_ds,
+            model="gemma4:e4b",
+            ollama_base_url="http://127.0.0.1:11434",
+            num_ctx=4096,
+            num_predict=1024,
+            timeout_seconds=75,
+            keep_alive="5m",
+        )
+    )
+    assert len(preds) == 2
+    assert vram_ok is False
+    # Byte counts must remain consistent with the sticky OFFLOAD flag (4 GiB / 6 GiB, not 6/6)
+    assert size_b == 6 * (1024**3)
+    assert vram_b == 4 * (1024**3)

@@ -41,7 +41,7 @@ from familytree.llm.ollama_adapter import (
     _format_compact_errors,
     _strip_reasoning_and_fences,
 )
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from scorer import (
     ALL_EVAL_SLICES,
@@ -88,6 +88,15 @@ class RecordedFixtureFile(BaseModel):
     schemaVersion: Literal[1] = 1
     modelLabel: str = Field(min_length=1)
     entries: list[RecordedFixtureEntry] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_unique_case_ids(self) -> RecordedFixtureFile:
+        seen: set[str] = set()
+        for entry in self.entries:
+            if entry.caseId in seen:
+                raise ValueError(f"Duplicate caseId in recorded fixtures: {entry.caseId!r}")
+            seen.add(entry.caseId)
+        return self
 
 
 def _reject_personal_data_path(path: Path) -> Path:
@@ -316,10 +325,14 @@ async def _run_ollama_predictions_async(
         if idx == 0 or idx == len(dataset.cases) - 1:
             ps_status = await adapter.check_status()
             if ps_status.modelLoaded:
-                if vram_fully_resident is not False:
+                if vram_fully_resident is False:
+                    if ps_status.vramFullyResident is False:
+                        vram_size_bytes = ps_status.sizeBytes
+                        vram_resident_bytes = ps_status.sizeVramBytes
+                else:
                     vram_fully_resident = ps_status.vramFullyResident
-                vram_size_bytes = ps_status.sizeBytes
-                vram_resident_bytes = ps_status.sizeVramBytes
+                    vram_size_bytes = ps_status.sizeBytes
+                    vram_resident_bytes = ps_status.sizeVramBytes
 
     return predictions, vram_fully_resident, vram_size_bytes, vram_resident_bytes
 
@@ -848,6 +861,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.merge_json:
         try:
+            safe_report_out = (
+                _reject_personal_data_path(args.report_out)
+                if args.report_out is not None
+                else None
+            )
             merged_cards: list[DatasetScorecard] = []
             for json_file in args.merge_json:
                 safe_json = _reject_personal_data_path(json_file)
@@ -868,9 +886,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         except (DatasetPathViolationError, FileNotFoundError, ValueError) as exc:
             print(f"[EVAL ERROR] {exc}", file=sys.stderr)
             return 2
-        if args.report_out is not None:
-            args.report_out.parent.mkdir(parents=True, exist_ok=True)
-            args.report_out.write_text(markdown, encoding="utf-8")
+        if safe_report_out is not None:
+            safe_report_out.parent.mkdir(parents=True, exist_ok=True)
+            safe_report_out.write_text(markdown, encoding="utf-8")
         else:
             print(markdown)
         if args.fail_on_gates and any(not sc.gates.allGatesPassed for sc in merged_cards):
@@ -882,13 +900,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         fixtures_path = (
             _reject_personal_data_path(args.fixtures) if mode == "replay" else args.fixtures
         )
+        safe_report_out = (
+            _reject_personal_data_path(args.report_out) if args.report_out is not None else None
+        )
+        safe_json_out = (
+            _reject_personal_data_path(args.json_out) if args.json_out is not None else None
+        )
         if mode == "replay" and not fixtures_path.is_file():
             raise FileNotFoundError(f"Recorded fixtures file not found: {args.fixtures}")
-    except (DatasetPathViolationError, FileNotFoundError) as exc:
+        dataset = load_eval_dataset(dataset_path)
+    except (DatasetPathViolationError, FileNotFoundError, ValueError) as exc:
         print(f"[EVAL ERROR] {exc}", file=sys.stderr)
         return 2
 
-    dataset = load_eval_dataset(dataset_path)
     dataset_sha = compute_file_sha256(dataset_path)
     scorecards: list[DatasetScorecard] = []
 
@@ -934,7 +958,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                 )
         elif mode == "gemini":
-            model_name = args.model or DEFAULT_GEMINI_MODEL
+            model_name = (
+                DEFAULT_GEMINI_MODEL if args.model is None else args.model.strip()
+            )
+            if not model_name:
+                raise RuntimeError("A non-empty Gemini model name is required.")
             preds = run_gemini_predictions(dataset, model=model_name)
             scorecards.append(
                 score_dataset(
@@ -946,7 +974,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             )
         elif mode == "claude":
-            model_name = args.model or DEFAULT_CLAUDE_MODEL
+            model_name = (
+                DEFAULT_CLAUDE_MODEL if args.model is None else args.model.strip()
+            )
+            if not model_name:
+                raise RuntimeError("A non-empty Claude model name is required.")
             preds = run_claude_predictions(dataset, model=model_name)
             scorecards.append(
                 score_dataset(
@@ -957,7 +989,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     mode="claude",
                 )
             )
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         print(f"[EVAL ERROR] {exc}", file=sys.stderr)
         return 2
 
@@ -966,14 +998,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         hardware_note=args.hardware_note,
         extra_notes=args.extra_note,
     )
-    if args.report_out is not None:
-        args.report_out.parent.mkdir(parents=True, exist_ok=True)
-        args.report_out.write_text(markdown, encoding="utf-8")
+    if safe_report_out is not None:
+        safe_report_out.parent.mkdir(parents=True, exist_ok=True)
+        safe_report_out.write_text(markdown, encoding="utf-8")
 
-    if args.json_out is not None:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+    if safe_json_out is not None:
+        safe_json_out.parent.mkdir(parents=True, exist_ok=True)
         payload = [sc.model_dump(mode="json") for sc in scorecards]
-        args.json_out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        safe_json_out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
     for sc in scorecards:
         en = sc.byLanguage["en"]

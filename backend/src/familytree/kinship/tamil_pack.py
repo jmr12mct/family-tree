@@ -34,7 +34,8 @@ class KinshipPatternCandidate(BaseModel):
 
 
 def normalize_relation_term(raw: str) -> str:
-    return re.sub(r"[\s_-]+", " ", raw).strip().lower()
+    cleaned = raw.replace("’", "'").replace("‘", "'")
+    return re.sub(r"[\s_-]+", " ", cleaned).strip().lower()
 
 
 def _is_binary_gender(gender: Gender) -> bool:
@@ -1657,6 +1658,53 @@ _RAW_REVERSE_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {
     "marumagal": (_C_DAUGHTER_IN_LAW, _C_NIECE_SISTERS_DAUGHTER, _C_NIECE_BROTHERS_DAUGHTER),
     "daughter in law": (_C_DAUGHTER_IN_LAW,),
     "niece": (_C_NIECE_BROTHERS_DAUGHTER, _C_NIECE_SISTERS_DAUGHTER),
+    # Canonical English descriptive possessive chains (reuse existing parent/spouse bridges)
+    "father's elder brother": (_C_FATHER_ELDER_BROTHER,),
+    "father's younger brother": (_C_FATHER_YOUNGER_BROTHER,),
+    "father's brother": (_C_FATHER_ELDER_BROTHER, _C_FATHER_YOUNGER_BROTHER),
+    "mother's elder sister": (_C_MOTHER_ELDER_SISTER,),
+    "mother's younger sister": (_C_MOTHER_YOUNGER_SISTER,),
+    "mother's sister": (_C_MOTHER_ELDER_SISTER, _C_MOTHER_YOUNGER_SISTER),
+    "mother's brother": (_C_MOTHER_BROTHER,),
+    "father's sister": (_C_FATHER_SISTER,),
+    "father's elder brother's wife": (_C_FATHER_ELDER_BROTHER_WIFE,),
+    "father's younger brother's wife": (_C_FATHER_YOUNGER_BROTHER_WIFE,),
+    "father's brother's wife": (_C_FATHER_ELDER_BROTHER_WIFE, _C_FATHER_YOUNGER_BROTHER_WIFE),
+    "mother's elder sister's husband": (_C_MOTHER_ELDER_SISTER_HUSBAND,),
+    "mother's younger sister's husband": (_C_MOTHER_YOUNGER_SISTER_HUSBAND,),
+    "mother's sister's husband": (
+        _C_MOTHER_ELDER_SISTER_HUSBAND,
+        _C_MOTHER_YOUNGER_SISTER_HUSBAND,
+    ),
+    "father's sister's husband": (_C_FATHER_SISTER_HUSBAND,),
+    "mother's brother's wife": (_C_MOTHER_BROTHER_WIFE,),
+    "father's father": (_C_PATERNAL_GRANDFATHER,),
+    "mother's father": (_C_MATERNAL_GRANDFATHER,),
+    "father's mother": (_C_PATERNAL_GRANDMOTHER,),
+    "mother's mother": (_C_MATERNAL_GRANDMOTHER,),
+    "son's son": (_C_SONS_SON,),
+    "daughter's son": (_C_DAUGHTERS_SON,),
+    "son's daughter": (_C_SONS_DAUGHTER,),
+    "daughter's daughter": (_C_DAUGHTERS_DAUGHTER,),
+    "brother's wife": (_C_BROTHERS_WIFE,),
+    "sister's husband": (_C_SISTERS_HUSBAND,),
+    "spouse's brother": (_C_SPOUSES_BROTHER,),
+    "wife's brother": (_C_SPOUSES_BROTHER,),
+    "husband's brother": (_C_SPOUSES_BROTHER,),
+    "husband's sister": (_C_HUSBANDS_SISTER,),
+    "wife's sister": (_C_WIFES_SISTER,),
+    "sister's son": (_C_NEPHEW_SISTERS_SON,),
+    "brother's son": (_C_NEPHEW_BROTHERS_SON,),
+    "sister's daughter": (_C_NIECE_SISTERS_DAUGHTER,),
+    "brother's daughter": (_C_NIECE_BROTHERS_DAUGHTER,),
+    "father's sister's son": (_C_ATHAI_MAGAN,),
+    "father's sister's daughter": (_C_ATHAI_MAGAL,),
+    "mother's brother's son": (_C_MAAMA_MAGAN,),
+    "mother's brother's daughter": (_C_MAAMA_MAGAL,),
+    "father's brother's son": (_C_PATERNAL_PARALLEL_SON,),
+    "father's brother's daughter": (_C_PATERNAL_PARALLEL_DAUGHTER,),
+    "mother's sister's son": (_C_MATERNAL_PARALLEL_SON,),
+    "mother's sister's daughter": (_C_MATERNAL_PARALLEL_DAUGHTER,),
 }
 
 REVERSE_KINSHIP_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {
