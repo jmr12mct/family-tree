@@ -60,6 +60,26 @@ jobs:
         working-directory: backend
         run: uv run pytest
 
+      - name: Install offline evals dependencies (zero cloud SDKs)
+        working-directory: evals
+        run: uv sync
+
+      - name: Run evals ruff check
+        working-directory: evals
+        run: uv run ruff check
+
+      - name: Run evals pyright check
+        working-directory: evals
+        run: uv run pyright
+
+      - name: Run offline deterministic eval unit and replay suite
+        working-directory: evals
+        run: uv run pytest
+
+      - name: Run recorded fixture replay gate check
+        working-directory: evals
+        run: uv run python runner.py --mode replay --dataset datasets/test.json --fixtures fixtures/recorded_stage1_responses.json --fail-on-gates
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci

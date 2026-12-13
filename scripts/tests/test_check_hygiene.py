@@ -202,6 +202,16 @@ class TestBackendCloudSdkGuards(unittest.TestCase):
             ),
             [],
         )
+        evals_toml = (
+            '[project]\nname = "familytree-evals"\nversion = "0.1.0"\n'
+            'dependencies = ["pydantic>=2.0"]\n'
+            '[project.optional-dependencies]\n'
+            'baselines = ["google-genai>=3.5.0", "anthropic>=0.45.0"]\n'
+        )
+        self.assertEqual(
+            check_hygiene.check_pyproject_cloud_sdks("evals/pyproject.toml", evals_toml),
+            [],
+        )
 
 
 class TestHygieneCli(unittest.TestCase):

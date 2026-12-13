@@ -12,15 +12,15 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 |---|---|---|
 | **Project Constitution & Privacy Rules** | Complete | [`AGENTS.md`](AGENTS.md) |
 | **Product Requirements (`v0.4.1`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
-| **Architecture Decisions (`ADR-001`, `ADR-002`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
+| **Architecture Decisions (`ADR-001`, `ADR-002`, `ADR-003`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
 | **OpenSpec Proposals & Milestone 1 App** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-08-m1-core-tree-mvp`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md))* |
-| **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | OpenSpec Ready (`m2-kinship-ingestion-evals`) | [`m2-kinship-ingestion-evals`](openspec/changes/m2-kinship-ingestion-evals/proposal.md) + [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) |
+| **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Implemented (Waves 1–3 Complete) | [`m2-kinship-ingestion-evals`](openspec/changes/m2-kinship-ingestion-evals/proposal.md) + [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) + [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) |
 
 ---
 
-## Local Setup & Runbook (Milestone 1)
+## Local Setup & Runbook (Milestones 1 & 2)
 
-All backend APIs, deterministic pedigree layout math, interactive UI, Demo Mode presets, OpenAPI-to-TypeScript codegen, and repository hygiene checks run 100% locally with zero external cloud services.
+All backend APIs, deterministic pedigree layout math, canonical multi-path Tamil (`ta-IN`) kinship resolution, local Ollama note ingestion, interactive UI, Demo Mode presets, OpenAPI-to-TypeScript codegen, offline deterministic evals, and repository hygiene checks run **100% locally** with zero external cloud services required.
 
 ### 1. Repository Hygiene & Pre-Commit (Repo Root)
 
@@ -45,6 +45,12 @@ uv sync
 # Frontend (Node 24 + npm)
 cd ../frontend
 npm install
+
+# Isolated Deterministic Evals (Python 3.12 + uv; zero cloud SDKs in base sync)
+cd ../evals
+uv sync
+# Optional: install offline cloud frontier SDKs (google-genai, anthropic) strictly inside evals/
+# uv sync --extra baselines
 ```
 
 ### 3. Run the Application Locally
@@ -79,7 +85,69 @@ Open `http://127.0.0.1:5173` in your browser.
   - Click **Export JSON** to download a full snapshot (`family-tree-export.json`).
   - Click **Import JSON** to upload a `.json` backup (up to 10 MiB), inspect the schema/entity count preview, and replace your Personal Tree in one atomic, undoable step (with structured `422`/`413` validation feedback if rejected).
 
-### 5. Verification, Codegen & Drift Checks
+### 5. Milestone 2: Local Ollama Setup, AI Note Ingestion & Telemetry
+
+The live web backend connects strictly to **localhost Ollama** (`127.0.0.1` / `localhost` / `::1`) and never imports cloud SDKs or auto-spawns `ollama serve`. Starting Ollama is a manual local prerequisite; Ollama loads and unloads models on demand using `FAMILYTREE_OLLAMA_KEEP_ALIVE` (`5m` default).
+
+1. **Pull the locked default local model (`gemma4:e4b`):**
+
+```bash
+ollama pull gemma4:e4b
+```
+
+2. **Start local Ollama with recommended 8 GB VRAM host flags** (set on the Ollama daemon host environment, not FastAPI):
+
+- **Windows PowerShell:**
+  ```powershell
+  $env:OLLAMA_KV_CACHE_TYPE = "q8_0"
+  $env:OLLAMA_FLASH_ATTENTION = "1"
+  $env:OLLAMA_MAX_LOADED_MODELS = "1"
+  ollama serve
+  ```
+- **macOS / Linux:**
+  ```bash
+  OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_FLASH_ATTENTION=1 OLLAMA_MAX_LOADED_MODELS=1 ollama serve
+  ```
+
+3. **Backend environment defaults** (see [`.env.example`](.env.example); copy to gitignored `.env` only if overriding locally):
+   - `FAMILYTREE_OLLAMA_BASE_URL=http://127.0.0.1:11434` (loopback-only; non-loopback rejected with `ERR_LOOPBACK_VIOLATION`)
+   - `FAMILYTREE_OLLAMA_MODEL=gemma4:e4b` (locked empirically in [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md))
+   - `FAMILYTREE_OLLAMA_NUM_CTX=4096`, `FAMILYTREE_OLLAMA_NUM_PREDICT=1024`, `FAMILYTREE_OLLAMA_TIMEOUT_SECONDS=75`, `FAMILYTREE_OLLAMA_KEEP_ALIVE=5m`
+   - `FAMILYTREE_LOG_DIR=logs`
+
+4. **Using M2 Features in Personal Mode:**
+   - **Kinship & Relationship Finder (`US-201`):** Toggle `en-generic` ↔ `ta-IN` in the top bar, click any person to set the Canvas Anchor and view bilingual relationship badges, or open **Find Relationship** to inspect ranked multi-path links (`primary` + `also ...`).
+   - **Import from Notes (AI) (`US-202`–`US-204`):** Click **Import from Notes (AI)** in Personal Mode. The modal checks `GET /api/ingestion/status` (`Ready`, `Ollama off` + Retry, or `Model missing` + `ollama pull` command), extracts flat `Stage1Extraction` claims with at most 1 same-model retry, compiles ambiguities/fuzzy matches/initial conflicts/overwrites/quarantines deterministically, lets you resolve choices via stateless re-compile (0 LLM calls), and commits in 1 undoable atomic snapshot.
+   - *(Note: Demo Mode keeps AI Note Import, Relationship Finder, and Anchor Kinship disabled with explanatory tooltips to preserve the zero-backend Demo Mode invariant.)*
+
+5. **PII-Safe Local Telemetry (`US-206`):**
+   - Structured JSONL counters are written strictly under gitignored `logs/` (overrideable via `FAMILYTREE_LOG_DIR`):
+     - `logs/llm_telemetry.jsonl` — per-call model, latency, token counts, schema validity, retry flag, and closed-enum `errorType`.
+     - `logs/proposal_outcomes.jsonl` — proposal approval, rejection, and stale-snapshot counts.
+   - Zero raw user notes, raw LLM responses, JSON parse snippets, names, places, or query-param PII are logged.
+
+### 6. Deterministic Golden Evals CLI (`evals/`, Synthetic Data Only)
+
+All evaluation datasets live as synthetic `.json` files in `evals/datasets/` (`dev.json` for prompt tuning; frozen `test.json` for committed scorecards under `evals/reports/`). Cloud baseline modes strictly refuse any path outside `evals/datasets/`, and all modes refuse `data/personal/`.
+
+```bash
+cd evals
+
+# 1. PR-blocking offline unit tests & recorded fixture replay (zero GPU, zero API keys)
+uv run ruff check
+uv run pyright
+uv run pytest
+uv run python runner.py --mode replay --dataset datasets/test.json --fixtures fixtures/recorded_stage1_responses.json --fail-on-gates
+
+# 2. Local Ollama GPU benchmark on frozen test.json
+uv run python runner.py --mode ollama --model gemma4:e4b,qwen3.5:4b,granite4:3b --dataset datasets/test.json --report-out reports/m2_test_scorecard.md
+
+# 3. Optional offline cloud frontier baselines (synthetic evals/datasets/*.json ONLY; requires `uv sync --extra baselines`)
+# GEMINI_API_KEY=... uv run python runner.py --mode gemini --model gemini-4-hydrogen --dataset datasets/test.json --json-out ../tmp/test_gemini.json
+# ANTHROPIC_API_KEY=... uv run python runner.py --mode claude --model claude-sonnet-5-5 --dataset datasets/test.json --json-out ../tmp/test_claude.json
+```
+
+### 7. Verification, Codegen & Drift Checks
 
 **Backend (`backend/`):**
 
@@ -137,3 +205,4 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts
   - [`openspec/specs/`](openspec/specs/) — Canonical v1 capability specifications (`family-graph-domain`, `local-snapshot-api`, `pedigree-layout-engine`, `tree-canvas-and-inspector`, `json-backup-and-repo-hygiene`, `synthetic-demo-mode`)
   - [`openspec/changes/archive/2026-12-08-m1-core-tree-mvp/`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md) — Archived Milestone 1 blueprint (`proposal.md`, `design.md`, `tasks.md`)
   - [`openspec/changes/m2-kinship-ingestion-evals/`](openspec/changes/m2-kinship-ingestion-evals/proposal.md) — Active Milestone 2 blueprint (`proposal.md`, `design.md`, `tasks.md`, 6 capability delta specs)
+- [`evals/`](evals/pyproject.toml) — Isolated 100% deterministic golden eval suite (`evals/datasets/{dev,test}.json`, `evals/scorer.py`, `evals/runner.py`, recorded CI replay fixtures, and committed [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md))
