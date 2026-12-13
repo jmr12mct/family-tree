@@ -7,18 +7,26 @@ Defines the isolated deterministic golden evaluation package (`dev.json` and hel
 ## Requirements
 
 ### Requirement: Isolated Evaluation Package and Synthetic .json Splits
-All evaluation scripts and optional cloud frontier SDK dependencies (`google-genai`, `anthropic`) SHALL live exclusively inside `evals/`, keeping `backend/` cloud-free; datasets SHALL use synthetic `.json` files split strictly into `evals/datasets/dev.json` (`16–20` cases) and held-out `evals/datasets/test.json` (`26–30` cases).
+All evaluation scripts and optional cloud frontier SDK dependencies (`google-genai`, `anthropic`) SHALL live exclusively inside `evals/`, keeping `backend/` cloud-free; datasets SHALL use synthetic `.json` files split strictly into `evals/datasets/dev.json` (`22–26` cases) and held-out `evals/datasets/test.json` (`36–40` cases), balanced evenly across English and Romanized Tanglish South Indian/Tamil genealogy scenarios.
 
 #### Scenario: Refuse cloud baseline execution on non-synthetic files
 - **WHEN** the offline frontier CLI runner is invoked with a file path outside `evals/datasets/`
 - **THEN** the runner MUST reject the invocation immediately without calling external APIs
 
+#### Scenario: Validate expanded balanced English and Tanglish splits
+- **WHEN** `evals/tests/test_eval_pipeline.py` loads `dev.json` and `test.json`
+- **THEN** `dev.json` MUST contain `22–26` cases and `test.json` MUST contain `36–40` cases split evenly across English and Tanglish covering residence vs. *ooru*, spouse-side/unmapped Tamil terms, ambiguous English terms, cross-cousin and uncle–niece unions, historical concurrent unions, patronymic initials, birth order, and parent-gender quarantine with zero real personal PII
+
 ### Requirement: 100% Deterministic Multi-Slice Scorer and Release Gates
-The eval scorer SHALL grade Stage 1 entity/claim F1, post-retry schema validity, ungrounded hallucinated edges, and Stage 2 compiler recalls deterministically with zero LLM-as-a-Judge across all 10 English and Tanglish slices, meeting held-out `test.json` gates (`100%` valid JSON, `>= 0.75` English F1, `>= 0.65` Tanglish F1, `<= 5%` hallucinations).
+The eval scorer SHALL grade Stage 1 entity/claim F1, post-retry schema validity, ungrounded hallucinated edges, and Stage 2 compiler checks deterministically across all 10 English and Tanglish slices, meeting held-out `test.json` gates (`100%` valid JSON, `>= 0.75` English F1, `>= 0.65` Tanglish F1, `<= 5%` hallucinations, `0` no-op hallucinations) while reporting non-gating Stage 1 attribute diagnostics and writing Milestone 2.1 results to `evals/reports/m2_1_test_scorecard.md`.
 
 #### Scenario: Grade recorded fixture replay offline in CI
 - **WHEN** CI runs the deterministic eval test suite with zero GPU and zero external API keys
 - **THEN** the scorer and Stage 2 compiler replay tests MUST pass deterministically
+
+#### Scenario: Report non-gating attribute and union-shape diagnostics without altering PRD gates
+- **WHEN** `evals/scorer.py` and `evals/runner.py` grade a dataset containing residence-vs-*ooru* notes, birth-ordered children, and unmapped Tamil terms
+- **THEN** the rendered scorecard MUST include Section 2 unmapped-term, union-shape, and zero-guard columns plus Section 3 Attribute & Metadata Accuracy diagnostics (`gender`, `isLiving`, `1B` place routing, dates, aliases, `unionMeta`, `birthOrder`) while preserving immutable `evals/reports/m2_test_scorecard.md` and keeping PRD §9 gate pass/fail logic strictly unchanged
 
 ### Requirement: PII-Safe LLM Telemetry and Proposal Outcome Counters
 The backend SHALL append closed-enum structured telemetry (`LlmCallTelemetry` and `ProposalOutcomeEvent`) to gitignored `logs/` (overrideable via `FAMILYTREE_LOG_DIR`), omitting all user notes, raw LLM text, JSON parse snippets, names, places, DB params, and query parameters.
