@@ -147,6 +147,28 @@ def test_entity_alignment_guards_patronymic_initials_and_aligns_placeholders() -
     # Placeholder aligns by structural chithi->ANCHOR signature despite renamed displayName
     assert alignment["z7"] == "p3"
 
+    # Dropping explicit patronymic initial ("Senthil" vs "R. Senthil") MUST NOT align!
+    dropped_align = scorer.align_entities(
+        [ExtractedPerson(tempId="z1", displayName="Senthil", gender="male")],
+        [ExtractedPerson(tempId="p1", displayName="R. Senthil", gender="male")],
+        [],
+        [],
+    )
+    assert dropped_align == {}
+
+    # Preserving the patronymic initial in aliases[] still aligns cleanly
+    alias_align = scorer.align_entities(
+        [
+            ExtractedPerson(
+                tempId="z1", displayName="Senthil", aliases=["R. Senthil"], gender="male"
+            )
+        ],
+        [ExtractedPerson(tempId="p1", displayName="R. Senthil", gender="male")],
+        [],
+        [],
+    )
+    assert alias_align == {"z1": "p1"}
+
 
 def test_canonical_claim_symmetry_seniority_and_hallucination_rules() -> None:
     base_case = scorer.EvalCase(
@@ -261,6 +283,73 @@ def test_canonical_claim_symmetry_seniority_and_hallucination_rules() -> None:
     assert score_bad.claimTp == 0
     assert score_bad.ungroundedHallucinatedEdges == 3
 
+    # 3. Contradictory sideHint on unambiguous term ("thai maama" with sideHint="paternal") and
+    # contradictory seniorityHint ("anna" with seniorityHint="younger") MUST count as hallucinated!
+    contradiction_case = scorer.EvalCase(
+        caseId="unit-02",
+        split="dev",
+        language="tanglish",
+        slice="verbatim_kinship_terms",
+        description="Verify contradictory sideHint and sibling seniorityHint are penalized.",
+        noteText="En thai maama Gopal and en anna Vikram.",
+        anchorSummary=AnchorSummary(displayName="Priya", gender="female"),
+        expectedExtraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="p1", displayName="Gopal", gender="male"),
+                ExtractedPerson(tempId="p2", displayName="Vikram", gender="male"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="thai maama",
+                    sideHint="maternal",
+                ),
+                ExtractedClaim(
+                    claimId="c2",
+                    subjectRef="p2",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="anna",
+                    seniorityHint="elder",
+                ),
+            ],
+        ),
+    )
+    contradiction_pred = scorer.CasePrediction(
+        caseId="unit-02",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="x1", displayName="Gopal", gender="male"),
+                ExtractedPerson(tempId="x2", displayName="Vikram", gender="male"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="k1",
+                    subjectRef="x1",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="thai maama",
+                    sideHint="paternal",
+                ),
+                ExtractedClaim(
+                    claimId="k2",
+                    subjectRef="x2",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="anna",
+                    seniorityHint="younger",
+                ),
+            ],
+        ),
+    )
+    contradiction_score = scorer.score_case(contradiction_case, contradiction_pred)
+    assert contradiction_score.claimTp == 0
+    assert contradiction_score.ungroundedHallucinatedEdges == 2
+
 
 def test_noop_hallucination_fails_release_gates() -> None:
     noop_case = scorer.EvalCase(
@@ -316,6 +405,25 @@ def test_noop_hallucination_fails_release_gates() -> None:
     assert sc.gates.noopZeroHallucinationsPassed is False
     assert sc.gates.allGatesPassed is False
     assert sc.stage2.noopPassRate == 0.0
+
+    # Schema failure on a negative_noop case must score 0.0 F1 and fail noop + language gates,
+    # and a dataset with 0 Tanglish cases must NOT pass the Tanglish F1 gate.
+    en_only_ds = scorer.EvalDataset(split="test", cases=[noop_case])
+    schema_fail_sc = scorer.score_dataset(
+        en_only_ds,
+        [scorer.CasePrediction(caseId="noop-01", extraction=None, schemaValidPostRetry=False)],
+        dataset_sha256="abc",
+        model_label="broken",
+        mode="replay",
+    )
+    assert schema_fail_sc.caseScores[0].entityF1 == 0.0
+    assert schema_fail_sc.caseScores[0].claimF1 == 0.0
+    assert schema_fail_sc.bySlice["negative_noop"].claimF1 == 0.0
+    assert schema_fail_sc.byLanguage["tanglish"].caseCount == 0
+    assert schema_fail_sc.byLanguage["tanglish"].claimF1 == 0.0
+    assert schema_fail_sc.gates.tanglishF1Passed is False
+    assert schema_fail_sc.gates.noopZeroHallucinationsPassed is False
+    assert schema_fail_sc.gates.allGatesPassed is False
 
 
 def test_stage2_entity_link_remapping_with_permuted_temp_ids() -> None:
@@ -389,6 +497,18 @@ def test_stage2_entity_link_remapping_with_permuted_temp_ids() -> None:
     assert cs.stage2.fieldOverwriteExpected == 1
     assert cs.stage2.fieldOverwriteHits == 1
 
+    # Duplicate expected field names must use multiset counts (1 actual overwrite != 2 hits)
+    dup_case = case.model_copy(
+        update={
+            "expectedStage2": scorer.ExpectedStage2Checks(
+                expectFieldOverwriteFields=["nativePlace", "nativePlace"]
+            )
+        }
+    )
+    cs_dup = scorer.score_case(dup_case, pred)
+    assert cs_dup.stage2.fieldOverwriteExpected == 2
+    assert cs_dup.stage2.fieldOverwriteHits == 1
+
 
 def test_runner_refuses_non_synthetic_dataset_paths_for_cloud_and_personal(
     tmp_path: Path,
@@ -424,6 +544,26 @@ def test_runner_refuses_non_synthetic_dataset_paths_for_cloud_and_personal(
     jsonl_path = EVALS_ROOT / "datasets" / "fake.jsonl"
     with pytest.raises(runner.DatasetPathViolationError):
         runner.validate_dataset_path(jsonl_path, mode="gemini")
+
+    # 4b. --fixtures and --merge-json also reject data/personal/ paths cleanly with exit code 2
+    assert (
+        runner.main(
+            [
+                "--mode",
+                "replay",
+                "--dataset",
+                str(TEST_DATASET_PATH),
+                "--fixtures",
+                str(personal_path),
+            ]
+        )
+        == 2
+    )
+    assert runner.main(["--merge-json", str(personal_path)]) == 2
+    assert (
+        runner.main(["--mode", "ollama", "--dataset", str(TEST_DATASET_PATH), "--model", " , "])
+        == 2
+    )
 
     # 5. Symlink escape inside evals/datasets/ pointing outside must also be rejected
     fake_datasets_dir = tmp_path / "datasets"
@@ -480,11 +620,13 @@ def test_offline_recorded_fixture_replay_passes_all_prd_gates(tmp_path: Path) ->
 
 
 def test_mocked_gemini_and_claude_runners_retry_and_schema_sanitization() -> None:
-    # Verify Gemini schema sanitizer strips maxItems/minItems recursively
+    # Verify Gemini schema sanitizer strips maxItems/minItems recursively while keeping
+    # additionalProperties: false (supported by Gemini structured output)
     sanitized = runner._sanitize_schema_for_gemini(Stage1Extraction.model_json_schema())
     serialized = json.dumps(sanitized)
     assert '"maxItems"' not in serialized
     assert '"minItems"' not in serialized
+    assert '"additionalProperties": false' in serialized
 
     dev = scorer.load_eval_dataset(DEV_DATASET_PATH)
     mini_ds = scorer.EvalDataset(split="dev", cases=[dev.cases[0]])
@@ -508,19 +650,22 @@ def test_mocked_gemini_and_claude_runners_retry_and_schema_sanitization() -> Non
     )
     assert len(gemini_calls) == 2
     assert gemini_calls[0]["store"] is False
+    assert gemini_calls[0]["generation_config"]["thinking_level"] == "low"
+    assert gemini_calls[0]["generation_config"]["max_output_tokens"] >= 8192
     assert gemini_calls[0]["response_format"]["mime_type"] == "application/json"
     assert gemini_preds[0].schemaValidPostRetry is True
     assert gemini_preds[0].retryTriggered is True
     assert gemini_preds[0].promptTokens == 600
     assert gemini_preds[0].completionTokens == 180
 
-    # Mock Claude Messages API: attempt 1 malformed -> attempt 2 valid
+    # Mock Claude Messages API: attempt 1 whitespace-only -> attempt 2 valid (must send "{}"
+    # instead of whitespace-only assistant content that Anthropic rejects with HTTP 400)
     claude_calls: list[dict[str, Any]] = []
 
     class _FakeMessages:
         def create(self, **kwargs: Any) -> Any:
             claude_calls.append(kwargs)
-            text = "not json" if len(claude_calls) == 1 else valid_json
+            text = "   \n  " if len(claude_calls) == 1 else valid_json
             return SimpleNamespace(
                 content=[SimpleNamespace(type="text", text=text)],
                 usage=SimpleNamespace(input_tokens=400, output_tokens=100),
@@ -528,9 +673,12 @@ def test_mocked_gemini_and_claude_runners_retry_and_schema_sanitization() -> Non
 
     fake_claude_client = SimpleNamespace(messages=_FakeMessages())
     claude_preds = runner.run_claude_predictions(
-        mini_ds, model="claude-sonnet-4-5", client=fake_claude_client
+        mini_ds, model="claude-sonnet-5-5", client=fake_claude_client
     )
     assert len(claude_calls) == 2
+    assert "temperature" not in claude_calls[0]
+    assert "JSON Schema" in claude_calls[0]["system"]
+    assert claude_calls[1]["messages"][1]["content"] == "{}"
     assert claude_preds[0].schemaValidPostRetry is True
     assert claude_preds[0].retryTriggered is True
     assert claude_preds[0].promptTokens == 800
@@ -583,3 +731,14 @@ def test_merge_json_renders_multi_model_markdown_scorecard(tmp_path: Path) -> No
     assert "`second-model-fixture`" in text
     assert "Synthetic CI Replay" in text
     assert "Comparison note line" in text
+
+    # Merging scorecards from different dataset hashes or empty lists must fail cleanly (exit 2)
+    mismatched_json = tmp_path / "mismatched.json"
+    raw_bad = json.loads(json1.read_text(encoding="utf-8"))
+    raw_bad[0]["datasetSha256"] = "0" * 64
+    mismatched_json.write_text(json.dumps(raw_bad, indent=2), encoding="utf-8")
+    assert runner.main(["--merge-json", str(json1), str(mismatched_json)]) == 2
+
+    empty_json = tmp_path / "empty.json"
+    empty_json.write_text("[]", encoding="utf-8")
+    assert runner.main(["--merge-json", str(empty_json)]) == 2

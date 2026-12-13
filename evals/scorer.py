@@ -358,6 +358,14 @@ def _named_person_similarity(pred: ExtractedPerson, exp: ExtractedPerson) -> tup
     pred_variants = [pred_primary] + [extract_initials_and_base_name(a) for a in pred.aliases]
     exp_variants = [exp_primary] + [extract_initials_and_base_name(a) for a in exp.aliases]
 
+    # Guard: if expected primary name carries explicit patronymic initials (e.g. "M. Senthil"),
+    # predicted must preserve those exact initials in its displayName or aliases (dropping initials
+    # breaks cousin disambiguation).
+    if exp_primary.initials and not any(
+        pv.initials == exp_primary.initials for pv in pred_variants
+    ):
+        return 0.0, 0
+
     best_ratio = 0.0
     best_initials_bonus = 0
     for pv in pred_variants:
@@ -367,6 +375,8 @@ def _named_person_similarity(pred: ExtractedPerson, exp: ExtractedPerson) -> tup
             if not ev.base_name:
                 continue
             if pv.initials and ev.initials and pv.initials != ev.initials:
+                continue
+            if exp_primary.initials and pv.initials != exp_primary.initials:
                 continue
             ratio = difflib.SequenceMatcher(None, pv.base_name, ev.base_name).ratio()
             initials_bonus = (
@@ -528,9 +538,23 @@ def canonicalize_claim(
         return CanonicalClaim(kind="spouse_of", ref_a=a, ref_b=b, qualifier="")
     if norm_term in _ELDER_SIBLING_TERMS:
         a, b = (s, o) if s <= o else (o, s)
+        if claim.seniorityHint == "younger":
+            return CanonicalClaim(
+                kind="sibling_of",
+                ref_a=a,
+                ref_b=b,
+                qualifier=f"conflict:elder_term_younger_hint:{s}",
+            )
         return CanonicalClaim(kind="sibling_of", ref_a=a, ref_b=b, qualifier=f"elder:{s}")
     if norm_term in _YOUNGER_SIBLING_TERMS:
         a, b = (s, o) if s <= o else (o, s)
+        if claim.seniorityHint == "elder":
+            return CanonicalClaim(
+                kind="sibling_of",
+                ref_a=a,
+                ref_b=b,
+                qualifier=f"conflict:younger_term_elder_hint:{o}",
+            )
         return CanonicalClaim(kind="sibling_of", ref_a=a, ref_b=b, qualifier=f"elder:{o}")
     if norm_term in _NEUTRAL_SIBLING_TERMS:
         a, b = (s, o) if s <= o else (o, s)
@@ -549,13 +573,6 @@ def canonicalize_claim(
         seniority_hint=claim.seniorityHint,
         target_gender=subj_gender,
     )
-    if not candidates and claim.sideHint != "unknown":
-        candidates = lookup_relation_term(
-            norm_term,
-            side_hint="unknown",
-            seniority_hint=claim.seniorityHint,
-            target_gender=subj_gender,
-        )
 
     if candidates:
         keys = tuple(sorted({c.patternKey for c in candidates}))
@@ -567,11 +584,16 @@ def canonicalize_claim(
             candidate_keys=keys,
         )
 
+    qual_parts = [norm_term]
+    if claim.sideHint != "unknown":
+        qual_parts.append(f"side={claim.sideHint}")
+    if claim.seniorityHint != "unknown":
+        qual_parts.append(f"seniority={claim.seniorityHint}")
     return CanonicalClaim(
         kind="unmapped_term",
         ref_a=s,
         ref_b=o,
-        qualifier=norm_term,
+        qualifier="|".join(qual_parts),
         candidate_keys=(),
     )
 
@@ -689,9 +711,11 @@ def _score_stage2(
     init_conflict_hits = min(len(proposal.initialConflicts), checks.expectInitialConflictCount)
     fuzzy_hits = min(len(proposal.fuzzyMatches), checks.expectFuzzyMatchCount)
 
-    actual_overwrite_fields = {fo.field for fo in proposal.fieldOverwrites}
+    actual_overwrite_counts = Counter(fo.field for fo in proposal.fieldOverwrites)
+    expected_overwrite_counts = Counter(checks.expectFieldOverwriteFields)
     overwrite_hits = sum(
-        1 for f in checks.expectFieldOverwriteFields if f in actual_overwrite_fields
+        min(expected_overwrite_counts[f], actual_overwrite_counts.get(f, 0))
+        for f in expected_overwrite_counts
     )
 
     q_claim_hits = min(len(proposal.quarantinedClaims), checks.expectQuarantinedClaimCount)
@@ -754,11 +778,11 @@ def score_case(case: EvalCase, prediction: CasePrediction) -> CaseScore:
             entityTp=0,
             entityFp=0,
             entityFn=len(exp.people),
-            entityF1=0.0 if exp.people else 1.0,
+            entityF1=0.0,
             claimTp=0,
             claimFp=0,
             claimFn=len(exp.claims),
-            claimF1=0.0 if exp.claims else 1.0,
+            claimF1=0.0,
             predictedClaimCount=0,
             expectedClaimCount=len(exp.claims),
             ungroundedHallucinatedEdges=0,
@@ -854,20 +878,57 @@ def score_case(case: EvalCase, prediction: CasePrediction) -> CaseScore:
 
 def _aggregate_bucket(scores: Sequence[CaseScore]) -> BucketMetrics:
     case_count = len(scores)
+    if case_count == 0:
+        return BucketMetrics(
+            caseCount=0,
+            schemaValidCount=0,
+            schemaValidityRate=0.0,
+            entityTp=0,
+            entityFp=0,
+            entityFn=0,
+            entityPrecision=0.0,
+            entityRecall=0.0,
+            entityF1=0.0,
+            claimTp=0,
+            claimFp=0,
+            claimFn=0,
+            claimPrecision=0.0,
+            claimRecall=0.0,
+            claimF1=0.0,
+            stage1CombinedF1=0.0,
+            predictedClaimCount=0,
+            ungroundedHallucinatedEdges=0,
+            hallucinatedEdgeRate=0.0,
+        )
+
     valid_count = sum(1 for s in scores if s.schemaValidPostRetry)
-    schema_rate = round(_safe_div(valid_count, case_count, zero_both=1.0), 4)
+    schema_rate = round(valid_count / case_count, 4)
 
     ent_tp = sum(s.entityTp for s in scores)
     ent_fp = sum(s.entityFp for s in scores)
     ent_fn = sum(s.entityFn for s in scores)
-    ent_p, ent_r, ent_f1 = _compute_prf(ent_tp, ent_fp, ent_fn)
+    if ent_tp == 0 and ent_fp == 0 and ent_fn == 0 and valid_count < case_count:
+        ent_p, ent_r, ent_f1 = 0.0, 0.0, 0.0
+    else:
+        ent_p, ent_r, ent_f1 = _compute_prf(ent_tp, ent_fp, ent_fn)
 
     claim_tp = sum(s.claimTp for s in scores)
     claim_fp = sum(s.claimFp for s in scores)
     claim_fn = sum(s.claimFn for s in scores)
-    claim_p, claim_r, claim_f1 = _compute_prf(claim_tp, claim_fp, claim_fn)
+    if claim_tp == 0 and claim_fp == 0 and claim_fn == 0 and valid_count < case_count:
+        claim_p, claim_r, claim_f1 = 0.0, 0.0, 0.0
+    else:
+        claim_p, claim_r, claim_f1 = _compute_prf(claim_tp, claim_fp, claim_fn)
 
-    _, _, combined_f1 = _compute_prf(ent_tp + claim_tp, ent_fp + claim_fp, ent_fn + claim_fn)
+    if (
+        ent_tp + claim_tp == 0
+        and ent_fp + claim_fp == 0
+        and ent_fn + claim_fn == 0
+        and valid_count < case_count
+    ):
+        combined_f1 = 0.0
+    else:
+        _, _, combined_f1 = _compute_prf(ent_tp + claim_tp, ent_fp + claim_fp, ent_fn + claim_fn)
 
     pred_claims = sum(s.predictedClaimCount for s in scores)
     hallucinated = sum(s.ungroundedHallucinatedEdges for s in scores)
@@ -997,22 +1058,23 @@ def score_dataset(
         noopPassRate=_optional_recall(noop_passed, noop_cases),
     )
 
-    noop_hallucinations = sum(
-        s.ungroundedHallucinatedEdges + s.entityFp
-        for s in case_scores
-        if s.slice == "negative_noop"
-    )
-    schema_ok = overall.schemaValidityRate >= GATE_SCHEMA_VALIDITY_MIN
+    noop_scores = [s for s in case_scores if s.slice == "negative_noop"]
+    noop_hallucinations = sum(s.ungroundedHallucinatedEdges + s.entityFp for s in noop_scores)
+    schema_ok = overall.caseCount > 0 and overall.schemaValidityRate >= GATE_SCHEMA_VALIDITY_MIN
     en_ok = (
-        by_language["en"].claimF1 >= GATE_EN_F1_MIN
+        by_language["en"].caseCount > 0
+        and by_language["en"].claimF1 >= GATE_EN_F1_MIN
         and by_language["en"].stage1CombinedF1 >= GATE_EN_F1_MIN
     )
     ta_ok = (
-        by_language["tanglish"].claimF1 >= GATE_TANGLISH_F1_MIN
+        by_language["tanglish"].caseCount > 0
+        and by_language["tanglish"].claimF1 >= GATE_TANGLISH_F1_MIN
         and by_language["tanglish"].stage1CombinedF1 >= GATE_TANGLISH_F1_MIN
     )
     halluc_ok = overall.hallucinatedEdgeRate <= GATE_HALLUCINATION_RATE_MAX
-    noop_ok = noop_hallucinations == 0
+    noop_ok = noop_hallucinations == 0 and all(
+        s.schemaValidPostRetry and s.stage2.noopPassed for s in noop_scores
+    )
 
     gates = GateEvaluation(
         schemaValidityPassed=schema_ok,

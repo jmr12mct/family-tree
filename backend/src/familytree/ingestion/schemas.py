@@ -8,7 +8,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from familytree.errors import AppError, WarningCode
-from familytree.kinship.tamil_pack import REVERSE_KINSHIP_LEXICON, normalize_relation_term
+from familytree.kinship.tamil_pack import (
+    REVERSE_KINSHIP_LEXICON,
+    lookup_relation_term,
+    normalize_relation_term,
+)
 from familytree.llm.adapter import OllamaStatusInfo
 from familytree.models import (
     MAX_DATE_NOTE_LEN,
@@ -299,13 +303,17 @@ class Stage1Extraction(BaseModel):
         into an intermediate placeholder person plus a direct claim so Stage 2 resolves ambiguities
         and links cleanly without relying on fragile LLM retry loops.
         """
-        people_by_id: dict[str, ExtractedPerson] = {p.tempId: p for p in self.people}
+        people_index_by_id: dict[str, int] = {p.tempId: i for i, p in enumerate(self.people)}
         new_people: list[ExtractedPerson] = list(self.people)
         new_claims: list[ExtractedClaim] = []
         bridge_counter = 1
 
         for idx, claim in enumerate(self.claims):
             if claim.claimKind != "kinship_term" or claim.relationTerm is None:
+                new_claims.append(claim)
+                continue
+
+            if normalize_relation_term(claim.relationTerm) in REVERSE_KINSHIP_LEXICON:
                 new_claims.append(claim)
                 continue
 
@@ -358,17 +366,36 @@ class Stage1Extraction(BaseModel):
                 gender=bridge_gender,
                 isPlaceholderHint=True,
             )
+            people_index_by_id[bridge_tid] = len(new_people)
             new_people.append(bridge_person)
-            people_by_id[bridge_tid] = bridge_person
 
             direct_rel, bridge_is_subject, tail_seniority, subject_inferred_gender = tail_spec
-            subj_person = people_by_id.get(claim.subjectRef)
-            if (
-                subj_person is not None
-                and subj_person.gender == "unknown"
-                and subject_inferred_gender in ("male", "female")
-            ):
-                subj_person.gender = subject_inferred_gender
+            subj_idx = people_index_by_id.get(claim.subjectRef)
+            if subj_idx is not None:
+                subj_person = new_people[subj_idx]
+                if (
+                    subj_person.gender == "unknown"
+                    and subject_inferred_gender in ("male", "female")
+                ):
+                    new_people[subj_idx] = subj_person.model_copy(
+                        update={"gender": subject_inferred_gender}
+                    )
+
+            if direct_rel == "sibling_of":
+                direct_seniority = (
+                    tail_seniority if tail_seniority != "unknown" else claim.seniorityHint
+                )
+                bridge_seniority: Seniority = "unknown"
+            else:
+                direct_seniority = tail_seniority
+                if claim.seniorityHint != "unknown" and lookup_relation_term(
+                    base_norm,
+                    side_hint=claim.sideHint,
+                    seniority_hint=claim.seniorityHint,
+                ):
+                    bridge_seniority = claim.seniorityHint
+                else:
+                    bridge_seniority = "unknown"
 
             bridge_claim = ExtractedClaim(
                 claimId=bridge_cid,
@@ -377,7 +404,7 @@ class Stage1Extraction(BaseModel):
                 claimKind="kinship_term",
                 relationTerm=base_norm,
                 sideHint=claim.sideHint,
-                seniorityHint=claim.seniorityHint,
+                seniorityHint=bridge_seniority,
             )
             if bridge_is_subject:
                 direct_claim = ExtractedClaim(
@@ -386,7 +413,8 @@ class Stage1Extraction(BaseModel):
                     objectRef=claim.subjectRef,
                     claimKind="direct",
                     directRelation=direct_rel,
-                    seniorityHint=tail_seniority,
+                    seniorityHint=direct_seniority,
+                    birthOrderIndex=claim.birthOrderIndex,
                     unionStatus=claim.unionStatus,
                 )
             else:
@@ -396,7 +424,8 @@ class Stage1Extraction(BaseModel):
                     objectRef=bridge_tid,
                     claimKind="direct",
                     directRelation=direct_rel,
-                    seniorityHint=tail_seniority,
+                    seniorityHint=direct_seniority,
+                    birthOrderIndex=claim.birthOrderIndex,
                     unionStatus=claim.unionStatus,
                 )
             new_claims.append(bridge_claim)

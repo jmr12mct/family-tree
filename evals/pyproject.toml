@@ -12,7 +12,7 @@ dependencies = [
 [project.optional-dependencies]
 baselines = [
     "google-genai>=3.5.0",
-    "anthropic>=0.45.0",
+    "anthropic>=2.0.0",
 ]
 
 [dependency-groups]

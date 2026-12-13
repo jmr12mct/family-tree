@@ -64,7 +64,7 @@ EVALS_DIR: Path = Path(__file__).resolve().parent
 EVALS_DATASETS_DIR: Path = EVALS_DIR / "datasets"
 DEFAULT_FIXTURES_PATH: Path = EVALS_DIR / "fixtures" / "recorded_stage1_responses.json"
 DEFAULT_GEMINI_MODEL: str = "gemini-4-hydrogen"
-DEFAULT_CLAUDE_MODEL: str = "claude-sonnet-4-5"
+DEFAULT_CLAUDE_MODEL: str = "claude-sonnet-5-5"
 
 
 class DatasetPathViolationError(ValueError):
@@ -90,6 +90,27 @@ class RecordedFixtureFile(BaseModel):
     entries: list[RecordedFixtureEntry] = Field(min_length=1)
 
 
+def _reject_personal_data_path(path: Path) -> Path:
+    resolved_path = path.resolve()
+    lower_parts = [part.lower() for part in resolved_path.parts]
+    for idx in range(len(lower_parts) - 1):
+        if lower_parts[idx] == "data" and lower_parts[idx + 1] == "personal":
+            raise DatasetPathViolationError(
+                "Refusing to read any file under data/personal/."
+            )
+    return resolved_path
+
+
+def _log_provider_error(provider: str, case_id: str, exc: Exception) -> None:
+    """Emit a PII-safe diagnostic line (exception class + numeric status only)."""
+    status = getattr(exc, "status_code", None)
+    status_part = f", status={status}" if isinstance(status, int) else ""
+    print(
+        f"[EVAL WARN] {case_id}: {provider} call failed ({type(exc).__name__}{status_part})",
+        file=sys.stderr,
+    )
+
+
 def validate_dataset_path(
     dataset_path: Path,
     *,
@@ -98,14 +119,7 @@ def validate_dataset_path(
 ) -> Path:
     """Resolve and enforce dataset path boundaries before any file read or API call."""
     resolved_allowed = allowed_datasets_dir.resolve()
-    resolved_path = dataset_path.resolve()
-
-    lower_parts = [part.lower() for part in resolved_path.parts]
-    for idx in range(len(lower_parts) - 1):
-        if lower_parts[idx] == "data" and lower_parts[idx + 1] == "personal":
-            raise DatasetPathViolationError(
-                "Refusing to run evals against any path under data/personal/."
-            )
+    resolved_path = _reject_personal_data_path(dataset_path)
 
     if resolved_path.suffix.lower() != ".json":
         raise DatasetPathViolationError(
@@ -126,19 +140,23 @@ def validate_dataset_path(
 
 
 def _sanitize_schema_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
-    """Remove array length bounds that Gemini structured output rejects while preserving shape."""
+    """Remove array length bounds that Gemini structured output rejects while preserving shape.
+
+    Per Google GenAI structured-output docs, large maxItems/minItems on nested arrays can trigger
+    400 INVALID_ARGUMENT, whereas additionalProperties: false is supported and enforces strictness.
+    """
     cleaned = copy.deepcopy(schema)
 
-    def _walk(node: Any) -> None:
+    def _walk(node: Any, *, in_properties: bool = False) -> None:
         if isinstance(node, dict):
-            node.pop("maxItems", None)
-            node.pop("minItems", None)
-            node.pop("additionalProperties", None)
-            for value in node.values():
-                _walk(value)
+            if not in_properties:
+                node.pop("maxItems", None)
+                node.pop("minItems", None)
+            for k, value in node.items():
+                _walk(value, in_properties=(k == "properties" and not in_properties))
         elif isinstance(node, list):
             for item in node:
-                _walk(item)
+                _walk(item, in_properties=False)
 
     _walk(cleaned)
     return cleaned
@@ -298,7 +316,8 @@ async def _run_ollama_predictions_async(
         if idx == 0 or idx == len(dataset.cases) - 1:
             ps_status = await adapter.check_status()
             if ps_status.modelLoaded:
-                vram_fully_resident = ps_status.vramFullyResident
+                if vram_fully_resident is not False:
+                    vram_fully_resident = ps_status.vramFullyResident
                 vram_size_bytes = ps_status.sizeBytes
                 vram_resident_bytes = ps_status.sizeVramBytes
 
@@ -326,7 +345,7 @@ def _extract_gemini_case(
             system_instruction=system_prompt,
             input=prompt_text,
             store=False,
-            generation_config={"max_output_tokens": 2048},
+            generation_config={"thinking_level": "low", "max_output_tokens": 8192},
             response_format={
                 "type": "text",
                 "mime_type": "application/json",
@@ -347,7 +366,8 @@ def _extract_gemini_case(
 
     try:
         raw1 = _call(user_prompt)
-    except Exception:
+    except Exception as exc:
+        _log_provider_error("gemini", case.caseId, exc)
         latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
         return CasePrediction(
             caseId=case.caseId,
@@ -381,7 +401,8 @@ def _extract_gemini_case(
     )
     try:
         raw2 = _call(retry_prompt)
-    except Exception:
+    except Exception as exc:
+        _log_provider_error("gemini", case.caseId, exc)
         latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
         return CasePrediction(
             caseId=case.caseId,
@@ -443,7 +464,9 @@ def _extract_claude_case(
     system_prompt, user_prompt = build_stage1_prompts(case.noteText, case.anchorSummary)
     schema_hint = json.dumps(Stage1Extraction.model_json_schema(), separators=(",", ":"))
     full_system = (
-        f"{system_prompt}\n\nJSON Schema (strict, no markdown fences):\n{schema_hint}"
+        f"{system_prompt}\n\n"
+        "JSON Schema (strict; return ONLY a single valid JSON object with no markdown fences):\n"
+        f"{schema_hint}"
     )
     start = time.perf_counter()
     prompt_tokens = 0
@@ -455,8 +478,7 @@ def _extract_claude_case(
         nonlocal prompt_tokens, completion_tokens, has_prompt, has_completion
         response = client.messages.create(
             model=model,
-            max_tokens=2048,
-            temperature=0.0,
+            max_tokens=4096,
             system=full_system,
             messages=messages,
         )
@@ -476,7 +498,8 @@ def _extract_claude_case(
 
     try:
         raw1 = _call([{"role": "user", "content": user_prompt}])
-    except Exception:
+    except Exception as exc:
+        _log_provider_error("claude", case.caseId, exc)
         latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
         return CasePrediction(
             caseId=case.caseId,
@@ -507,7 +530,7 @@ def _extract_claude_case(
         raw2 = _call(
             [
                 {"role": "user", "content": user_prompt},
-                {"role": "assistant", "content": raw1 or "{}"},
+                {"role": "assistant", "content": raw1.strip() or "{}"},
                 {
                     "role": "user",
                     "content": (
@@ -518,7 +541,8 @@ def _extract_claude_case(
                 },
             ]
         )
-    except Exception:
+    except Exception as exc:
+        _log_provider_error("claude", case.caseId, exc)
         latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
         return CasePrediction(
             caseId=case.caseId,
@@ -603,6 +627,13 @@ def render_markdown_scorecard(
         raise ValueError("At least one DatasetScorecard is required to render a report.")
 
     primary = scorecards[0]
+    for sc in scorecards[1:]:
+        if sc.datasetSplit != primary.datasetSplit or sc.datasetSha256 != primary.datasetSha256:
+            raise ValueError(
+                "Cannot merge scorecards evaluated on different datasets "
+                f"({primary.datasetSplit}/{primary.datasetSha256[:12]} vs "
+                f"{sc.datasetSplit}/{sc.datasetSha256[:12]})."
+            )
     generated_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     en_count = primary.byLanguage["en"].caseCount
     ta_count = primary.byLanguage["tanglish"].caseCount
@@ -816,18 +847,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode: EvalMode = args.mode
 
     if args.merge_json:
-        merged_cards: list[DatasetScorecard] = []
-        for json_file in args.merge_json:
-            raw_items = json.loads(json_file.read_text(encoding="utf-8"))
-            if isinstance(raw_items, list):
-                merged_cards.extend(DatasetScorecard.model_validate(item) for item in raw_items)
-            else:
-                merged_cards.append(DatasetScorecard.model_validate(raw_items))
-        markdown = render_markdown_scorecard(
-            merged_cards,
-            hardware_note=args.hardware_note,
-            extra_notes=args.extra_note,
-        )
+        try:
+            merged_cards: list[DatasetScorecard] = []
+            for json_file in args.merge_json:
+                safe_json = _reject_personal_data_path(json_file)
+                if not safe_json.is_file():
+                    raise FileNotFoundError(f"Scorecard JSON file not found: {json_file}")
+                raw_items = json.loads(safe_json.read_text(encoding="utf-8"))
+                if isinstance(raw_items, list):
+                    merged_cards.extend(
+                        DatasetScorecard.model_validate(item) for item in raw_items
+                    )
+                else:
+                    merged_cards.append(DatasetScorecard.model_validate(raw_items))
+            markdown = render_markdown_scorecard(
+                merged_cards,
+                hardware_note=args.hardware_note,
+                extra_notes=args.extra_note,
+            )
+        except (DatasetPathViolationError, FileNotFoundError, ValueError) as exc:
+            print(f"[EVAL ERROR] {exc}", file=sys.stderr)
+            return 2
         if args.report_out is not None:
             args.report_out.parent.mkdir(parents=True, exist_ok=True)
             args.report_out.write_text(markdown, encoding="utf-8")
@@ -839,6 +879,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         dataset_path = validate_dataset_path(args.dataset, mode=mode)
+        fixtures_path = (
+            _reject_personal_data_path(args.fixtures) if mode == "replay" else args.fixtures
+        )
+        if mode == "replay" and not fixtures_path.is_file():
+            raise FileNotFoundError(f"Recorded fixtures file not found: {args.fixtures}")
     except (DatasetPathViolationError, FileNotFoundError) as exc:
         print(f"[EVAL ERROR] {exc}", file=sys.stderr)
         return 2
@@ -849,7 +894,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if mode == "replay":
-            model_label, preds = run_replay_predictions(dataset, args.fixtures)
+            model_label, preds = run_replay_predictions(dataset, fixtures_path)
             scorecards.append(
                 score_dataset(
                     dataset,
@@ -862,6 +907,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif mode == "ollama":
             raw_models = args.model or os.getenv("FAMILYTREE_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
             model_tags = [m.strip() for m in raw_models.split(",") if m.strip()]
+            if not model_tags:
+                raise RuntimeError("At least one non-empty Ollama model tag is required.")
             for tag in model_tags:
                 preds, vram_ok, vram_size, vram_res = asyncio.run(
                     _run_ollama_predictions_async(

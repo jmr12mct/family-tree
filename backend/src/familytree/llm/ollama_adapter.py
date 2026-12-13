@@ -78,15 +78,16 @@ def _sanitize_ollama_format_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """
     cleaned = copy.deepcopy(schema)
 
-    def _walk(node: Any) -> None:
+    def _walk(node: Any, *, in_properties: bool = False) -> None:
         if isinstance(node, dict):
-            for key in _OLLAMA_GRAMMAR_UNSUPPORTED_KEYS:
-                node.pop(key, None)
-            for value in node.values():
-                _walk(value)
+            if not in_properties:
+                for key in _OLLAMA_GRAMMAR_UNSUPPORTED_KEYS:
+                    node.pop(key, None)
+            for k, value in node.items():
+                _walk(value, in_properties=(k == "properties" and not in_properties))
         elif isinstance(node, list):
             for item in node:
-                _walk(item)
+                _walk(item, in_properties=False)
 
     _walk(cleaned)
     return cleaned

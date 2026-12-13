@@ -123,6 +123,102 @@ def test_ingestion_schemas_and_prompt_builder_bounds_and_isolation() -> None:
         for c in expanded.claims
     )
 
+    # Regression: seniorityHint on sibling tail ("chithi's brother" + seniorityHint="elder") must
+    # route to the direct sibling_of claim (not quarantine bridge_claim "chithi"), birthOrderIndex
+    # must be preserved, Unicode curly apostrophes/multi-word bases must expand, and caller
+    # ExtractedPerson instances must not be mutated in place.
+    orig_person = ExtractedPerson(tempId="p1", displayName="Kumar", gender="unknown")
+    orig_son = ExtractedPerson(tempId="p2", displayName="Karthik", gender="unknown")
+    orig_wife = ExtractedPerson(tempId="p3", displayName="Shanthi", gender="unknown")
+    chain_ext = Stage1Extraction(
+        people=[orig_person, orig_son, orig_wife],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi's brother",
+                seniorityHint="elder",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="periyappa oda son",
+                birthOrderIndex=2,
+            ),
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p3",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="thai maama’s wife",
+            ),
+        ],
+    )
+    assert orig_person.gender == "unknown"
+    assert orig_son.gender == "unknown"
+    assert orig_wife.gender == "unknown"
+    by_cid = {c.claimId: c for c in chain_ext.claims}
+    assert by_cid["c1_b"].relationTerm == "chithi"
+    assert by_cid["c1_b"].seniorityHint == "unknown"
+    assert by_cid["c1"].directRelation == "sibling_of"
+    assert by_cid["c1"].seniorityHint == "elder"
+    assert by_cid["c2"].birthOrderIndex == 2
+    assert by_cid["c3_b"].relationTerm == "thai maama"
+    assert by_cid["c3"].directRelation == "spouse_of"
+
+    # Regression: "uncle's elder brother" with seniorityHint="elder" must keep seniority on the
+    # direct sibling tail without falsely narrowing the "uncle" bridge claim to elder-only.
+    uncle_bro_ext = Stage1Extraction(
+        people=[ExtractedPerson(tempId="p1", displayName="Ravi", gender="unknown")],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="uncle's elder brother",
+                seniorityHint="elder",
+            )
+        ],
+    )
+    ub_by_cid = {c.claimId: c for c in uncle_bro_ext.claims}
+    assert ub_by_cid["c1_b"].relationTerm == "uncle"
+    assert ub_by_cid["c1_b"].seniorityHint == "unknown"
+    assert ub_by_cid["c1"].directRelation == "sibling_of"
+    assert ub_by_cid["c1"].seniorityHint == "elder"
+
+    # Stage 2 must compile c1_b as an ambiguity (NOT quarantined!)
+    proposal = compile_ingestion_proposal(
+        FamilyGraph(schemaVersion=1, people=[], unions=[]), chain_ext
+    )
+    assert proposal.quarantinedClaims == []
+    assert any(a.claimId == "c1_b" and a.relationTerm == "chithi" for a in proposal.ambiguities)
+
+    # Cap boundary: at MAX_EXTRACTED_PEOPLE, expansion leaves claim intact without raising
+    capped_people = [
+        ExtractedPerson(tempId=f"p{i}", displayName=f"Person {i}", gender="unknown")
+        for i in range(1, 41)
+    ]
+    capped_ext = Stage1Extraction(
+        people=capped_people,
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="periyappa's wife",
+            )
+        ],
+    )
+    assert len(capped_ext.people) == 40
+    assert len(capped_ext.claims) == 1
+    assert capped_ext.claims[0].relationTerm == "periyappa's wife"
+
 
 def test_fuzzy_matcher_suffix_guard_and_initial_conflict_guard() -> None:
     # Must keep at least one base token (never strip sole token like "Anna" or "Uncle")

@@ -144,7 +144,7 @@ uv run python runner.py --mode ollama --model gemma4:e4b,qwen3.5:4b,granite4:3b 
 
 # 3. Optional offline cloud frontier baselines (synthetic evals/datasets/*.json ONLY; requires `uv sync --extra baselines`)
 # GEMINI_API_KEY=... uv run python runner.py --mode gemini --model gemini-4-hydrogen --dataset datasets/test.json --json-out ../tmp/test_gemini.json
-# ANTHROPIC_API_KEY=... uv run python runner.py --mode claude --model claude-sonnet-4-5 --dataset datasets/test.json --json-out ../tmp/test_claude.json
+# ANTHROPIC_API_KEY=... uv run python runner.py --mode claude --model claude-sonnet-5-5 --dataset datasets/test.json --json-out ../tmp/test_claude.json
 ```
 
 ### 7. Verification, Codegen & Drift Checks
