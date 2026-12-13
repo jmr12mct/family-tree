@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import re
 import time
 from typing import Any, TypeGuard
@@ -65,6 +66,31 @@ def _entry_matches_model(entry: Any, configured_model: str) -> bool:
     return _matches_model_tag(entry.get("name"), configured_model) or _matches_model_tag(
         entry.get("model"), configured_model
     )
+
+
+_OLLAMA_GRAMMAR_UNSUPPORTED_KEYS: frozenset[str] = frozenset({"maxLength", "maxItems"})
+
+
+def _sanitize_ollama_format_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Strip upper-bound repetition keywords that blow up llama.cpp GBNF grammar compilation.
+
+    Pydantic still enforces maxLength/maxItems strictly during `model_validate_json`.
+    """
+    cleaned = copy.deepcopy(schema)
+
+    def _walk(node: Any, *, in_properties: bool = False) -> None:
+        if isinstance(node, dict):
+            if not in_properties:
+                for key in _OLLAMA_GRAMMAR_UNSUPPORTED_KEYS:
+                    node.pop(key, None)
+            for k, value in node.items():
+                _walk(value, in_properties=(k == "properties" and not in_properties))
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item, in_properties=False)
+
+    _walk(cleaned)
+    return cleaned
 
 
 def _format_compact_errors(details: list[ErrorDetail]) -> str:
@@ -272,7 +298,7 @@ class OllamaAdapter:
                     metrics=_make_metrics(schema_valid=False, error_type="loopback_violation"),
                 ) from exc
 
-            schema_json = response_model.model_json_schema()
+            schema_json = _sanitize_ollama_format_schema(response_model.model_json_schema())
 
             async def _invoke_chat(
                 client: httpx.AsyncClient, messages: list[dict[str, str]]
