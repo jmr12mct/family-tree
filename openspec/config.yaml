@@ -15,8 +15,8 @@ context: |
   - Strictly 100% local runtime (127.0.0.1 bind, loopback CORS/Origin checks, zero cloud SDKs/keys in web backend, zero real family PII or secrets in Git).
   - Workflow: GitHub Flow — branch from up-to-date main (docs/..., feat/..., fix/..., chore/...) and merge via Pull Request; never commit directly to main.
 
-  Milestone Status (Milestones 1 & 2 Complete & Archived):
+  Milestone Status (Milestones 1, 2 & 2.1 Complete & Archived):
   - Milestone 1 (m1-core-tree-mvp, US-101–US-106) shipped via Wave 1 (PR #11) and Wave 2 (PR #12), archived in PR #13; canonical specs live in openspec/specs/ and archive in openspec/changes/archive/2026-12-08-m1-core-tree-mvp/.
   - Milestone 2 (m2-kinship-ingestion-evals, US-201–US-206, governed by ADR-003) shipped via Wave 1 (PR #22), Wave 2 (PR #23), and Wave 3 (PR #24); all 10 canonical capability specs live in openspec/specs/ and archive in openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/.
-  - Active Polish Wave: Milestone 2.1 Wave 1 (`openspec/changes/m2-1-ingestion-kinship-polish/`, GitHub Milestone #3, Issues #26–#30) addressing union coalescing, birthOrderIndex, appa/amma gender, grandparent lexicon, isLiving + residence-vs-ooru (`notes` vs `nativePlace`), conservative `unionType`, Diff Preview inline controls, and Canvas Anchor auto-sync.
-  - Next Up: Public-Release Security Audit & Main Branch Protection Checklist (Issue #10) before transitioning repository visibility from private to public.
+  - Milestone 2.1 Wave 1 (m2-1-ingestion-kinship-polish, GitHub Milestone #3, Issues #26–#30 & #32, PR #33) shipped union coalescing, birthOrderIndex, appa/amma gender inference, grandparent lexicon, isLiving + residence-vs-ooru (`notes` vs `nativePlace`), conservative `unionType`, Diff Preview inline controls, Canvas Anchor auto-sync, and eval v2 diagnostics/scorecard (`evals/reports/m2_1_test_scorecard.md`), synced to openspec/specs/ and archived in openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/.
+  - Next Up: Optional offline M2.1 cloud baselines & Wave 2 spouse-side dogfooding, followed by Public-Release Security Audit & Main Branch Protection Checklist (Issue #10) before transitioning repository visibility from private to public.

@@ -48,7 +48,7 @@ The API SHALL expose all 14 Milestone 1 endpoints covering health, graph state/u
 - **THEN** the API MUST return HTTP `404` with `ERR_NOT_FOUND`
 
 ### Requirement: OpenAPI-to-TypeScript Type Parity
-The backend OpenAPI specification SHALL deterministically generate `frontend/src/api/schema.d.ts` via `openapi-typescript`, maintaining zero schema drift between backend Pydantic models and frontend TypeScript API types.
+The backend OpenAPI specification SHALL deterministically generate `frontend/src/api/schema.d.ts` via `openapi-typescript`, maintaining zero schema drift between backend Pydantic models and frontend TypeScript API types across Milestone 1 and Milestone 2/2.1 schemas (`ExtractedClaim`, `UserResolutions`, `ProposedPersonSummary`, `ProposedUnionSummary`, and inline override contracts).
 
 #### Scenario: Regenerate TypeScript schema without drift
 - **WHEN** the OpenAPI export and `openapi-typescript` codegen run against the committed backend and frontend

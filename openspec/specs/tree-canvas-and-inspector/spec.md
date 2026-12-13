@@ -75,11 +75,15 @@ Frontend source code SHALL forbid `dangerouslySetInnerHTML`, `innerHTML`, raw HT
 - **THEN** any use of `dangerouslySetInnerHTML`, `innerHTML`, `localStorage`, or `sessionStorage` MUST fail lint
 
 ### Requirement: Canvas Anchor Selection, Language Pack Toggle, and Kinship Badges
-In Personal Mode, the UI SHALL let users select any person as the kinship anchor (clearing or falling back cleanly if deleted), toggle between `en-generic` and `ta-IN` (`Romanized / தமிழ்`), and view primary relationship badges directly on rendered cards.
+In Personal Mode, the UI SHALL let users select any person as the kinship anchor (clearing or falling back cleanly if deleted), toggle between `en-generic` and `ta-IN` (`Romanized / தமிழ்`), view primary relationship badges directly on rendered cards, and automatically set the Canvas Anchor to the Note Import Anchor upon successful AI ingestion apply only when no Canvas Anchor is currently active.
 
 #### Scenario: Switch language pack and delete active anchor safely
 - **WHEN** a user anchors the tree on a person, toggles to `ta-IN`, and later deletes the anchored person
 - **THEN** cards MUST display bilingual `ta-IN` badges while anchored, and deleting that person MUST clear or reassign the anchor cleanly with zero orphaned UI state
+
+#### Scenario: Auto-sync Canvas Anchor after Note Import apply when unset
+- **WHEN** no Canvas Anchor is active, the user imports notes anchored on person `P`, and clicks **Approve All** (vs. when another Canvas Anchor `Q` is already active)
+- **THEN** the UI MUST automatically set Canvas Anchor to `P` so kinship badges appear immediately when unset, and MUST preserve existing Canvas Anchor `Q` when already set
 
 ### Requirement: Two-Person Relationship Finder Panel
 In Personal Mode, the UI SHALL provide a searchable two-person Relationship Finder displaying ranked primary and `"also ..."` paths, hop counts, consanguineal vs. affinal distinction, and a clear message when no path exists within `8` hops.
@@ -89,11 +93,11 @@ In Personal Mode, the UI SHALL provide a searchable two-person Relationship Find
 - **THEN** the panel MUST display `Kanavar / கணவர்` (or `Wife`) first and list `"also Maama / மாமா (Mother's Brother)"` with exact hop counts
 
 ### Requirement: AI Note Import Modal and HITL Diff Preview UI
-In Personal Mode, the toolbar SHALL provide an **Import from Notes (AI)** action showing live Ollama readiness (`Ready` / `Ollama off` + Retry / `Model missing`), allowing English or Tanglish paste + optional anchor selection, stateless ambiguity & `"Link to Existing Person"` resolution, overwrite highlighting, quarantine notices, and **Approve All** / **Reject All** controls.
+In Personal Mode, the toolbar SHALL provide an **Import from Notes (AI)** action showing live Ollama readiness (`Ready` / `Ollama off` + Retry / `Model missing`), English/Tanglish paste + optional anchor selection, stateless ambiguity & `"Link to Existing Person"` controls, overwrite/quarantine callouts, non-blocking inline Person (`Gender`, `Living`) and Union (`Type`, `Status`, **`Set Married · Active`**) overrides, and **Approve All** / **Reject All** actions.
 
 #### Scenario: Resolve ambiguity and prevent approval until resolved
-- **WHEN** extraction returns a two-sided ambiguity (`chithi`) and an existing-field overwrite
-- **THEN** **Approve All** MUST stay disabled until the user selects a branch or **Skip**, overwrites MUST be highlighted clearly, choosing a branch MUST re-compile live without calling Ollama, and **Reject All** MUST leave `personal.db` unchanged
+- **WHEN** extraction returns a two-sided ambiguity (`chithi`), an existing-field overwrite, and proposed people/unions with `unknown` fields
+- **THEN** **Approve All** MUST stay disabled until the user selects a branch or **Skip**, overwrites MUST be highlighted clearly, inline Person/Union overrides and **`Set Married · Active`** MUST re-compile live without calling Ollama and without blocking **Approve All**, and **Reject All** MUST leave `personal.db` unchanged
 
 ### Requirement: Demo Mode Isolation for Backend-Powered M2 Features
 While in read-only Demo Mode, **Import from Notes (AI)**, **Relationship Finder**, and **Anchor Kinship** controls SHALL remain disabled with clear explanatory guidance so Demo Mode continues to make zero backend API requests.
