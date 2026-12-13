@@ -1,0 +1,585 @@
+"""Offline unit and recorded-fixture replay tests for the Milestone 2 eval pipeline (US-205).
+
+Runs 100% offline in CI with zero GPU, zero Ollama daemon, and zero cloud API keys.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import pytest
+from familytree.ingestion.schemas import (
+    AnchorSummary,
+    ExtractedClaim,
+    ExtractedPerson,
+    Stage1Extraction,
+    UserResolutions,
+)
+from familytree.models import FamilyGraph, PartialDate, Person
+
+import runner
+import scorer
+
+EVALS_ROOT = Path(__file__).resolve().parents[1]
+DEV_DATASET_PATH = EVALS_ROOT / "datasets" / "dev.json"
+TEST_DATASET_PATH = EVALS_ROOT / "datasets" / "test.json"
+RECORDED_FIXTURES_PATH = EVALS_ROOT / "fixtures" / "recorded_stage1_responses.json"
+
+
+def test_dev_and_test_datasets_meet_size_split_and_ten_slice_coverage() -> None:
+    dev = scorer.load_eval_dataset(DEV_DATASET_PATH)
+    test = scorer.load_eval_dataset(TEST_DATASET_PATH)
+
+    assert 16 <= len(dev.cases) <= 20
+    assert 26 <= len(test.cases) <= 30
+    assert scorer.validate_dataset_slice_coverage(dev) == []
+    assert scorer.validate_dataset_slice_coverage(test) == []
+
+    # Strictly disjoint caseIds and noteTexts between dev and held-out test
+    dev_ids = {c.caseId for c in dev.cases}
+    test_ids = {c.caseId for c in test.cases}
+    assert dev_ids.isdisjoint(test_ids)
+
+    dev_notes = {c.noteText.strip().casefold() for c in dev.cases}
+    test_notes = {c.noteText.strip().casefold() for c in test.cases}
+    assert dev_notes.isdisjoint(test_notes)
+
+    # Both languages must be well-represented in both splits
+    assert sum(1 for c in dev.cases if c.language == "en") >= 6
+    assert sum(1 for c in dev.cases if c.language == "tanglish") >= 6
+    assert sum(1 for c in test.cases if c.language == "en") >= 10
+    assert sum(1 for c in test.cases if c.language == "tanglish") >= 10
+
+
+def test_oracle_scores_perfect_on_both_dev_and_test_splits() -> None:
+    for path in (DEV_DATASET_PATH, TEST_DATASET_PATH):
+        dataset = scorer.load_eval_dataset(path)
+        preds = [
+            scorer.CasePrediction(
+                caseId=c.caseId,
+                extraction=c.expectedExtraction,
+                schemaValidPostRetry=True,
+            )
+            for c in dataset.cases
+        ]
+        sc = scorer.score_dataset(
+            dataset,
+            preds,
+            dataset_sha256=scorer.compute_file_sha256(path),
+            model_label="oracle",
+            mode="replay",
+        )
+        assert sc.overall.schemaValidityRate == 1.0
+        assert sc.overall.entityF1 == 1.0
+        assert sc.overall.claimF1 == 1.0
+        assert sc.overall.hallucinatedEdgeRate == 0.0
+        assert sc.gates.allGatesPassed is True
+        assert sc.stage2.compiledCount == len(dataset.cases)
+        assert sc.stage2.ambiguityRecall == 1.0
+        assert sc.stage2.initialConflictRecall == 1.0
+        assert sc.stage2.fuzzyMatchRecall == 1.0
+        assert sc.stage2.fieldOverwriteRecall == 1.0
+        assert sc.stage2.quarantinedClaimRecall == 1.0
+        assert sc.stage2.quarantineWarningRecall == 1.0
+        assert sc.stage2.placeholderReuseRecall == 1.0
+        assert sc.stage2.noopPassRate == 1.0
+
+
+def test_entity_alignment_guards_patronymic_initials_and_aligns_placeholders() -> None:
+    exp_people = [
+        ExtractedPerson(tempId="p1", displayName="R. Senthil", gender="male"),
+        ExtractedPerson(tempId="p2", displayName="Kavitha", gender="female"),
+        ExtractedPerson(
+            tempId="p3",
+            displayName="Anchor's Chithi",
+            gender="female",
+            isPlaceholderHint=True,
+        ),
+    ]
+    exp_claims = [
+        ExtractedClaim(
+            claimId="c1",
+            subjectRef="p3",
+            objectRef="ANCHOR",
+            claimKind="kinship_term",
+            relationTerm="chithi",
+        ),
+        ExtractedClaim(
+            claimId="c2",
+            subjectRef="p1",
+            objectRef="p3",
+            claimKind="direct",
+            directRelation="spouse_of",
+        ),
+    ]
+
+    # Predicted swaps tempIds, adds suffix to Kavitha, renames placeholder, and changes R. -> M.
+    pred_people = [
+        ExtractedPerson(tempId="z9", displayName="M. Senthil", gender="male"),
+        ExtractedPerson(tempId="z8", displayName="Kavitha Chithi", gender="female"),
+        ExtractedPerson(
+            tempId="z7",
+            displayName="Unnamed Maternal Aunt",
+            gender="female",
+            isPlaceholderHint=True,
+        ),
+    ]
+    pred_claims = [
+        ExtractedClaim(
+            claimId="k1",
+            subjectRef="z7",
+            objectRef="ANCHOR",
+            claimKind="kinship_term",
+            relationTerm="chitti",
+        ),
+    ]
+
+    alignment = scorer.align_entities(pred_people, exp_people, pred_claims, exp_claims)
+    # Differing patronymic initial (M. vs R.) MUST NOT align!
+    assert "z9" not in alignment
+    # Suffix-stripped Kavitha Chithi -> Kavitha aligns cleanly
+    assert alignment["z8"] == "p2"
+    # Placeholder aligns by structural chithi->ANCHOR signature despite renamed displayName
+    assert alignment["z7"] == "p3"
+
+
+def test_canonical_claim_symmetry_seniority_and_hallucination_rules() -> None:
+    base_case = scorer.EvalCase(
+        caseId="unit-01",
+        split="dev",
+        language="en",
+        slice="verbatim_kinship_terms",
+        description="Unit check for symmetry, seniority, and hallucinated side/direction.",
+        noteText="Alice is Bob's elder sister. My chithi Latha lives in Salem.",
+        anchorSummary=AnchorSummary(displayName="Carol", gender="female"),
+        expectedExtraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="p1", displayName="Alice", gender="female"),
+                ExtractedPerson(tempId="p2", displayName="Bob", gender="male"),
+                ExtractedPerson(tempId="p3", displayName="Latha", gender="female"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="p2",
+                    claimKind="direct",
+                    directRelation="sibling_of",
+                    seniorityHint="elder",
+                ),
+                ExtractedClaim(
+                    claimId="c2",
+                    subjectRef="p3",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="chithi",
+                ),
+            ],
+        ),
+    )
+
+    # 1. Equivalent flipped younger-sibling representation + spelling variant chitti -> perfect 1.0
+    equiv_pred = scorer.CasePrediction(
+        caseId="unit-01",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="a1", displayName="Bob", gender="male"),
+                ExtractedPerson(tempId="a2", displayName="Alice", gender="female"),
+                ExtractedPerson(tempId="a3", displayName="Latha", gender="female"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="x1",
+                    subjectRef="a1",
+                    objectRef="a2",
+                    claimKind="kinship_term",
+                    relationTerm="thambi",
+                    seniorityHint="younger",
+                ),
+                ExtractedClaim(
+                    claimId="x2",
+                    subjectRef="a3",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="chitti",
+                ),
+            ],
+        ),
+    )
+    score_ok = scorer.score_case(base_case, equiv_pred)
+    assert score_ok.entityF1 == 1.0
+    assert score_ok.claimF1 == 1.0
+    assert score_ok.ungroundedHallucinatedEdges == 0
+
+    # 2. Hallucinating sideHint="maternal" on unspecified chithi + reversed seniority + extra spouse
+    halluc_pred = scorer.CasePrediction(
+        caseId="unit-01",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="a1", displayName="Alice", gender="female"),
+                ExtractedPerson(tempId="a2", displayName="Bob", gender="male"),
+                ExtractedPerson(tempId="a3", displayName="Latha", gender="female"),
+            ],
+            claims=[
+                # Reversed seniority (says Bob is elder!) -> hallucinated
+                ExtractedClaim(
+                    claimId="x1",
+                    subjectRef="a2",
+                    objectRef="a1",
+                    claimKind="direct",
+                    directRelation="sibling_of",
+                    seniorityHint="elder",
+                ),
+                # Narrowed ambiguous chithi to maternal without evidence -> hallucinated
+                ExtractedClaim(
+                    claimId="x2",
+                    subjectRef="a3",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="chithi",
+                    sideHint="maternal",
+                ),
+                # Completely invented spouse edge -> hallucinated
+                ExtractedClaim(
+                    claimId="x3",
+                    subjectRef="a1",
+                    objectRef="a3",
+                    claimKind="direct",
+                    directRelation="spouse_of",
+                ),
+            ],
+        ),
+    )
+    score_bad = scorer.score_case(base_case, halluc_pred)
+    assert score_bad.claimTp == 0
+    assert score_bad.ungroundedHallucinatedEdges == 3
+
+
+def test_noop_hallucination_fails_release_gates() -> None:
+    noop_case = scorer.EvalCase(
+        caseId="noop-01",
+        split="test",
+        language="en",
+        slice="negative_noop",
+        description="No-op case must emit 0 people and 0 claims.",
+        noteText="Buy milk and apples.",
+        expectedExtraction=Stage1Extraction(people=[], claims=[]),
+        expectedStage2=scorer.ExpectedStage2Checks(expectZeroProposedChanges=True),
+    )
+    ta_ok_case = scorer.EvalCase(
+        caseId="ta-01",
+        split="test",
+        language="tanglish",
+        slice="tanglish_prose",
+        description="Tanglish baseline case.",
+        noteText="En appa Sundar.",
+        expectedExtraction=Stage1Extraction(
+            people=[ExtractedPerson(tempId="p1", displayName="Sundar", gender="male")],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="ANCHOR",
+                    claimKind="direct",
+                    directRelation="parent_of",
+                )
+            ],
+        ),
+    )
+    ds = scorer.EvalDataset(split="test", cases=[noop_case, ta_ok_case])
+
+    bad_preds = [
+        scorer.CasePrediction(
+            caseId="noop-01",
+            schemaValidPostRetry=True,
+            extraction=Stage1Extraction(
+                people=[ExtractedPerson(tempId="p1", displayName="Milk", gender="unknown")],
+                claims=[],
+            ),
+        ),
+        scorer.CasePrediction(
+            caseId="ta-01",
+            schemaValidPostRetry=True,
+            extraction=ta_ok_case.expectedExtraction,
+        ),
+    ]
+    sc = scorer.score_dataset(
+        ds, bad_preds, dataset_sha256="abc", model_label="bad", mode="replay"
+    )
+    assert sc.gates.noopZeroHallucinationsPassed is False
+    assert sc.gates.allGatesPassed is False
+    assert sc.stage2.noopPassRate == 0.0
+
+
+def test_stage2_entity_link_remapping_with_permuted_temp_ids() -> None:
+    anchor_id = UUID("33333333-3333-4333-8333-000000000001")
+    bro_id = UUID("33333333-3333-4333-8333-000000000002")
+    case = scorer.EvalCase(
+        caseId="remap-01",
+        split="dev",
+        language="en",
+        slice="incremental_graph_linking",
+        description="Verify resolutions.entityLinks remaps expected tempId to aligned pred tempId.",
+        noteText="My brother Bala lives in Pune.",
+        anchorSummary=AnchorSummary(displayName="Arjun", gender="male"),
+        anchorPersonId=anchor_id,
+        existingGraph=FamilyGraph(
+            schemaVersion=1,
+            people=[
+                Person(id=anchor_id, displayName="Arjun", gender="male"),
+                Person(
+                    id=bro_id,
+                    displayName="Bala",
+                    gender="male",
+                    birthDate=PartialDate(year=1990),
+                    nativePlace="Chennai",
+                ),
+            ],
+            unions=[],
+        ),
+        resolutions=UserResolutions(anchorPersonId=anchor_id, entityLinks={"p1": bro_id}),
+        expectedExtraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(
+                    tempId="p1", displayName="Bala", gender="male", nativePlace="Pune"
+                )
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="ANCHOR",
+                    claimKind="direct",
+                    directRelation="sibling_of",
+                )
+            ],
+        ),
+        expectedStage2=scorer.ExpectedStage2Checks(expectFieldOverwriteFields=["nativePlace"]),
+    )
+    # Prediction uses tempId="z42" instead of "p1"
+    pred = scorer.CasePrediction(
+        caseId="remap-01",
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[
+                ExtractedPerson(
+                    tempId="z42", displayName="Bala", gender="male", nativePlace="Pune"
+                )
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="k9",
+                    subjectRef="z42",
+                    objectRef="ANCHOR",
+                    claimKind="direct",
+                    directRelation="sibling_of",
+                )
+            ],
+        ),
+    )
+    cs = scorer.score_case(case, pred)
+    assert cs.alignedEntities == {"z42": "p1"}
+    assert cs.stage2.fieldOverwriteExpected == 1
+    assert cs.stage2.fieldOverwriteHits == 1
+
+
+def test_runner_refuses_non_synthetic_dataset_paths_for_cloud_and_personal(
+    tmp_path: Path,
+) -> None:
+    external_json = tmp_path / "external_notes.json"
+    external_json.write_text('{"schemaVersion": 1, "split": "test", "cases": []}', encoding="utf-8")
+
+    # 1. Cloud modes strictly reject files outside evals/datasets/ before any API call
+    for cloud_mode in ("gemini", "claude"):
+        with pytest.raises(runner.DatasetPathViolationError):
+            runner.validate_dataset_path(external_json, mode=cloud_mode)
+
+        # CLI must also exit code 2 without requiring API keys
+        exit_code = runner.main(
+            ["--mode", cloud_mode, "--dataset", str(external_json)]
+        )
+        assert exit_code == 2
+
+    # 2. Traversal path out of evals/datasets/ is rejected
+    traversal_path = EVALS_ROOT / "datasets" / ".." / "fixtures" / "recorded_stage1_responses.json"
+    with pytest.raises(runner.DatasetPathViolationError):
+        runner.validate_dataset_path(traversal_path, mode="gemini")
+
+    # 3. data/personal/ is rejected across ALL modes (including replay & ollama)
+    personal_path = tmp_path / "data" / "personal" / "family.json"
+    personal_path.parent.mkdir(parents=True)
+    personal_path.write_text("{}", encoding="utf-8")
+    for any_mode in ("replay", "ollama", "gemini", "claude"):
+        with pytest.raises(runner.DatasetPathViolationError):
+            runner.validate_dataset_path(personal_path, mode=any_mode)
+
+    # 4. Non-.json extensions (e.g. .jsonl) are rejected
+    jsonl_path = EVALS_ROOT / "datasets" / "fake.jsonl"
+    with pytest.raises(runner.DatasetPathViolationError):
+        runner.validate_dataset_path(jsonl_path, mode="gemini")
+
+    # 5. Symlink escape inside evals/datasets/ pointing outside must also be rejected
+    fake_datasets_dir = tmp_path / "datasets"
+    fake_datasets_dir.mkdir()
+    escape_link = fake_datasets_dir / "escape.json"
+    try:
+        os.symlink(external_json, escape_link)
+    except OSError:
+        # Windows without developer-mode symlink privilege: skip symlink sub-check cleanly
+        return
+    with pytest.raises(runner.DatasetPathViolationError):
+        runner.validate_dataset_path(
+            escape_link, mode="gemini", allowed_datasets_dir=fake_datasets_dir
+        )
+
+
+def test_offline_recorded_fixture_replay_passes_all_prd_gates(tmp_path: Path) -> None:
+    report_out = tmp_path / "replay_scorecard.md"
+    json_out = tmp_path / "replay_scorecard.json"
+
+    exit_code = runner.main(
+        [
+            "--mode",
+            "replay",
+            "--dataset",
+            str(TEST_DATASET_PATH),
+            "--fixtures",
+            str(RECORDED_FIXTURES_PATH),
+            "--report-out",
+            str(report_out),
+            "--json-out",
+            str(json_out),
+            "--fail-on-gates",
+        ]
+    )
+    assert exit_code == 0
+    assert report_out.is_file()
+    assert json_out.is_file()
+
+    md = report_out.read_text(encoding="utf-8")
+    assert "**PASS**" in md
+    for sl in scorer.ALL_EVAL_SLICES:
+        assert f"`{sl}`" in md
+
+    parsed = json.loads(json_out.read_text(encoding="utf-8"))
+    assert len(parsed) == 1
+    sc = scorer.DatasetScorecard.model_validate(parsed[0])
+    assert sc.overall.schemaValidityRate == 1.0
+    assert sc.byLanguage["en"].claimF1 >= scorer.GATE_EN_F1_MIN
+    assert sc.byLanguage["tanglish"].claimF1 >= scorer.GATE_TANGLISH_F1_MIN
+    assert sc.overall.hallucinatedEdgeRate <= scorer.GATE_HALLUCINATION_RATE_MAX
+    assert sc.retryRate > 0.0  # Verifies recorded retry-recovery fixtures ran
+    assert sc.gates.allGatesPassed is True
+
+
+def test_mocked_gemini_and_claude_runners_retry_and_schema_sanitization() -> None:
+    # Verify Gemini schema sanitizer strips maxItems/minItems recursively
+    sanitized = runner._sanitize_schema_for_gemini(Stage1Extraction.model_json_schema())
+    serialized = json.dumps(sanitized)
+    assert '"maxItems"' not in serialized
+    assert '"minItems"' not in serialized
+
+    dev = scorer.load_eval_dataset(DEV_DATASET_PATH)
+    mini_ds = scorer.EvalDataset(split="dev", cases=[dev.cases[0]])
+    valid_json = dev.cases[0].expectedExtraction.model_dump_json()
+
+    # Mock Gemini Interactions API: attempt 1 malformed -> attempt 2 valid
+    gemini_calls: list[dict[str, Any]] = []
+
+    class _FakeInteractions:
+        def create(self, **kwargs: Any) -> Any:
+            gemini_calls.append(kwargs)
+            text = '{"people": "bad"}' if len(gemini_calls) == 1 else valid_json
+            return SimpleNamespace(
+                output_text=text,
+                usage=SimpleNamespace(total_input_tokens=300, total_output_tokens=90),
+            )
+
+    fake_gemini_client = SimpleNamespace(interactions=_FakeInteractions())
+    gemini_preds = runner.run_gemini_predictions(
+        mini_ds, model="gemini-4-hydrogen", client=fake_gemini_client
+    )
+    assert len(gemini_calls) == 2
+    assert gemini_calls[0]["store"] is False
+    assert gemini_calls[0]["response_format"]["mime_type"] == "application/json"
+    assert gemini_preds[0].schemaValidPostRetry is True
+    assert gemini_preds[0].retryTriggered is True
+    assert gemini_preds[0].promptTokens == 600
+    assert gemini_preds[0].completionTokens == 180
+
+    # Mock Claude Messages API: attempt 1 malformed -> attempt 2 valid
+    claude_calls: list[dict[str, Any]] = []
+
+    class _FakeMessages:
+        def create(self, **kwargs: Any) -> Any:
+            claude_calls.append(kwargs)
+            text = "not json" if len(claude_calls) == 1 else valid_json
+            return SimpleNamespace(
+                content=[SimpleNamespace(type="text", text=text)],
+                usage=SimpleNamespace(input_tokens=400, output_tokens=100),
+            )
+
+    fake_claude_client = SimpleNamespace(messages=_FakeMessages())
+    claude_preds = runner.run_claude_predictions(
+        mini_ds, model="claude-sonnet-4-5", client=fake_claude_client
+    )
+    assert len(claude_calls) == 2
+    assert claude_preds[0].schemaValidPostRetry is True
+    assert claude_preds[0].retryTriggered is True
+    assert claude_preds[0].promptTokens == 800
+    assert claude_preds[0].completionTokens == 200
+
+
+def test_merge_json_renders_multi_model_markdown_scorecard(tmp_path: Path) -> None:
+    json1 = tmp_path / "run1.json"
+    json2 = tmp_path / "run2.json"
+    merged_md = tmp_path / "merged.md"
+
+    assert (
+        runner.main(
+            [
+                "--mode",
+                "replay",
+                "--dataset",
+                str(TEST_DATASET_PATH),
+                "--fixtures",
+                str(RECORDED_FIXTURES_PATH),
+                "--json-out",
+                str(json1),
+            ]
+        )
+        == 0
+    )
+    raw = json.loads(json1.read_text(encoding="utf-8"))
+    raw[0]["modelLabel"] = "second-model-fixture"
+    json2.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+
+    assert (
+        runner.main(
+            [
+                "--merge-json",
+                str(json1),
+                str(json2),
+                "--report-out",
+                str(merged_md),
+                "--hardware-note",
+                "Synthetic CI Replay",
+                "--extra-note",
+                "Comparison note line",
+                "--fail-on-gates",
+            ]
+        )
+        == 0
+    )
+    text = merged_md.read_text(encoding="utf-8")
+    assert "`recorded-stage1-fixture`" in text
+    assert "`second-model-fixture`" in text
+    assert "Synthetic CI Replay" in text
+    assert "Comparison note line" in text

@@ -69,6 +69,60 @@ def test_ingestion_schemas_and_prompt_builder_bounds_and_isolation() -> None:
             directRelation="sibling_of",
         )
 
+    # Compound possessive kinship terms deterministically desugar into placeholder + direct claim
+    expanded = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Malathi", gender="unknown"),
+            ExtractedPerson(tempId="p2", displayName="Arun", gender="unknown"),
+            ExtractedPerson(tempId="p3", displayName="Mystery", gender="unknown"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="periyappa's wife",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi oda son",
+            ),
+            # Unrecognized base term must remain untouched for Stage 2 WARN_UNMAPPED_KINSHIP_TERM
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p3",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="fictional_term's spouse",
+            ),
+        ],
+    )
+    placeholders = [p for p in expanded.people if p.isPlaceholderHint]
+    assert len(placeholders) == 2
+    by_id = {p.tempId: p for p in expanded.people}
+    assert by_id["p1"].gender == "female"
+    assert by_id["p2"].gender == "male"
+    assert any(
+        c.claimKind == "kinship_term" and c.relationTerm == "periyappa" and c.objectRef == "ANCHOR"
+        for c in expanded.claims
+    )
+    assert any(
+        c.claimKind == "direct" and c.directRelation == "spouse_of" and c.subjectRef == "p1"
+        for c in expanded.claims
+    )
+    assert any(
+        c.claimKind == "direct" and c.directRelation == "parent_of" and c.objectRef == "p2"
+        for c in expanded.claims
+    )
+    assert any(
+        c.claimKind == "kinship_term" and c.relationTerm == "fictional_term's spouse"
+        for c in expanded.claims
+    )
+
 
 def test_fuzzy_matcher_suffix_guard_and_initial_conflict_guard() -> None:
     # Must keep at least one base token (never strip sole token like "Anna" or "Uncle")

@@ -1,0 +1,48 @@
+[project]
+name = "familytree-evals"
+version = "0.1.0"
+description = "Isolated deterministic golden evaluation harness and offline frontier baselines for FamilyTree."
+requires-python = ">=3.12"
+dependencies = [
+    "familytree",
+    "httpx>=0.28.0",
+    "pydantic>=2.0.0",
+]
+
+[project.optional-dependencies]
+baselines = [
+    "google-genai>=3.5.0",
+    "anthropic>=0.45.0",
+]
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.390",
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+familytree = { path = "../backend", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = [".", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "W"]
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+include = ["scorer.py", "runner.py", "tests"]
+extraPaths = [".", "../backend/src"]

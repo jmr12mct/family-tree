@@ -392,3 +392,36 @@ def test_extract_structured_single_flight_lock_returns_429(tmp_path: Path) -> No
         assert res.parsed == _SimpleSchema(name="Meena", count=1)
 
     asyncio.run(_run())
+
+
+def test_extract_structured_strips_grammar_breaking_max_bounds_for_stage1(
+    tmp_path: Path,
+) -> None:
+    async def _run() -> None:
+        settings = Settings(db_path=tmp_path / "stage1.db")
+        captured: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "role": "assistant",
+                        "content": '{"people": [], "claims": [], "ambiguityNotes": []}',
+                    }
+                },
+            )
+
+        adapter = OllamaAdapter(settings, transport=httpx.MockTransport(handler))
+        res = await adapter.extract_structured(
+            system_prompt="sys",
+            user_prompt="usr",
+            response_model=Stage1Extraction,
+        )
+        assert res.parsed == Stage1Extraction(people=[], claims=[], ambiguityNotes=[])
+        sent_schema_text = json.dumps(captured[0]["format"])
+        assert '"maxLength"' not in sent_schema_text
+        assert '"maxItems"' not in sent_schema_text
+
+    asyncio.run(_run())
