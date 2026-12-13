@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import {
@@ -167,6 +167,7 @@ describe("App black-box integration", () => {
   });
 
   afterEach(() => {
+    cleanup();
     anchorClickSpy.mockRestore();
     vi.restoreAllMocks();
   });
@@ -948,14 +949,16 @@ describe("App black-box integration", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(screen.getByTestId(`person-card-${kavithaId}`)).toBeInTheDocument();
+      expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(1);
     });
     expect(screen.getByText("Anchor: Alice")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/1-click Undo/i);
 
-    // 1-click Undo reverts the imported proposal
+    // 1-click Undo reverts the imported proposal and refreshes kinship badges for the retained anchor
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => {
       expect(screen.queryByTestId(`person-card-${kavithaId}`)).not.toBeInTheDocument();
+      expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(2);
     });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
