@@ -776,3 +776,107 @@ def test_five_path_canary_pii_negative_suite(
         raw_jsonl = jsonl_path.read_text(encoding="utf-8")
         for c in all_canaries:
             assert c not in raw_jsonl
+
+
+def test_ingestion_inline_overrides_recompile_apply_and_undo(tmp_path: Path) -> None:
+    def ok_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"message": {"content": "{}"}})
+
+    _, client, _, _ = _make_app_and_client(tmp_path / "overrides", ok_handler)
+    with client:
+        anchor_id = _create_person(client, "Kavin", "male")
+        base_head = client.get("/api/graph").json()["snapshotId"]
+
+        extraction = {
+            "people": [
+                {"tempId": "p1", "displayName": "Appa Name", "gender": "unknown"},
+                {"tempId": "p2", "displayName": "Amma Name", "gender": "unknown"},
+            ],
+            "claims": [
+                {
+                    "claimId": "c1",
+                    "subjectRef": "p1",
+                    "objectRef": "ANCHOR",
+                    "claimKind": "direct",
+                    "directRelation": "parent_of",
+                },
+                {
+                    "claimId": "c2",
+                    "subjectRef": "p2",
+                    "objectRef": "ANCHOR",
+                    "claimKind": "direct",
+                    "directRelation": "parent_of",
+                },
+            ],
+            "ambiguityNotes": [],
+        }
+
+        r1 = client.post(
+            "/api/ingestion/recompile",
+            json={
+                "baseSnapshotId": base_head,
+                "extraction": extraction,
+                "resolutions": {"anchorPersonId": anchor_id},
+            },
+        )
+        assert r1.status_code == 200
+        p1_data = r1.json()
+        assert len(p1_data["diff"]["unions"]) == 1
+        union_key = p1_data["diff"]["unions"][0]["unionKey"]
+        assert union_key == "new:tmp:p1+tmp:p2"
+
+        r2 = client.post(
+            "/api/ingestion/recompile",
+            json={
+                "baseSnapshotId": base_head,
+                "extraction": extraction,
+                "resolutions": {
+                    "anchorPersonId": anchor_id,
+                    "personOverrides": {
+                        "p1": {"gender": "male", "isLiving": "living"},
+                        "p2": {"gender": "female", "isLiving": "living"},
+                    },
+                    "unionOverrides": {
+                        union_key: {"unionType": "marriage", "unionStatus": "active"}
+                    },
+                },
+            },
+        )
+        assert r2.status_code == 200
+        p2_data = r2.json()
+        u_diff = p2_data["diff"]["unions"][0]
+        assert u_diff["unionKey"] == union_key
+        assert u_diff["unionType"] == "marriage"
+        assert u_diff["unionStatus"] == "active"
+
+        r_apply = client.post(
+            "/api/ingestion/apply",
+            json={
+                "baseSnapshotId": base_head,
+                "extraction": extraction,
+                "resolutions": {
+                    "anchorPersonId": anchor_id,
+                    "personOverrides": {
+                        "p1": {"gender": "male", "isLiving": "living"},
+                        "p2": {"gender": "female", "isLiving": "living"},
+                    },
+                    "unionOverrides": {
+                        union_key: {"unionType": "marriage", "unionStatus": "active"}
+                    },
+                },
+            },
+        )
+        assert r_apply.status_code == 200
+        graph_after = r_apply.json()["graph"]
+        appa = next(p for p in graph_after["people"] if p["displayName"] == "Appa Name")
+        amma = next(p for p in graph_after["people"] if p["displayName"] == "Amma Name")
+        assert appa["gender"] == "male" and appa["isLiving"] is True
+        assert amma["gender"] == "female" and amma["isLiving"] is True
+        parent_union = next(u for u in graph_after["unions"] if anchor_id in u["childIds"])
+        assert parent_union["unionType"] == "marriage"
+        assert parent_union["unionStatus"] == "active"
+
+        # 1-click Undo reverts cleanly
+        r_undo = client.post("/api/graph/undo", json={})
+        assert r_undo.status_code == 200
+        assert len(r_undo.json()["graph"]["people"]) == 1

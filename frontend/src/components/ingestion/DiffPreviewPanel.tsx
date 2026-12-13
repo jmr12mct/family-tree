@@ -3,8 +3,13 @@ import type {
   ExtractedPerson,
   FieldOverwriteItem,
   FuzzyMatchCandidate,
+  Gender,
   Person,
+  PersonInlineOverride,
   ProposalResponse,
+  UnionInlineOverride,
+  UnionStatus,
+  UnionType,
   UserResolutions,
 } from "../../api/client";
 
@@ -16,6 +21,8 @@ export interface DiffPreviewPanelProps {
   isApplying: boolean;
   onSelectAmbiguity: (claimId: string, selection: string) => void;
   onChangeEntityLink: (tempId: string, existingPersonId: string | null) => void;
+  onChangePersonOverride: (tempId: string, patch: PersonInlineOverride) => void;
+  onChangeUnionOverride: (unionKey: string, patch: UnionInlineOverride) => void;
   onApproveAll: () => void;
   onRejectAll: () => void;
 }
@@ -42,6 +49,31 @@ const PERSON_ACTION_LABELS: Record<
   anchor: "Anchor",
 };
 
+const GENDER_LABELS: Record<Gender, string> = {
+  male: "Male",
+  female: "Female",
+  non_binary: "Non-binary",
+  unknown: "Unknown",
+};
+
+const LIVING_LABELS: Record<"living" | "deceased" | "unknown", string> = {
+  living: "Living",
+  deceased: "Deceased",
+  unknown: "Unknown",
+};
+
+function livingValueFromBool(
+  isLiving?: boolean | null,
+): "living" | "deceased" | "unknown" {
+  if (isLiving === true) {
+    return "living";
+  }
+  if (isLiving === false) {
+    return "deceased";
+  }
+  return "unknown";
+}
+
 function ambiguitySelectValue(item: AmbiguityItem): string {
   if (item.isSkipped) {
     return SKIP_CLAIM_VALUE;
@@ -54,11 +86,22 @@ function formatExtractedHint(person: ExtractedPerson): string {
   if (person.gender !== "unknown") {
     parts.push(person.gender);
   }
+  if (person.isLiving === true) {
+    parts.push("Living");
+  } else if (person.isLiving === false) {
+    parts.push("Deceased");
+  }
   if (person.birthYear != null) {
     parts.push(`b. ${person.birthYear}`);
   }
   if (person.nativePlace) {
     parts.push(person.nativePlace);
+  }
+  if (person.notes) {
+    const trimmed = person.notes.trim();
+    if (trimmed) {
+      parts.push(trimmed.length > 40 ? `${trimmed.slice(0, 37)}...` : trimmed);
+    }
   }
   return parts.join(" · ");
 }
@@ -71,6 +114,8 @@ export function DiffPreviewPanel({
   isApplying,
   onSelectAmbiguity,
   onChangeEntityLink,
+  onChangePersonOverride,
+  onChangeUnionOverride,
   onApproveAll,
   onRejectAll,
 }: DiffPreviewPanelProps) {
@@ -388,34 +433,171 @@ export function DiffPreviewPanel({
           <div className="ft-diff-entities-grid">
             {proposal.diff.people.length > 0 ? (
               <ul className="ft-ingestion-list">
-                {proposal.diff.people.map((p) => (
-                  <li key={`${p.personId}-${p.action}`}>
-                    <span className="ft-badge">
-                      {PERSON_ACTION_LABELS[p.action]}
-                    </span>{" "}
-                    <span>{p.displayName}</span>
-                    {p.isPlaceholder ? (
-                      <span className="ft-candidate-meta"> (placeholder)</span>
-                    ) : null}
-                  </li>
-                ))}
+                {proposal.diff.people.map((p) => {
+                  const livingVal = livingValueFromBool(p.isLiving);
+                  const personTempId = p.tempId;
+                  const editable =
+                    !p.isPlaceholder && personTempId != null && p.action !== "anchor";
+                  return (
+                    <li
+                      key={`${p.personId}-${p.action}`}
+                      className="ft-diff-person-row"
+                    >
+                      <div className="ft-diff-row-summary">
+                        <span className="ft-badge">
+                          {PERSON_ACTION_LABELS[p.action]}
+                        </span>{" "}
+                        <strong>{p.displayName}</strong>
+                        {p.isPlaceholder ? (
+                          <span className="ft-candidate-meta"> (placeholder)</span>
+                        ) : null}
+                        <span className="ft-candidate-meta">
+                          {" "}
+                          · {GENDER_LABELS[p.gender]} · {LIVING_LABELS[livingVal]}
+                        </span>
+                      </div>
+                      {editable ? (
+                        <div className="ft-inline-controls">
+                          <label className="ft-inline-control-label">
+                            <span>Gender</span>
+                            <select
+                              aria-label={`Gender for ${p.displayName}`}
+                              value={
+                                resolutions.personOverrides?.[personTempId]?.gender ??
+                                p.gender
+                              }
+                              disabled={isRecompiling || isApplying}
+                              onChange={(event) => {
+                                onChangePersonOverride(personTempId, {
+                                  gender: event.target.value as Gender,
+                                });
+                              }}
+                            >
+                              <option value="unknown">Unknown</option>
+                              <option value="female">Female</option>
+                              <option value="male">Male</option>
+                              <option value="non_binary">Non-binary</option>
+                            </select>
+                          </label>
+                          <label className="ft-inline-control-label">
+                            <span>Status</span>
+                            <select
+                              aria-label={`Living status for ${p.displayName}`}
+                              value={
+                                resolutions.personOverrides?.[personTempId]
+                                  ?.isLiving ?? livingVal
+                              }
+                              disabled={isRecompiling || isApplying}
+                              onChange={(event) => {
+                                onChangePersonOverride(personTempId, {
+                                  isLiving: event.target.value as
+                                    | "living"
+                                    | "deceased"
+                                    | "unknown",
+                                });
+                              }}
+                            >
+                              <option value="unknown">Unknown</option>
+                              <option value="living">Living</option>
+                              <option value="deceased">Deceased</option>
+                            </select>
+                          </label>
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
             ) : null}
             {proposal.diff.unions.length > 0 ? (
               <ul className="ft-ingestion-list">
-                {proposal.diff.unions.map((u) => (
-                  <li key={`${u.unionId}-${u.action}`}>
-                    <span className="ft-badge">
-                      {u.action === "create" ? "New union" : "Update union"}
-                    </span>{" "}
-                    <span>
-                      {u.partnerNames.join(" + ") || "Partners"}
-                      {u.childNames.length > 0
-                        ? ` → ${u.childNames.join(", ")}`
-                        : ""}
-                    </span>
-                  </li>
-                ))}
+                {proposal.diff.unions.map((u) => {
+                  const unionLabel = `${u.partnerNames.join(" + ") || "Partners"}${
+                    u.childNames.length > 0
+                      ? ` → ${u.childNames.join(", ")}`
+                      : ""
+                  }`;
+                  const currentType =
+                    resolutions.unionOverrides?.[u.unionKey]?.unionType ??
+                    u.unionType;
+                  const currentStatus =
+                    resolutions.unionOverrides?.[u.unionKey]?.unionStatus ??
+                    u.unionStatus;
+                  const showShortcut =
+                    currentType === "unknown" || currentStatus === "unknown";
+
+                  return (
+                    <li
+                      key={u.unionKey || `${u.unionId}-${u.action}`}
+                      className="ft-diff-union-row"
+                    >
+                      <div className="ft-diff-row-summary">
+                        <span className="ft-badge">
+                          {u.action === "create" ? "New union" : "Update union"}
+                        </span>{" "}
+                        <span>{unionLabel}</span>
+                        {u.birthOrderKnown && u.childNames.length > 1 ? (
+                          <span className="ft-badge ft-badge-consanguineal">
+                            Ordered
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="ft-inline-controls">
+                        <label className="ft-inline-control-label">
+                          <span>Type</span>
+                          <select
+                            aria-label={`Union type for ${unionLabel}`}
+                            value={currentType}
+                            disabled={isRecompiling || isApplying}
+                            onChange={(event) =>
+                              onChangeUnionOverride(u.unionKey, {
+                                unionType: event.target.value as UnionType,
+                              })
+                            }
+                          >
+                            <option value="unknown">Unknown</option>
+                            <option value="marriage">Marriage</option>
+                            <option value="partnership">Partnership</option>
+                          </select>
+                        </label>
+                        <label className="ft-inline-control-label">
+                          <span>Status</span>
+                          <select
+                            aria-label={`Union status for ${unionLabel}`}
+                            value={currentStatus}
+                            disabled={isRecompiling || isApplying}
+                            onChange={(event) =>
+                              onChangeUnionOverride(u.unionKey, {
+                                unionStatus: event.target.value as UnionStatus,
+                              })
+                            }
+                          >
+                            <option value="unknown">Unknown</option>
+                            <option value="active">Active</option>
+                            <option value="divorced">Divorced</option>
+                            <option value="widowed">Widowed</option>
+                            <option value="separated">Separated</option>
+                          </select>
+                        </label>
+                        {showShortcut ? (
+                          <button
+                            type="button"
+                            className="ft-quick-action-btn"
+                            disabled={isRecompiling || isApplying}
+                            onClick={() =>
+                              onChangeUnionOverride(u.unionKey, {
+                                unionType: "marriage",
+                                unionStatus: "active",
+                              })
+                            }
+                          >
+                            Set Married · Active
+                          </button>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             ) : null}
           </div>

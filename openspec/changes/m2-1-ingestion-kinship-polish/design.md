@@ -74,3 +74,16 @@ For each proposed union in `working_unions`:
   - In `_resolve_or_create_up_bridge()`, when a person already has a 2-partner non-placeholder parent union with an `"unknown"`-gender parent that blocks `male`/`female` matching, return an actionable `WARN_CLAIM_QUARANTINED` message instructing the user to set the existing parent's gender first.
 - **Canvas Anchor Auto-Sync (`4A`):**
   - In `useWorkspace.ts`, after `applyIngestion(payload)` commits cleanly and reconciles selection, set `anchorPersonId` to `payload.resolutions.anchorPersonId` **only when** `anchorPersonIdRef.current === null` and that ID exists in the updated graph.
+
+---
+
+## 5. Deterministic Eval Suite v2 Upgrade & Scorecard Versioning (#29, #32)
+
+- **Balanced Tamil Genealogy Dataset Expansion (`18 -> 24` dev, `28 -> 38` test):**
+  - Expanded 50/50 English and Romanized Tanglish splits (`dev-19..dev-24`, `test-29..test-38`) informed by the South Indian/Tamil genealogy audit, with legacy cases aligned to `1B` (residence in `notes` vs. *ooru* in `nativePlace`) and `3A` (conservative `unionType="marriage"` and `unionStatus="unknown"` when unstated), plus full sync of `evals/fixtures/recorded_stage1_responses.json`.
+- **Non-Gating Attribute & Stage 2 Union-Shape Diagnostics:**
+  - `evals/scorer.py` adds `AttributeAggregateMetrics` (`gender` crediting Stage 2 compiled gender fallback, `isLiving`, `1B` place routing penalizing residence leaks into `nativePlace`, `dates`, `aliases`, `unionMeta`, `birthOrder`) and `ExpectedStage2Checks` (`expectUnmappedTermCount`, `expectNewUnionsCount`, `expectOrderedUnionChildNames`, `expectZeroFuzzyMatches`, `expectZeroInitialConflicts`), rendered in Section 2 and Section 3 of `evals/runner.py` without changing PRD §9 `GateEvaluation`.
+- **Compact Prompt Discipline for 4B Local Models:**
+  - `_STAGE1_SYSTEM_PROMPT` retains the compact 4-person Example 1 and existing Rules 1–7, adds explicit verbatim non-translation and grandparent/English term coverage in Rule 5, and appends a concise trailing Rule 8 for `isLiving`, `1B` residence-vs-*ooru*, `aliases`, and `3A` union defaults so 4B extraction preserves topology accuracy alongside attribute completeness.
+- **Versioned Scorecard & Offline Baseline Merging:**
+  - Historical `evals/reports/m2_test_scorecard.md` remains untouched; Milestone 2.1 writes to `evals/reports/m2_1_test_scorecard.md` via `--title` and supports `--merge-json` for optional offline synthetic-only `gemini-4-hydrogen` and `claude-sonnet-5-5` baseline comparisons.

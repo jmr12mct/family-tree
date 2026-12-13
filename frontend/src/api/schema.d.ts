@@ -459,6 +459,12 @@ export interface components {
              * @enum {string}
              */
             unionStatus: "active" | "divorced" | "widowed" | "unknown";
+            /**
+             * Uniontype
+             * @default unknown
+             * @enum {string}
+             */
+            unionType: "marriage" | "partnership" | "unknown";
         };
         /** ExtractedPerson */
         ExtractedPerson: {
@@ -928,6 +934,13 @@ export interface components {
             /** Wouldpruneunionids */
             wouldPruneUnionIds?: string[];
         };
+        /** PersonInlineOverride */
+        PersonInlineOverride: {
+            /** Gender */
+            gender?: ("male" | "female" | "non_binary" | "unknown") | null;
+            /** Isliving */
+            isLiving?: ("living" | "deceased" | "unknown") | null;
+        };
         /** PersonUpdate */
         PersonUpdate: {
             /** Aliases */
@@ -1003,6 +1016,8 @@ export interface components {
              * @enum {string}
              */
             gender: "male" | "female" | "non_binary" | "unknown";
+            /** Isliving */
+            isLiving?: boolean | null;
             /** Isplaceholder */
             isPlaceholder: boolean;
             /**
@@ -1020,6 +1035,11 @@ export interface components {
              * @enum {string}
              */
             action: "create" | "update";
+            /**
+             * Birthorderknown
+             * @default false
+             */
+            birthOrderKnown: boolean;
             /** Childids */
             childIds: string[];
             /** Childnames */
@@ -1033,11 +1053,18 @@ export interface components {
              * Format: uuid
              */
             unionId: string;
+            /** Unionkey */
+            unionKey: string;
             /**
              * Unionstatus
              * @enum {string}
              */
             unionStatus: "active" | "divorced" | "widowed" | "unknown";
+            /**
+             * Uniontype
+             * @enum {string}
+             */
+            unionType: "marriage" | "partnership" | "unknown";
         };
         /** QuarantinedClaimItem */
         QuarantinedClaimItem: {
@@ -1137,6 +1164,13 @@ export interface components {
              */
             unionId: string;
         };
+        /** UnionInlineOverride */
+        UnionInlineOverride: {
+            /** Unionstatus */
+            unionStatus?: ("active" | "divorced" | "widowed" | "unknown") | null;
+            /** Uniontype */
+            unionType?: ("marriage" | "partnership" | "unknown") | null;
+        };
         /** UnionUpdate */
         UnionUpdate: {
             /** Birthorderknown */
@@ -1162,11 +1196,19 @@ export interface components {
             entityLinks?: {
                 [key: string]: string;
             };
+            /** Personoverrides */
+            personOverrides?: {
+                [key: string]: components["schemas"]["PersonInlineOverride"];
+            };
             /** Skippedclaimids */
             skippedClaimIds?: string[];
             /** Termchoices */
             termChoices?: {
                 [key: string]: string;
+            };
+            /** Unionoverrides */
+            unionOverrides?: {
+                [key: string]: components["schemas"]["UnionInlineOverride"];
             };
         };
         /** ValidationError */

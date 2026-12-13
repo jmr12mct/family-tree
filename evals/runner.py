@@ -708,7 +708,7 @@ def render_markdown_scorecard(
     stage2_header = (
         "| Model | Compiled | Ambiguity Recall | Initial Conflict Recall | Fuzzy Match Recall | "
         "Overwrite Flag Recall | Quarantined Claim Recall | Quarantine Warning Recall | "
-        "Placeholder Reuse | No-Op Zero Changes |"
+        "Placeholder Reuse | Unmapped Terms | Union & Guard Checks | No-Op Zero Changes |"
     )
     lines.extend(
         [
@@ -716,7 +716,7 @@ def render_markdown_scorecard(
             "## 2. Stage 2 Deterministic Compiler Checks",
             "",
             stage2_header,
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
     )
 
@@ -744,16 +744,54 @@ def render_markdown_scorecard(
             f"{_fmt_pct(s2.placeholderReuseRecall)} "
             f"({s2.placeholderReuseHits}/{s2.placeholderReuseExpected})"
         )
+        ut_s = (
+            f"{_fmt_pct(s2.unmappedTermRecall)} "
+            f"({s2.unmappedTermHits}/{s2.unmappedTermExpected})"
+        )
+        us_s = (
+            f"{_fmt_pct(s2.unionShapePassRate)} "
+            f"({s2.unionShapeChecksPassed}/{s2.unionShapeChecksExpected})"
+        )
         noop_s = f"{_fmt_pct(s2.noopPassRate)} ({s2.noopPassedCount}/{s2.noopCases})"
         lines.append(
             f"| `{sc.modelLabel}` | {s2.compiledCount}/{s2.totalValidExtractions} | "
-            f"{amb_s} | {ic_s} | {fm_s} | {fo_s} | {qc_s} | {qw_s} | {pr_s} | {noop_s} |"
+            f"{amb_s} | {ic_s} | {fm_s} | {fo_s} | {qc_s} | {qw_s} | {pr_s} | {ut_s} | {us_s} | "
+            f"{noop_s} |"
+        )
+
+    attr_header = (
+        "| Model | Gender | Living/Deceased | 1B Place Routing | Dates | Aliases | "
+        "Union Type/Status | Birth Order |"
+    )
+    lines.extend(
+        [
+            "",
+            "## 3. Attribute & Metadata Accuracy (Non-Gating M2.1 Diagnostics)",
+            "",
+            attr_header,
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for sc in scorecards:
+        a = sc.attributes
+        g_s = f"{_fmt_pct(a.genderAccuracy)} ({a.genderCorrect}/{a.genderExpected})"
+        lv_s = f"{_fmt_pct(a.isLivingAccuracy)} ({a.isLivingCorrect}/{a.isLivingExpected})"
+        pl_s = (
+            f"{_fmt_pct(a.placeRoutingAccuracy)} "
+            f"({a.placeRoutingCorrect}/{a.placeRoutingExpected})"
+        )
+        dt_s = f"{_fmt_pct(a.dateAccuracy)} ({a.datesCorrect}/{a.datesExpected})"
+        al_s = f"{_fmt_pct(a.aliasRecall)} ({a.aliasesHits}/{a.aliasesExpected})"
+        um_s = f"{_fmt_pct(a.unionMetaAccuracy)} ({a.unionMetaCorrect}/{a.unionMetaExpected})"
+        bo_s = f"{_fmt_pct(a.birthOrderAccuracy)} ({a.birthOrderCorrect}/{a.birthOrderExpected})"
+        lines.append(
+            f"| `{sc.modelLabel}` | {g_s} | {lv_s} | {pl_s} | {dt_s} | {al_s} | {um_s} | {bo_s} |"
         )
 
     lines.extend(
         [
             "",
-            "## 3. Per-Slice Breakdown (Claim F1 / Entity F1 / Hallucinations)",
+            "## 4. Per-Slice Breakdown (Claim F1 / Entity F1 / Hallucinations)",
             "",
         ]
     )
@@ -772,7 +810,7 @@ def render_markdown_scorecard(
         lines.append("| " + " | ".join(row) + " |")
 
     if extra_notes:
-        lines.extend(["", "## 4. Benchmark Notes & Model Selection", ""])
+        lines.extend(["", "## 5. Benchmark Notes & Model Selection", ""])
         for note in extra_notes:
             lines.append(f"- {note}")
 
@@ -829,6 +867,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional path to write JSON scorecard output.",
     )
     parser.add_argument(
+        "--title",
+        default="Milestone 2 Deterministic Evaluation Scorecard",
+        help="Markdown scorecard H1 title.",
+    )
+    parser.add_argument(
         "--hardware-note",
         default=None,
         help="Optional hardware/runtime description included in Markdown report.",
@@ -880,6 +923,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     merged_cards.append(DatasetScorecard.model_validate(raw_items))
             markdown = render_markdown_scorecard(
                 merged_cards,
+                title=args.title,
                 hardware_note=args.hardware_note,
                 extra_notes=args.extra_note,
             )
@@ -995,6 +1039,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     markdown = render_markdown_scorecard(
         scorecards,
+        title=args.title,
         hardware_note=args.hardware_note,
         extra_notes=args.extra_note,
     )

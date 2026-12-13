@@ -29,12 +29,15 @@ Incorporating locked owner decisions (`1B`, `2A`, `3A`, `4A`, `5A`):
 - **Stateless Diff Preview Inline Controls (`2A`) & Stable `unionKey` (#27, #29, #30):**
   - Add deterministic `unionKey` and `birthOrderKnown` to `ProposedUnionSummary`, `isLiving` to `ProposedPersonSummary`, and `personOverrides` (by `tempId`) + `unionOverrides` (by `unionKey`) to `UserResolutions`.
   - Render non-blocking inline `Gender` and `Living / Deceased / Unknown` selects on proposed people, and inline `Type` / `Status` selects + 1-click **`Set Married · Active`** shortcut on proposed unions in `DiffPreviewPanel.tsx` via stateless `/api/ingestion/recompile` (zero extra LLM calls).
-- **Eval Re-Verification (#29):**
-  - Tune/verify updated Stage 1 prompt on `evals/datasets/dev.json`, re-run locked `evals/datasets/test.json` with local `gemma4:e4b`, confirm all PRD §9 gates pass (`100%` valid JSON, `>= 0.75` EN F1, `>= 0.65` Tanglish F1, `<= 5%` hallucinations, `0` no-op hallucinations), and update `evals/reports/m2_test_scorecard.md`.
+- **Eval Suite v2 Upgrade, Tamil Genealogy Expansion & M2.1 Scorecard (#29, #32):**
+  - Expand `evals/datasets/dev.json` (`18 -> 24`, 12 EN / 12 TA) and `evals/datasets/test.json` (`28 -> 38`, 19 EN / 19 TA) with Tamil genealogy audit scenarios (`1B` residence vs. *ooru*, spouse-side in-laws, unmapped multi-affinals, ambiguous English kinship terms, cross-cousin and uncle–niece unions, historical two-wife unions, multi-letter patronymic initials, birth-ordered children, and parent-gender quarantine), align legacy cases with `1B` and `3A`, and sync `evals/fixtures/recorded_stage1_responses.json`.
+  - Upgrade `evals/scorer.py` and `evals/runner.py` with non-gating Section 3 Attribute & Metadata Accuracy diagnostics (`gender`, `isLiving`, `1B` place routing, `dates`, `aliases`, `unionMeta`, `birthOrder`) and Section 2 Stage 2 unmapped-term / union-shape / zero-guard checks while keeping PRD §9 release gates unchanged.
+  - Tune/verify the compact Stage 1 prompt on `dev.json` (`24` cases), run locked `evals/datasets/test.json` (`38` cases) with local `gemma4:e4b` (and optional offline synthetic-only `gemini-4-hydrogen` and `claude-sonnet-5-5` baselines via `--merge-json`), confirm all PRD §9 gates pass (`100%` valid JSON, `>= 0.75` EN F1, `>= 0.65` Tanglish F1, `<= 5%` hallucinations, `0` no-op hallucinations), and write a fresh versioned `evals/reports/m2_1_test_scorecard.md` while keeping historical `evals/reports/m2_test_scorecard.md` immutable.
 
 ## Out of Scope / Deferred
 
 - **Wave 2 Spouse-Side Dogfooding:** Any newly discovered defects from future spouse-side or inter-generational collateral testing (e.g., mother as father's sister's daughter) will be captured separately in Wave 2 after Wave 1 is verified.
+- **`maami` Regional Spouse-Side Lexicon Extension:** Kept unchanged (`mothers_brothers_wife`, `fathers_sister`) for Wave 1; any regional spouse-side extension is deferred to Wave 2 pending owner confirmation.
 - **Dedicated `currentLocation` Schema Field (v3):** Keeping `schemaVersion=1` by storing current residence in `notes` (`1B`).
 - **Open-ended chat UI, cloud LLM live runtime, or `qwen3.5:9b`.**
 
@@ -42,5 +45,5 @@ Incorporating locked owner decisions (`1B`, `2A`, `3A`, `4A`, `5A`):
 
 - **Backend:** `backend/src/familytree/kinship/tamil_pack.py`, `backend/src/familytree/ingestion/{schemas.py,compiler.py}`, `backend/openapi.json`, and tests.
 - **Frontend:** `frontend/src/api/{schema.d.ts,client.ts}`, `frontend/src/components/ingestion/{NoteImportModal.tsx,DiffPreviewPanel.tsx}`, `frontend/src/state/useWorkspace.ts`, `frontend/src/App.css`, and Vitest specs.
-- **Evals:** `evals/datasets/{dev,test}.json`, `evals/fixtures/recorded_stage1_responses.json`, and `evals/reports/m2_test_scorecard.md`.
-- **Tracking:** GitHub Milestone #3 (`Milestone 2.1`), Issues `#26`, `#27`, `#28`, `#29`, `#30` on GitHub Project #1.
+- **Evals:** `evals/scorer.py`, `evals/runner.py`, `evals/tests/test_eval_pipeline.py`, `evals/datasets/{dev,test}.json`, `evals/fixtures/recorded_stage1_responses.json`, and `evals/reports/m2_1_test_scorecard.md` (preserving immutable `evals/reports/m2_test_scorecard.md`).
+- **Tracking:** GitHub Milestone #3 (`Milestone 2.1`), Issues `#26`, `#27`, `#28`, `#29`, `#30`, `#32` on GitHub Project #1.
