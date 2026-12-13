@@ -456,3 +456,15 @@ def test_reverse_lexicon_and_hint_lookup() -> None:
         "fathers_elder_brothers_wife",
         "fathers_younger_brothers_wife",
     ]
+    assert [c.patternKey for c in lookup_relation_term("paternal grandfather")] == [
+        "paternal_grandfather"
+    ]
+    assert [c.patternKey for c in lookup_relation_term("maternal grandfather")] == [
+        "maternal_grandfather"
+    ]
+    assert [c.patternKey for c in lookup_relation_term("paternal grandmother")] == [
+        "paternal_grandmother"
+    ]
+    assert [c.patternKey for c in lookup_relation_term("maternal grandmother")] == [
+        "maternal_grandmother"
+    ]

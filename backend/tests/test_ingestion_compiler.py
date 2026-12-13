@@ -13,7 +13,9 @@ from familytree.ingestion import (
     ExtractedPerson,
     IngestionExtractRequest,
     IngestionStatusResponse,
+    PersonInlineOverride,
     Stage1Extraction,
+    UnionInlineOverride,
     UserResolutions,
     build_stage1_prompts,
     compile_for_apply,
@@ -766,3 +768,337 @@ def test_compiler_sidehint_fallback_for_affinal_terms_and_missing_anchor_rollbac
     assert "Revathi" in names
     # Unclaimed standalone non-placeholder p2 also materializes cleanly
     assert "OldChild" in names
+
+
+def test_compiler_coalesces_same_couple_unions_and_preserves_birth_order() -> None:
+    anchor = Person(id=uuid4(), displayName="Uday", gender="male")
+    base_graph = FamilyGraph(schemaVersion=1, people=[anchor], unions=[])
+
+    # Finding #5 repro: D (younger son) claims arrive BEFORE M (eldest daughter),
+    # plus spouse_of(B, A) with unionType="marriage" (from "wife") -> must collapse into 1 union
+    # {A, B} -> [M, D] with birthOrderKnown=True.
+    extraction = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Aravind", gender="male"),
+            ExtractedPerson(tempId="p2", displayName="Bhavani", gender="female"),
+            ExtractedPerson(tempId="p3", displayName="Malar", gender="female"),
+            ExtractedPerson(tempId="p4", displayName="Deepan", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="anna",
+                seniorityHint="elder",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="marriage",
+            ),
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p1",
+                objectRef="p4",
+                claimKind="direct",
+                directRelation="parent_of",
+                seniorityHint="younger",
+            ),
+            ExtractedClaim(
+                claimId="c4",
+                subjectRef="p2",
+                objectRef="p4",
+                claimKind="direct",
+                directRelation="parent_of",
+                seniorityHint="younger",
+            ),
+            ExtractedClaim(
+                claimId="c5",
+                subjectRef="p1",
+                objectRef="p3",
+                claimKind="direct",
+                directRelation="parent_of",
+                birthOrderIndex=1,
+                seniorityHint="elder",
+            ),
+            ExtractedClaim(
+                claimId="c6",
+                subjectRef="p2",
+                objectRef="p3",
+                claimKind="direct",
+                directRelation="parent_of",
+                birthOrderIndex=1,
+                seniorityHint="elder",
+            ),
+        ],
+    )
+    prop = compile_ingestion_proposal(
+        base_graph,
+        extraction,
+        UserResolutions(anchorPersonId=anchor.id),
+    )
+    validate_graph(prop.proposedGraph)
+
+    by_name = {p.displayName: p for p in prop.proposedGraph.people}
+    a_id, b_id = by_name["Aravind"].id, by_name["Bhavani"].id
+    m_id, d_id = by_name["Malar"].id, by_name["Deepan"].id
+    couple_unions = [
+        u for u in prop.proposedGraph.unions if set(u.partnerIds) == {a_id, b_id}
+    ]
+    assert len(couple_unions) == 1
+    assert couple_unions[0].unionType == "marriage"
+    assert couple_unions[0].birthOrderKnown is True
+    assert couple_unions[0].childIds == [m_id, d_id]
+
+    diff_couple_unions = [
+        u for u in prop.diff.unions if set(u.partnerIds) == {a_id, b_id}
+    ]
+    assert len(diff_couple_unions) == 1
+    assert diff_couple_unions[0].unionType == "marriage"
+    assert diff_couple_unions[0].birthOrderKnown is True
+    assert diff_couple_unions[0].unionKey == "new:tmp:p1+tmp:p2"
+
+    # Incremental DB union reuse: existing {A, B} -> [M], adding D reuses existing union ID
+    existing_u = Union(
+        id=uuid4(),
+        partnerIds=[a_id, b_id],
+        childIds=[m_id],
+        unionType="marriage",
+        unionStatus="active",
+    )
+    inc_graph = FamilyGraph(
+        schemaVersion=1,
+        people=[by_name["Aravind"], by_name["Bhavani"], by_name["Malar"]],
+        unions=[existing_u],
+    )
+    inc_ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="pa", displayName="Aravind", gender="male"),
+            ExtractedPerson(tempId="pb", displayName="Bhavani", gender="female"),
+            ExtractedPerson(tempId="pd", displayName="Deepan", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="pa",
+                objectRef="pd",
+                claimKind="direct",
+                directRelation="parent_of",
+                seniorityHint="younger",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="pb",
+                objectRef="pd",
+                claimKind="direct",
+                directRelation="parent_of",
+                seniorityHint="younger",
+            ),
+        ],
+    )
+    inc_prop = compile_ingestion_proposal(
+        inc_graph,
+        inc_ext,
+        UserResolutions(entityLinks={"pa": a_id, "pb": b_id}),
+    )
+    inc_couple = [
+        u for u in inc_prop.proposedGraph.unions if set(u.partnerIds) == {a_id, b_id}
+    ]
+    assert len(inc_couple) == 1
+    assert inc_couple[0].id == existing_u.id
+    assert len(inc_couple[0].childIds) == 2
+
+    # Divorced + active remarriage for the same couple stays 2 distinct unions
+    remarriage_ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Elena", gender="female"),
+            ExtractedPerson(tempId="p2", displayName="Frank", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="p2",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="marriage",
+                unionStatus="divorced",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p1",
+                objectRef="p2",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="marriage",
+                unionStatus="active",
+            ),
+        ],
+    )
+    remarriage_prop = compile_ingestion_proposal(
+        FamilyGraph(schemaVersion=1, people=[], unions=[]),
+        remarriage_ext,
+    )
+    assert len(remarriage_prop.proposedGraph.unions) == 2
+    assert {u.unionKey for u in remarriage_prop.diff.unions} == {
+        "new:tmp:p1+tmp:p2:1",
+        "new:tmp:p1+tmp:p2:2",
+    }
+
+    # Single-parent union must NOT merge into a 2-partner union
+    single_ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Aravind", gender="male"),
+            ExtractedPerson(tempId="p2", displayName="Bhavani", gender="female"),
+            ExtractedPerson(tempId="p3", displayName="Malar", gender="female"),
+            ExtractedPerson(tempId="p4", displayName="HalfChild", gender="female"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="p3",
+                claimKind="direct",
+                directRelation="parent_of",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p3",
+                claimKind="direct",
+                directRelation="parent_of",
+            ),
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p1",
+                objectRef="p4",
+                claimKind="direct",
+                directRelation="parent_of",
+            ),
+        ],
+    )
+    single_prop = compile_ingestion_proposal(
+        FamilyGraph(schemaVersion=1, people=[], unions=[]),
+        single_ext,
+    )
+    assert len(single_prop.proposedGraph.unions) == 2
+
+
+def test_compiler_appa_amma_overrides_unionkey_stability_and_parent_gender_quarantine() -> None:
+    anchor = Person(id=uuid4(), displayName="Kavin", gender="male")
+    unk_father = Person(
+        id=uuid4(), displayName="Unknown Father", isPlaceholder=True, gender="male"
+    )
+    anchor_union = Union(id=uuid4(), partnerIds=[unk_father.id], childIds=[anchor.id])
+    graph = FamilyGraph(schemaVersion=1, people=[anchor, unk_father], unions=[anchor_union])
+
+    # "appa"/"amma" kinship_term fallback + periyappa's wife unionType="marriage"
+    ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Sundar", gender="unknown"),
+            ExtractedPerson(tempId="p2", displayName="Revathi", gender="unknown"),
+            ExtractedPerson(tempId="p3", displayName="Malathi", gender="unknown"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="appa",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="amma",
+            ),
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p3",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="periyappa's wife",
+            ),
+        ],
+    )
+    resolutions_step1 = UserResolutions(
+        anchorPersonId=anchor.id,
+        termChoices={"c3_b": "fathers_elder_brother"},
+    )
+    prop1 = compile_ingestion_proposal(graph, ext, resolutions_step1)
+    validate_graph(prop1.proposedGraph)
+
+    sundar = next(p for p in prop1.proposedGraph.people if p.displayName == "Sundar")
+    revathi = next(p for p in prop1.proposedGraph.people if p.displayName == "Revathi")
+    assert sundar.gender == "male"
+    assert revathi.gender == "female"
+    assert prop1.diff.reusedPlaceholderCount == 1
+
+    # Possessive wife chain produced unionType="marriage"
+    malathi = next(p for p in prop1.proposedGraph.people if p.displayName == "Malathi")
+    malathi_union = next(u for u in prop1.proposedGraph.unions if malathi.id in u.partnerIds)
+    assert malathi_union.unionType == "marriage"
+
+    # Deterministic unionKey matches across recompile + apply with inline overrides
+    parent_summary = next(
+        u for u in prop1.diff.unions if set(u.partnerIds) == {unk_father.id, revathi.id}
+    )
+    assert parent_summary.unionKey == f"existing:{anchor_union.id}"
+
+    resolutions_step2 = UserResolutions(
+        anchorPersonId=anchor.id,
+        termChoices={"c3_b": "fathers_elder_brother"},
+        personOverrides={
+            "p1": PersonInlineOverride(isLiving="living"),
+            "p2": PersonInlineOverride(gender="non_binary", isLiving="deceased"),
+        },
+        unionOverrides={
+            parent_summary.unionKey: UnionInlineOverride(
+                unionType="marriage", unionStatus="active"
+            )
+        },
+    )
+    prop2, mutation = compile_for_apply(graph, ext, resolutions_step2, base_snapshot_id=4)
+    validate_graph(mutation.graph)
+    s2 = next(p for p in mutation.graph.people if p.displayName == "Sundar")
+    r2 = next(p for p in mutation.graph.people if p.displayName == "Revathi")
+    assert s2.isLiving is True
+    assert r2.gender == "non_binary"
+    assert r2.isLiving is False
+    assert any(p.tempId == "p2" and p.isLiving is False for p in prop2.diff.people)
+
+    # Actionable quarantine when 2 non-placeholder parents have gender="unknown"
+    father_unk = Person(id=uuid4(), displayName="Dad", gender="unknown")
+    mother_fem = Person(id=uuid4(), displayName="Mom", gender="female")
+    two_unk_graph = FamilyGraph(
+        schemaVersion=1,
+        people=[anchor, father_unk, mother_fem],
+        unions=[Union(id=uuid4(), partnerIds=[father_unk.id, mother_fem.id], childIds=[anchor.id])],
+    )
+    gp_ext = Stage1Extraction(
+        people=[ExtractedPerson(tempId="p1", displayName="Thatha", gender="male")],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="paternal grandfather",
+            )
+        ],
+    )
+    gp_prop = compile_ingestion_proposal(
+        two_unk_graph,
+        gp_ext,
+        UserResolutions(anchorPersonId=anchor.id),
+    )
+    assert len(gp_prop.quarantinedClaims) == 1
+    assert gp_prop.quarantinedClaims[0].reasonCode == "ERR_VALIDATION_FAILED"
+    assert "gender is unknown" in gp_prop.quarantinedClaims[0].reason

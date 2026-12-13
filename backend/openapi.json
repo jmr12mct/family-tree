@@ -397,6 +397,16 @@
             ],
             "title": "Unionstatus",
             "type": "string"
+          },
+          "unionType": {
+            "default": "unknown",
+            "enum": [
+              "marriage",
+              "partnership",
+              "unknown"
+            ],
+            "title": "Uniontype",
+            "type": "string"
           }
         },
         "required": [
@@ -1797,6 +1807,46 @@
         "title": "PersonDeleteImpactResponse",
         "type": "object"
       },
+      "PersonInlineOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "gender": {
+            "anyOf": [
+              {
+                "enum": [
+                  "male",
+                  "female",
+                  "non_binary",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gender"
+          },
+          "isLiving": {
+            "anyOf": [
+              {
+                "enum": [
+                  "living",
+                  "deceased",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isliving"
+          }
+        },
+        "title": "PersonInlineOverride",
+        "type": "object"
+      },
       "PersonUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -2091,6 +2141,17 @@
             "title": "Gender",
             "type": "string"
           },
+          "isLiving": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isliving"
+          },
           "isPlaceholder": {
             "title": "Isplaceholder",
             "type": "boolean"
@@ -2133,6 +2194,11 @@
             "title": "Action",
             "type": "string"
           },
+          "birthOrderKnown": {
+            "default": false,
+            "title": "Birthorderknown",
+            "type": "boolean"
+          },
           "childIds": {
             "items": {
               "format": "uuid",
@@ -2168,6 +2234,10 @@
             "title": "Unionid",
             "type": "string"
           },
+          "unionKey": {
+            "title": "Unionkey",
+            "type": "string"
+          },
           "unionStatus": {
             "enum": [
               "active",
@@ -2177,14 +2247,25 @@
             ],
             "title": "Unionstatus",
             "type": "string"
+          },
+          "unionType": {
+            "enum": [
+              "marriage",
+              "partnership",
+              "unknown"
+            ],
+            "title": "Uniontype",
+            "type": "string"
           }
         },
         "required": [
           "unionId",
+          "unionKey",
           "partnerIds",
           "partnerNames",
           "childIds",
           "childNames",
+          "unionType",
           "unionStatus",
           "action"
         ],
@@ -2472,6 +2553,46 @@
         "title": "UnionDeleteImpactResponse",
         "type": "object"
       },
+      "UnionInlineOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "unionStatus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "divorced",
+                  "widowed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unionstatus"
+          },
+          "unionType": {
+            "anyOf": [
+              {
+                "enum": [
+                  "marriage",
+                  "partnership",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uniontype"
+          }
+        },
+        "title": "UnionInlineOverride",
+        "type": "object"
+      },
       "UnionUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -2608,6 +2729,13 @@
             "title": "Entitylinks",
             "type": "object"
           },
+          "personOverrides": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PersonInlineOverride"
+            },
+            "title": "Personoverrides",
+            "type": "object"
+          },
           "skippedClaimIds": {
             "items": {
               "type": "string"
@@ -2620,6 +2748,13 @@
               "type": "string"
             },
             "title": "Termchoices",
+            "type": "object"
+          },
+          "unionOverrides": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/UnionInlineOverride"
+            },
+            "title": "Unionoverrides",
             "type": "object"
           }
         },

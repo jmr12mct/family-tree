@@ -6,7 +6,9 @@ import {
   type IngestionApplyRequest,
   type IngestionStatusResponse,
   type Person,
+  type PersonInlineOverride,
   type ProposalResponse,
+  type UnionInlineOverride,
   type UserResolutions,
 } from "../../api/client";
 import { formatApiErrorMessage } from "../../state/workspaceHelpers";
@@ -38,6 +40,8 @@ function emptyResolutions(anchorPersonId: string | null = null): UserResolutions
     termChoices: {},
     entityLinks: {},
     skippedClaimIds: [],
+    personOverrides: {},
+    unionOverrides: {},
   };
 }
 
@@ -355,6 +359,48 @@ export function NoteImportModal({
     });
   };
 
+  const handleChangePersonOverride = (
+    tempId: string,
+    patch: PersonInlineOverride,
+  ) => {
+    const nextPersonOverrides = { ...(resolutions.personOverrides ?? {}) };
+    const merged: PersonInlineOverride = {
+      ...(nextPersonOverrides[tempId] ?? {}),
+      ...patch,
+    };
+    if (merged.gender == null && merged.isLiving == null) {
+      delete nextPersonOverrides[tempId];
+    } else {
+      nextPersonOverrides[tempId] = merged;
+    }
+
+    void runRecompile({
+      ...resolutions,
+      personOverrides: nextPersonOverrides,
+    });
+  };
+
+  const handleChangeUnionOverride = (
+    unionKey: string,
+    patch: UnionInlineOverride,
+  ) => {
+    const nextUnionOverrides = { ...(resolutions.unionOverrides ?? {}) };
+    const merged: UnionInlineOverride = {
+      ...(nextUnionOverrides[unionKey] ?? {}),
+      ...patch,
+    };
+    if (merged.unionType == null && merged.unionStatus == null) {
+      delete nextUnionOverrides[unionKey];
+    } else {
+      nextUnionOverrides[unionKey] = merged;
+    }
+
+    void runRecompile({
+      ...resolutions,
+      unionOverrides: nextUnionOverrides,
+    });
+  };
+
   const handleApproveAll = async () => {
     if (
       !proposal ||
@@ -551,6 +597,8 @@ export function NoteImportModal({
             isApplying={isApplying}
             onSelectAmbiguity={handleSelectAmbiguity}
             onChangeEntityLink={handleChangeEntityLink}
+            onChangePersonOverride={handleChangePersonOverride}
+            onChangeUnionOverride={handleChangeUnionOverride}
             onApproveAll={() => void handleApproveAll()}
             onRejectAll={() => void handleRejectAll()}
           />

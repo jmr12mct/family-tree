@@ -1340,6 +1340,14 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
           modeRef.current === "personal"
         ) {
           reconcileSelectionWithGraph(response.graph);
+          const importedAnchorId = payload.resolutions?.anchorPersonId ?? null;
+          if (
+            anchorPersonIdRef.current === null &&
+            importedAnchorId !== null &&
+            findPersonInGraph(response.graph, importedAnchorId)
+          ) {
+            setAnchorPerson(importedAnchorId);
+          }
           closeAllModals();
           setNoticeMessage(
             "Imported relatives from notes into your Personal Tree. You can revert with 1-click Undo.",
@@ -1361,6 +1369,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       client,
       applyPersonalResponse,
       reconcileSelectionWithGraph,
+      setAnchorPerson,
       closeAllModals,
     ],
   );

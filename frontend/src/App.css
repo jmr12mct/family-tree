@@ -1185,6 +1185,71 @@ button.ft-danger-button:hover:not(:disabled) {
   gap: 0.75rem;
 }
 
+.ft-diff-person-row,
+.ft-diff-union-row {
+  padding: 0.5rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  background: #ffffff;
+  list-style: none;
+  margin-left: -1.125rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.ft-diff-row-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3125rem;
+}
+
+.ft-inline-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ft-inline-control-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: #475569;
+  font-weight: 600;
+}
+
+.ft-inline-control-label select {
+  padding: 0.1875rem 0.375rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.25rem;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 0.75rem;
+}
+
+.ft-quick-action-btn {
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid #1d4ed8;
+  border-radius: 0.25rem;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ft-quick-action-btn:hover:not(:disabled) {
+  background: #dbeafe;
+}
+
+.ft-quick-action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 @media (max-width: 900px) {
   .ft-app-shell {
     height: auto;

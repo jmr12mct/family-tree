@@ -28,6 +28,7 @@ from familytree.ingestion.schemas import (
     ExtractedClaim,
     ExtractedPerson,
     ProposalResponse,
+    ProposedPersonSummary,
     Stage1Extraction,
     UserResolutions,
 )
@@ -140,6 +141,11 @@ class ExpectedStage2Checks(BaseModel):
     expectQuarantinedClaimCount: int = Field(default=0, ge=0)
     expectQuarantineWarningCount: int = Field(default=0, ge=0)
     expectPlaceholderReuseCount: int = Field(default=0, ge=0)
+    expectUnmappedTermCount: int = Field(default=0, ge=0)
+    expectNewUnionsCount: int | None = Field(default=None, ge=0)
+    expectOrderedUnionChildNames: list[list[str]] = Field(default_factory=list)
+    expectZeroFuzzyMatches: bool = False
+    expectZeroInitialConflicts: bool = False
     expectZeroProposedChanges: bool = False
 
 
@@ -225,8 +231,57 @@ class Stage2CaseScore(BaseModel):
     quarantineWarningHits: int = 0
     placeholderReuseExpected: int = 0
     placeholderReuseHits: int = 0
+    unmappedTermExpected: int = 0
+    unmappedTermHits: int = 0
+    unionShapeChecksExpected: int = 0
+    unionShapeChecksPassed: int = 0
     noopChecked: bool = False
     noopPassed: bool = True
+
+
+class AttributeCaseMetrics(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    genderExpected: int = 0
+    genderCorrect: int = 0
+    isLivingExpected: int = 0
+    isLivingCorrect: int = 0
+    placeRoutingExpected: int = 0
+    placeRoutingCorrect: int = 0
+    datesExpected: int = 0
+    datesCorrect: int = 0
+    aliasesExpected: int = 0
+    aliasesHits: int = 0
+    unionMetaExpected: int = 0
+    unionMetaCorrect: int = 0
+    birthOrderExpected: int = 0
+    birthOrderCorrect: int = 0
+
+
+class AttributeAggregateMetrics(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    genderExpected: int = 0
+    genderCorrect: int = 0
+    genderAccuracy: float | None = None
+    isLivingExpected: int = 0
+    isLivingCorrect: int = 0
+    isLivingAccuracy: float | None = None
+    placeRoutingExpected: int = 0
+    placeRoutingCorrect: int = 0
+    placeRoutingAccuracy: float | None = None
+    datesExpected: int = 0
+    datesCorrect: int = 0
+    dateAccuracy: float | None = None
+    aliasesExpected: int = 0
+    aliasesHits: int = 0
+    aliasRecall: float | None = None
+    unionMetaExpected: int = 0
+    unionMetaCorrect: int = 0
+    unionMetaAccuracy: float | None = None
+    birthOrderExpected: int = 0
+    birthOrderCorrect: int = 0
+    birthOrderAccuracy: float | None = None
 
 
 class CaseScore(BaseModel):
@@ -254,6 +309,7 @@ class CaseScore(BaseModel):
     ungroundedHallucinatedEdges: int
     alignedEntities: dict[str, str] = Field(default_factory=dict)
     stage2: Stage2CaseScore
+    attributes: AttributeCaseMetrics = Field(default_factory=AttributeCaseMetrics)
 
 
 class BucketMetrics(BaseModel):
@@ -306,6 +362,12 @@ class Stage2AggregateMetrics(BaseModel):
     placeholderReuseExpected: int
     placeholderReuseHits: int
     placeholderReuseRecall: float | None = None
+    unmappedTermExpected: int = 0
+    unmappedTermHits: int = 0
+    unmappedTermRecall: float | None = None
+    unionShapeChecksExpected: int = 0
+    unionShapeChecksPassed: int = 0
+    unionShapePassRate: float | None = None
     noopCases: int
     noopPassedCount: int
     noopPassRate: float | None = None
@@ -333,6 +395,7 @@ class DatasetScorecard(BaseModel):
     byLanguage: dict[EvalLanguage, BucketMetrics]
     bySlice: dict[EvalSlice, BucketMetrics]
     stage2: Stage2AggregateMetrics
+    attributes: AttributeAggregateMetrics = Field(default_factory=AttributeAggregateMetrics)
     gates: GateEvaluation
     retryRate: float
     medianLatencyMs: float | None = None
@@ -740,14 +803,27 @@ def _build_stage2_resolutions(
     )
 
 
+def _count_expected_union_shape_checks(checks: ExpectedStage2Checks) -> int:
+    count = 0
+    if checks.expectNewUnionsCount is not None:
+        count += 1
+    count += len(checks.expectOrderedUnionChildNames)
+    if checks.expectZeroFuzzyMatches:
+        count += 1
+    if checks.expectZeroInitialConflicts:
+        count += 1
+    return count
+
+
 def _score_stage2(
     case: EvalCase,
     extraction: Stage1Extraction,
     pred_to_exp: dict[str, str],
-) -> Stage2CaseScore:
+) -> tuple[Stage2CaseScore, ProposalResponse | None]:
     checks = case.expectedStage2
     base_graph = case.existingGraph or FamilyGraph(schemaVersion=1, people=[], unions=[])
     resolutions = _build_stage2_resolutions(case, pred_to_exp)
+    union_shape_expected = _count_expected_union_shape_checks(checks)
 
     try:
         proposal: ProposalResponse = compile_ingestion_proposal(
@@ -757,17 +833,22 @@ def _score_stage2(
             base_snapshot_id=1,
         )
     except Exception:
-        return Stage2CaseScore(
-            compiledSuccessfully=False,
-            ambiguityExpected=len(checks.expectedAmbiguities),
-            initialConflictExpected=checks.expectInitialConflictCount,
-            fuzzyMatchExpected=checks.expectFuzzyMatchCount,
-            fieldOverwriteExpected=len(checks.expectFieldOverwriteFields),
-            quarantinedClaimExpected=checks.expectQuarantinedClaimCount,
-            quarantineWarningExpected=checks.expectQuarantineWarningCount,
-            placeholderReuseExpected=checks.expectPlaceholderReuseCount,
-            noopChecked=checks.expectZeroProposedChanges,
-            noopPassed=not checks.expectZeroProposedChanges,
+        return (
+            Stage2CaseScore(
+                compiledSuccessfully=False,
+                ambiguityExpected=len(checks.expectedAmbiguities),
+                initialConflictExpected=checks.expectInitialConflictCount,
+                fuzzyMatchExpected=checks.expectFuzzyMatchCount,
+                fieldOverwriteExpected=len(checks.expectFieldOverwriteFields),
+                quarantinedClaimExpected=checks.expectQuarantinedClaimCount,
+                quarantineWarningExpected=checks.expectQuarantineWarningCount,
+                placeholderReuseExpected=checks.expectPlaceholderReuseCount,
+                unmappedTermExpected=checks.expectUnmappedTermCount,
+                unionShapeChecksExpected=union_shape_expected,
+                noopChecked=checks.expectZeroProposedChanges,
+                noopPassed=not checks.expectZeroProposedChanges,
+            ),
+            None,
         )
 
     # Ambiguity candidate inclusion recall
@@ -817,6 +898,28 @@ def _score_stage2(
         checks.expectPlaceholderReuseCount,
     )
 
+    actual_unmapped = sum(
+        1 for q in proposal.quarantinedClaims if q.warningCode == "WARN_UNMAPPED_KINSHIP_TERM"
+    )
+    unmapped_hits = min(actual_unmapped, checks.expectUnmappedTermCount)
+
+    union_shape_passed = 0
+    if checks.expectNewUnionsCount is not None:
+        if proposal.diff.newUnionsCount == checks.expectNewUnionsCount:
+            union_shape_passed += 1
+    for expected_children in checks.expectOrderedUnionChildNames:
+        norm_expected = [n.strip().casefold() for n in expected_children]
+        if any(
+            u.birthOrderKnown
+            and [n.strip().casefold() for n in u.childNames] == norm_expected
+            for u in proposal.diff.unions
+        ):
+            union_shape_passed += 1
+    if checks.expectZeroFuzzyMatches and len(proposal.fuzzyMatches) == 0:
+        union_shape_passed += 1
+    if checks.expectZeroInitialConflicts and len(proposal.initialConflicts) == 0:
+        union_shape_passed += 1
+
     noop_passed = True
     if checks.expectZeroProposedChanges:
         noop_passed = (
@@ -829,24 +932,201 @@ def _score_stage2(
             and len(proposal.quarantinedClaims) == 0
         )
 
-    return Stage2CaseScore(
-        compiledSuccessfully=True,
-        ambiguityExpected=len(checks.expectedAmbiguities),
-        ambiguityHits=ambiguity_hits,
-        initialConflictExpected=checks.expectInitialConflictCount,
-        initialConflictHits=init_conflict_hits,
-        fuzzyMatchExpected=checks.expectFuzzyMatchCount,
-        fuzzyMatchHits=fuzzy_hits,
-        fieldOverwriteExpected=len(checks.expectFieldOverwriteFields),
-        fieldOverwriteHits=overwrite_hits,
-        quarantinedClaimExpected=checks.expectQuarantinedClaimCount,
-        quarantinedClaimHits=q_claim_hits,
-        quarantineWarningExpected=checks.expectQuarantineWarningCount,
-        quarantineWarningHits=q_warn_hits,
-        placeholderReuseExpected=checks.expectPlaceholderReuseCount,
-        placeholderReuseHits=ph_reuse_hits,
-        noopChecked=checks.expectZeroProposedChanges,
-        noopPassed=noop_passed,
+    return (
+        Stage2CaseScore(
+            compiledSuccessfully=True,
+            ambiguityExpected=len(checks.expectedAmbiguities),
+            ambiguityHits=ambiguity_hits,
+            initialConflictExpected=checks.expectInitialConflictCount,
+            initialConflictHits=init_conflict_hits,
+            fuzzyMatchExpected=checks.expectFuzzyMatchCount,
+            fuzzyMatchHits=fuzzy_hits,
+            fieldOverwriteExpected=len(checks.expectFieldOverwriteFields),
+            fieldOverwriteHits=overwrite_hits,
+            quarantinedClaimExpected=checks.expectQuarantinedClaimCount,
+            quarantinedClaimHits=q_claim_hits,
+            quarantineWarningExpected=checks.expectQuarantineWarningCount,
+            quarantineWarningHits=q_warn_hits,
+            placeholderReuseExpected=checks.expectPlaceholderReuseCount,
+            placeholderReuseHits=ph_reuse_hits,
+            unmappedTermExpected=checks.expectUnmappedTermCount,
+            unmappedTermHits=unmapped_hits,
+            unionShapeChecksExpected=union_shape_expected,
+            unionShapeChecksPassed=union_shape_passed,
+            noopChecked=checks.expectZeroProposedChanges,
+            noopPassed=noop_passed,
+        ),
+        proposal,
+    )
+
+
+def _expected_attribute_denoms(case: EvalCase) -> AttributeCaseMetrics:
+    exp = case.expectedExtraction
+    gender_exp = 0
+    living_exp = 0
+    place_exp = 0
+    dates_exp = 0
+    aliases_exp = 0
+    for ep in exp.people:
+        if ep.isPlaceholderHint:
+            continue
+        gender_exp += 1
+        if ep.isLiving is not None:
+            living_exp += 1
+        if ep.nativePlace is not None or ep.notes is not None:
+            place_exp += 1
+        if ep.birthYear is not None or ep.deathYear is not None or ep.birthCirca:
+            dates_exp += 1
+        aliases_exp += len(ep.aliases)
+
+    union_meta_exp = sum(
+        1 for c in exp.claims if c.claimKind == "direct" and c.directRelation == "spouse_of"
+    )
+    exp_birth_orders = {
+        (c.objectRef, c.birthOrderIndex)
+        for c in exp.claims
+        if c.claimKind == "direct"
+        and c.directRelation == "parent_of"
+        and c.birthOrderIndex is not None
+    }
+    return AttributeCaseMetrics(
+        genderExpected=gender_exp,
+        isLivingExpected=living_exp,
+        placeRoutingExpected=place_exp,
+        datesExpected=dates_exp,
+        aliasesExpected=aliases_exp,
+        unionMetaExpected=union_meta_exp,
+        birthOrderExpected=len(exp_birth_orders),
+    )
+
+
+def _score_attributes(
+    case: EvalCase,
+    pred: Stage1Extraction,
+    pred_to_exp: dict[str, str],
+    pred_ref_map: dict[str, str],
+    proposal: ProposalResponse | None,
+) -> AttributeCaseMetrics:
+    denoms = _expected_attribute_denoms(case)
+    exp = case.expectedExtraction
+    pred_by_id = {p.tempId: p for p in pred.people}
+    exp_by_id = {p.tempId: p for p in exp.people}
+    compiled_by_temp: dict[str, ProposedPersonSummary] = {}
+    if proposal is not None:
+        for pp in proposal.diff.people:
+            if pp.tempId is not None:
+                compiled_by_temp[pp.tempId] = pp
+
+    gender_correct = 0
+    living_correct = 0
+    place_correct = 0
+    dates_correct = 0
+    aliases_hits = 0
+
+    for pred_tid, exp_tid in pred_to_exp.items():
+        exp_p = exp_by_id[exp_tid]
+        if exp_p.isPlaceholderHint:
+            continue
+        pred_p = pred_by_id[pred_tid]
+        compiled_p = compiled_by_temp.get(pred_tid)
+
+        actual_gender = compiled_p.gender if compiled_p is not None else pred_p.gender
+        if actual_gender == exp_p.gender:
+            gender_correct += 1
+
+        if exp_p.isLiving is not None:
+            actual_living = (
+                compiled_p.isLiving
+                if compiled_p is not None and compiled_p.isLiving is not None
+                else pred_p.isLiving
+            )
+            if actual_living == exp_p.isLiving:
+                living_correct += 1
+
+        if exp_p.nativePlace is not None or exp_p.notes is not None:
+            if exp_p.nativePlace is not None:
+                exp_native = exp_p.nativePlace.strip().casefold()
+                native_ok = (
+                    pred_p.nativePlace is not None
+                    and exp_native in pred_p.nativePlace.strip().casefold()
+                )
+            else:
+                native_ok = pred_p.nativePlace is None
+            if exp_p.notes is not None:
+                notes_ok = pred_p.notes is not None and bool(pred_p.notes.strip())
+            else:
+                notes_ok = True
+            if native_ok and notes_ok:
+                place_correct += 1
+
+        if exp_p.birthYear is not None or exp_p.deathYear is not None or exp_p.birthCirca:
+            if (
+                pred_p.birthYear == exp_p.birthYear
+                and pred_p.deathYear == exp_p.deathYear
+                and (not exp_p.birthCirca or pred_p.birthCirca)
+            ):
+                dates_correct += 1
+
+        if exp_p.aliases:
+            pred_aliases = {a.strip().casefold() for a in pred_p.aliases}
+            for alias in exp_p.aliases:
+                if alias.strip().casefold() in pred_aliases:
+                    aliases_hits += 1
+
+    pred_spouses_by_pair: dict[frozenset[str], list[ExtractedClaim]] = {}
+    for c in pred.claims:
+        if c.claimKind != "direct" or c.directRelation != "spouse_of":
+            continue
+        ra = pred_ref_map.get(c.subjectRef, "")
+        rb = pred_ref_map.get(c.objectRef, "")
+        if not ra or not rb or ra.startswith("UNALIGNED:") or rb.startswith("UNALIGNED:"):
+            continue
+        pred_spouses_by_pair.setdefault(frozenset({ra, rb}), []).append(c)
+
+    union_meta_correct = 0
+    for ec in exp.claims:
+        if ec.claimKind != "direct" or ec.directRelation != "spouse_of":
+            continue
+        pair = frozenset({ec.subjectRef, ec.objectRef})
+        candidates = pred_spouses_by_pair.get(pair, [])
+        match_idx = next(
+            (
+                idx
+                for idx, pc in enumerate(candidates)
+                if pc.unionType == ec.unionType and pc.unionStatus == ec.unionStatus
+            ),
+            None,
+        )
+        if match_idx is not None:
+            candidates.pop(match_idx)
+            union_meta_correct += 1
+
+    exp_birth_orders = {
+        (c.objectRef, c.birthOrderIndex)
+        for c in exp.claims
+        if c.claimKind == "direct"
+        and c.directRelation == "parent_of"
+        and c.birthOrderIndex is not None
+    }
+    pred_birth_orders = {
+        (pred_ref_map.get(c.objectRef, ""), c.birthOrderIndex)
+        for c in pred.claims
+        if c.claimKind == "direct"
+        and c.directRelation == "parent_of"
+        and c.birthOrderIndex is not None
+    }
+    birth_order_correct = sum(1 for item in exp_birth_orders if item in pred_birth_orders)
+
+    return denoms.model_copy(
+        update={
+            "genderCorrect": gender_correct,
+            "isLivingCorrect": living_correct,
+            "placeRoutingCorrect": place_correct,
+            "datesCorrect": dates_correct,
+            "aliasesHits": aliases_hits,
+            "unionMetaCorrect": union_meta_correct,
+            "birthOrderCorrect": birth_order_correct,
+        }
     )
 
 
@@ -885,9 +1165,12 @@ def score_case(case: EvalCase, prediction: CasePrediction) -> CaseScore:
                 quarantinedClaimExpected=checks.expectQuarantinedClaimCount,
                 quarantineWarningExpected=checks.expectQuarantineWarningCount,
                 placeholderReuseExpected=checks.expectPlaceholderReuseCount,
+                unmappedTermExpected=checks.expectUnmappedTermCount,
+                unionShapeChecksExpected=_count_expected_union_shape_checks(checks),
                 noopChecked=checks.expectZeroProposedChanges,
                 noopPassed=False,
             ),
+            attributes=_expected_attribute_denoms(case),
         )
 
     pred = prediction.extraction
@@ -953,7 +1236,8 @@ def score_case(case: EvalCase, prediction: CasePrediction) -> CaseScore:
         else:
             hallucinated_edges += 1
 
-    stage2_score = _score_stage2(case, pred, pred_to_exp)
+    stage2_score, proposal = _score_stage2(case, pred, pred_to_exp)
+    attr_score = _score_attributes(case, pred, pred_to_exp, pred_ref_map, proposal)
 
     return CaseScore(
         caseId=case.caseId,
@@ -978,6 +1262,7 @@ def score_case(case: EvalCase, prediction: CasePrediction) -> CaseScore:
         ungroundedHallucinatedEdges=hallucinated_edges,
         alignedEntities=pred_to_exp,
         stage2=stage2_score,
+        attributes=attr_score,
     )
 
 
@@ -1131,6 +1416,10 @@ def score_dataset(
     qw_hits = sum(s.stage2.quarantineWarningHits for s in case_scores)
     pr_exp = sum(s.stage2.placeholderReuseExpected for s in case_scores)
     pr_hits = sum(s.stage2.placeholderReuseHits for s in case_scores)
+    ut_exp = sum(s.stage2.unmappedTermExpected for s in case_scores)
+    ut_hits = sum(s.stage2.unmappedTermHits for s in case_scores)
+    us_exp = sum(s.stage2.unionShapeChecksExpected for s in case_scores)
+    us_passed = sum(s.stage2.unionShapeChecksPassed for s in case_scores)
     noop_cases = sum(1 for s in case_scores if s.stage2.noopChecked)
     noop_passed = sum(1 for s in case_scores if s.stage2.noopChecked and s.stage2.noopPassed)
 
@@ -1158,9 +1447,54 @@ def score_dataset(
         placeholderReuseExpected=pr_exp,
         placeholderReuseHits=pr_hits,
         placeholderReuseRecall=_optional_recall(pr_hits, pr_exp),
+        unmappedTermExpected=ut_exp,
+        unmappedTermHits=ut_hits,
+        unmappedTermRecall=_optional_recall(ut_hits, ut_exp),
+        unionShapeChecksExpected=us_exp,
+        unionShapeChecksPassed=us_passed,
+        unionShapePassRate=_optional_recall(us_passed, us_exp),
         noopCases=noop_cases,
         noopPassedCount=noop_passed,
         noopPassRate=_optional_recall(noop_passed, noop_cases),
+    )
+
+    g_exp = sum(s.attributes.genderExpected for s in case_scores)
+    g_hit = sum(s.attributes.genderCorrect for s in case_scores)
+    lv_exp = sum(s.attributes.isLivingExpected for s in case_scores)
+    lv_hit = sum(s.attributes.isLivingCorrect for s in case_scores)
+    pl_exp = sum(s.attributes.placeRoutingExpected for s in case_scores)
+    pl_hit = sum(s.attributes.placeRoutingCorrect for s in case_scores)
+    dt_exp = sum(s.attributes.datesExpected for s in case_scores)
+    dt_hit = sum(s.attributes.datesCorrect for s in case_scores)
+    al_exp = sum(s.attributes.aliasesExpected for s in case_scores)
+    al_hit = sum(s.attributes.aliasesHits for s in case_scores)
+    um_exp = sum(s.attributes.unionMetaExpected for s in case_scores)
+    um_hit = sum(s.attributes.unionMetaCorrect for s in case_scores)
+    bo_exp = sum(s.attributes.birthOrderExpected for s in case_scores)
+    bo_hit = sum(s.attributes.birthOrderCorrect for s in case_scores)
+
+    attr_agg = AttributeAggregateMetrics(
+        genderExpected=g_exp,
+        genderCorrect=g_hit,
+        genderAccuracy=_optional_recall(g_hit, g_exp),
+        isLivingExpected=lv_exp,
+        isLivingCorrect=lv_hit,
+        isLivingAccuracy=_optional_recall(lv_hit, lv_exp),
+        placeRoutingExpected=pl_exp,
+        placeRoutingCorrect=pl_hit,
+        placeRoutingAccuracy=_optional_recall(pl_hit, pl_exp),
+        datesExpected=dt_exp,
+        datesCorrect=dt_hit,
+        dateAccuracy=_optional_recall(dt_hit, dt_exp),
+        aliasesExpected=al_exp,
+        aliasesHits=al_hit,
+        aliasRecall=_optional_recall(al_hit, al_exp),
+        unionMetaExpected=um_exp,
+        unionMetaCorrect=um_hit,
+        unionMetaAccuracy=_optional_recall(um_hit, um_exp),
+        birthOrderExpected=bo_exp,
+        birthOrderCorrect=bo_hit,
+        birthOrderAccuracy=_optional_recall(bo_hit, bo_exp),
     )
 
     noop_scores = [s for s in case_scores if s.slice == "negative_noop"]
@@ -1206,6 +1540,7 @@ def score_dataset(
         byLanguage=by_language,
         bySlice=by_slice,
         stage2=stage2_agg,
+        attributes=attr_agg,
         gates=gates,
         retryRate=retry_rate,
         medianLatencyMs=_percentile(latencies, 0.50),
