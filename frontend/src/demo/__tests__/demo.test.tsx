@@ -8,6 +8,8 @@ import {
   DemoBanner,
   SIMPLE_DEMO_GRAPH,
   TAMIL_DEMO_GRAPH,
+  getDemoKinshipBetween,
+  getDemoKinshipFrom,
 } from "../index";
 
 const UUID_V4_RE =
@@ -200,5 +202,97 @@ describe("DemoBanner", () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
+  });
+});
+
+describe("Demo kinship lookup helpers", () => {
+  const MURUGAN_ID = "c24e20f7-50fd-4cfc-acd3-2cd6fab23196";
+  const MEENAKSHI_ID = "d9ed4d1c-4e13-43a9-b013-c7b8c8410fd3";
+  const SENTHIL_ID = "1897fbd0-3d34-4903-a3f8-7744328ada71";
+
+  it("returns precomputed anchor labels and dual uncle-niece paths offline with zero fetch calls", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    const enFrom = getDemoKinshipFrom("tamil", MURUGAN_ID, "en-generic");
+    expect(enFrom.egoId).toBe(MURUGAN_ID);
+    expect(enFrom.pack).toBe("en-generic");
+    expect(enFrom.labels?.[MEENAKSHI_ID]?.primaryLabel).toBe("Wife");
+    expect(enFrom.labels?.[SENTHIL_ID]?.primaryLabel).toBe("Cross-Nephew");
+
+    const taFrom = getDemoKinshipFrom("tamil", MURUGAN_ID, "ta-IN");
+    expect(taFrom.labels?.[MEENAKSHI_ID]?.primaryLabel).toBe("Manaivi / மனைவி");
+    expect(taFrom.labels?.[SENTHIL_ID]?.primaryLabel).toBe("Marumagan / மருமகன்");
+
+    const enBetween = getDemoKinshipBetween(
+      "tamil",
+      MEENAKSHI_ID,
+      MURUGAN_ID,
+      "en-generic",
+    );
+    expect(enBetween.primary?.primaryLabel).toBe("Husband");
+    expect(
+      (enBetween.secondary ?? []).some(
+        (path) => path.primaryLabel === "Mother's Brother",
+      ),
+    ).toBe(true);
+
+    const taBetween = getDemoKinshipBetween(
+      "tamil",
+      MEENAKSHI_ID,
+      MURUGAN_ID,
+      "ta-IN",
+    );
+    expect(taBetween.primary?.primaryLabel).toBe("Kanavar / கணவர்");
+    expect(
+      (taBetween.secondary ?? []).some(
+        (path) => path.primaryLabel === "Maama / மாமா",
+      ),
+    ).toBe(true);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("handles same-person and missing-pair edge cases cleanly", () => {
+    const samePerson = getDemoKinshipBetween(
+      "simple",
+      "3cf2eb5e-b258-4b2e-979b-0a8f786b6271",
+      "3cf2eb5e-b258-4b2e-979b-0a8f786b6271",
+      "en-generic",
+    );
+    expect(samePerson).toEqual({
+      egoId: "3cf2eb5e-b258-4b2e-979b-0a8f786b6271",
+      targetId: "3cf2eb5e-b258-4b2e-979b-0a8f786b6271",
+      pack: "en-generic",
+      primary: null,
+      secondary: [],
+      message: "Same person selected.",
+    });
+
+    const missingPair = getDemoKinshipBetween(
+      "simple",
+      "3cf2eb5e-b258-4b2e-979b-0a8f786b6271",
+      "00000000-0000-4000-8000-000000000000",
+      "ta-IN",
+    );
+    expect(missingPair).toEqual({
+      egoId: "3cf2eb5e-b258-4b2e-979b-0a8f786b6271",
+      targetId: "00000000-0000-4000-8000-000000000000",
+      pack: "ta-IN",
+      primary: null,
+      secondary: [],
+      message: "No relationship path within 8 hops.",
+    });
+
+    const missingFrom = getDemoKinshipFrom(
+      "simple",
+      "00000000-0000-4000-8000-000000000000",
+      "en-generic",
+    );
+    expect(missingFrom).toEqual({
+      egoId: "00000000-0000-4000-8000-000000000000",
+      pack: "en-generic",
+      labels: {},
+    });
   });
 });

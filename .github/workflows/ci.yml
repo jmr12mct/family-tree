@@ -45,8 +45,8 @@ jobs:
         working-directory: backend
         run: uv sync
 
-      - name: Run hygiene guard unit tests
-        run: uv run --project backend pytest scripts/tests/test_check_hygiene.py
+      - name: Run hygiene and launcher unit tests
+        run: uv run --project backend pytest scripts/tests/test_check_hygiene.py scripts/tests/test_run_local.py
 
       - name: Run backend ruff check
         working-directory: backend
@@ -94,6 +94,13 @@ jobs:
 
       - name: Verify zero OpenAPI to TypeScript schema drift
         run: git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts
+
+      - name: Regenerate Demo Mode kinship fixture
+        working-directory: backend
+        run: uv run python scripts/export_demo_kinship.py
+
+      - name: Verify zero Demo Mode kinship fixture drift
+        run: git diff --exit-code frontend/src/demo/kinship.json
 
       - name: Run frontend typecheck
         working-directory: frontend

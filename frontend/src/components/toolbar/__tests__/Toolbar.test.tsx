@@ -76,7 +76,7 @@ describe("TopBar", () => {
     expect(onToggleDemoMode).toHaveBeenCalledTimes(1);
   });
 
-  it("renders language pack toggle, Relationship Finder, and Anchor pill in Personal Mode and disables them in Demo Mode", () => {
+  it("renders language pack toggle, Relationship Finder, and Anchor pill in both Personal Mode and Demo Mode while keeping AI Note Import disabled in Demo Mode", () => {
     const onChangeLanguagePack = vi.fn();
     const onOpenRelationshipFinder = vi.fn();
     const onOpenNoteImport = vi.fn();
@@ -160,7 +160,7 @@ describe("TopBar", () => {
     fireEvent.click(finderBtn);
     expect(onOpenRelationshipFinder).toHaveBeenCalledTimes(1);
 
-    // Demo Mode disables toggle + Relationship Finder with offline titles and hides anchor pill
+    // Demo Mode keeps language toggle, Relationship Finder, and Anchor pill enabled while disabling AI Note Import
     rerender(
       <TopBar
         isDemoMode={true}
@@ -181,28 +181,24 @@ describe("TopBar", () => {
       />,
     );
 
-    expect(
-      within(
-        screen.getByRole("group", { name: "Kinship language pack" }),
-      ).getByRole("button", { name: "English" }),
-    ).toBeDisabled();
-    expect(
-      within(
-        screen.getByRole("group", { name: "Kinship language pack" }),
-      ).getByRole("button", { name: "தமிழ் (ta-IN)" }),
-    ).toHaveAttribute(
-      "title",
-      "Available in Personal Mode only (Demo Mode is offline)",
-    );
-    expect(
-      screen.getByRole("button", { name: "Relationship Finder" }),
-    ).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Relationship Finder" }),
-    ).toHaveAttribute(
-      "title",
-      "Relationship Finder is disabled in Demo Mode (read-only offline mode)",
-    );
+    const demoEnBtn = within(
+      screen.getByRole("group", { name: "Kinship language pack" }),
+    ).getByRole("button", { name: "English" });
+    const demoTaBtn = within(
+      screen.getByRole("group", { name: "Kinship language pack" }),
+    ).getByRole("button", { name: "தமிழ் (ta-IN)" });
+    expect(demoEnBtn).toBeEnabled();
+    expect(demoTaBtn).toBeEnabled();
+    fireEvent.click(demoEnBtn);
+    expect(onChangeLanguagePack).toHaveBeenCalledWith("en-generic");
+
+    const demoFinderBtn = screen.getByRole("button", {
+      name: "Relationship Finder",
+    });
+    expect(demoFinderBtn).toBeEnabled();
+    fireEvent.click(demoFinderBtn);
+    expect(onOpenRelationshipFinder).toHaveBeenCalledTimes(2);
+
     const demoNoteImportBtn = screen.getByRole("button", {
       name: "Import from Notes (AI)",
     });
@@ -211,7 +207,11 @@ describe("TopBar", () => {
       "title",
       "AI Note Import is disabled in Demo Mode (read-only offline mode)",
     );
-    expect(screen.queryByTestId("topbar-anchor-pill")).not.toBeInTheDocument();
+
+    const anchorPill = screen.getByTestId("topbar-anchor-pill");
+    expect(anchorPill).toHaveTextContent("Anchor: K. Murugan");
+    fireEvent.click(within(anchorPill).getByRole("button", { name: "Clear Anchor" }));
+    expect(onClearAnchor).toHaveBeenCalledTimes(2);
   });
 });
 

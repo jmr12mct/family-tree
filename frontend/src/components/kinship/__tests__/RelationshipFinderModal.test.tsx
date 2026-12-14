@@ -39,8 +39,39 @@ const GRAPH: FamilyGraph = {
 };
 
 describe("RelationshipFinderModal", () => {
-  it("never renders or fetches in Demo Mode", () => {
-    const onFindRelationship = vi.fn();
+  it("opens, filters, swaps, and switches language packs in Demo Mode using the provided lookup callback", async () => {
+    const onChangeLanguagePack = vi.fn();
+    const onFindRelationship = vi.fn().mockResolvedValue({
+      egoId: ALICE_ID,
+      targetId: BOB_ID,
+      pack: "en-generic",
+      primary: {
+        primaryLabel: "Maternal Uncle",
+        romanized: null,
+        tamilScript: null,
+        englishGloss: "Mother's Brother",
+        hopCount: 2,
+        affinalHopCount: 0,
+        isConsanguineal: true,
+        fallbackApplied: false,
+        hops: [],
+      },
+      secondary: [
+        {
+          primaryLabel: "Husband",
+          romanized: null,
+          tamilScript: null,
+          englishGloss: "Husband",
+          hopCount: 1,
+          affinalHopCount: 1,
+          isConsanguineal: false,
+          fallbackApplied: false,
+          hops: [],
+        },
+      ],
+      message: null,
+    } satisfies KinshipBetweenResponse);
+
     render(
       <RelationshipFinderModal
         isOpen={true}
@@ -48,14 +79,38 @@ describe("RelationshipFinderModal", () => {
         languagePack="en-generic"
         initialEgoId={ALICE_ID}
         isDemoMode={true}
-        onChangeLanguagePack={vi.fn()}
+        onChangeLanguagePack={onChangeLanguagePack}
         onFindRelationship={onFindRelationship}
         onClose={vi.fn()}
       />,
     );
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(onFindRelationship).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", { name: "Relationship Finder" });
+    expect(dialog).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText("Person B (Target)"), {
+      target: { value: BOB_ID },
+    });
+
+    await waitFor(() => {
+      expect(onFindRelationship).toHaveBeenCalledWith(
+        ALICE_ID,
+        BOB_ID,
+        "en-generic",
+      );
+    });
+    const results = await screen.findByTestId("relationship-finder-results");
+    expect(results).toHaveTextContent("Maternal Uncle");
+    expect(results).toHaveTextContent("also Husband (Husband)");
+
+    fireEvent.click(
+      within(
+        within(dialog).getByRole("group", {
+          name: "Relationship Finder language pack",
+        }),
+      ).getByRole("button", { name: "தமிழ் (ta-IN)" }),
+    );
+    expect(onChangeLanguagePack).toHaveBeenCalledWith("ta-IN");
   });
 
   it("supports searchable pickers, primary and 'also ...' paths, Swap, language pack switch, and Escape close", async () => {

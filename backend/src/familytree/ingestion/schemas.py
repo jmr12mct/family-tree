@@ -340,7 +340,115 @@ class Stage1Extraction(BaseModel):
                 raise ValueError("Claim references must match an extracted tempId or 'ANCHOR'.")
 
         self._expand_possessive_chain_claims(temp_ids, claim_ids)
+        self._deduplicate_redundant_claims()
         return self
+
+    def _deduplicate_redundant_claims(self) -> None:
+        """Deterministically collapse duplicate or symmetric redundant claims."""
+
+        def _compat(a: str, b: str) -> bool:
+            return a == b or a == "unknown" or b == "unknown"
+
+        def _merge_unknown(a: str, b: str) -> str:
+            return a if a != "unknown" else b
+
+        deduped: list[ExtractedClaim] = []
+        for incoming in self.claims:
+            merged_idx: int | None = None
+            for idx, existing in enumerate(deduped):
+                if incoming.claimKind != existing.claimKind:
+                    continue
+
+                if incoming.claimKind == "direct":
+                    if incoming.directRelation != existing.directRelation:
+                        continue
+                    rel = incoming.directRelation
+                    if rel == "spouse_of":
+                        if {incoming.subjectRef, incoming.objectRef} == {
+                            existing.subjectRef,
+                            existing.objectRef,
+                        } and _compat(existing.unionType, incoming.unionType) and _compat(
+                            existing.unionStatus, incoming.unionStatus
+                        ):
+                            merged_idx = idx
+                            break
+                    elif rel == "parent_of":
+                        if (incoming.subjectRef, incoming.objectRef) == (
+                            existing.subjectRef,
+                            existing.objectRef,
+                        ):
+                            merged_idx = idx
+                            break
+                    elif rel == "sibling_of":
+                        same_dir = (incoming.subjectRef, incoming.objectRef) == (
+                            existing.subjectRef,
+                            existing.objectRef,
+                        )
+                        if same_dir and _compat(existing.seniorityHint, incoming.seniorityHint):
+                            merged_idx = idx
+                            break
+                        rev_dir = (incoming.subjectRef, incoming.objectRef) == (
+                            existing.objectRef,
+                            existing.subjectRef,
+                        )
+                        if rev_dir and (
+                            (
+                                existing.seniorityHint == "unknown"
+                                and incoming.seniorityHint == "unknown"
+                            )
+                            or (
+                                existing.seniorityHint == "elder"
+                                and incoming.seniorityHint == "younger"
+                            )
+                            or (
+                                existing.seniorityHint == "younger"
+                                and incoming.seniorityHint == "elder"
+                            )
+                        ):
+                            merged_idx = idx
+                            break
+                else:
+                    if (
+                        incoming.subjectRef == existing.subjectRef
+                        and incoming.objectRef == existing.objectRef
+                        and normalize_relation_term(incoming.relationTerm or "")
+                        == normalize_relation_term(existing.relationTerm or "")
+                        and _compat(existing.sideHint, incoming.sideHint)
+                        and _compat(existing.seniorityHint, incoming.seniorityHint)
+                    ):
+                        merged_idx = idx
+                        break
+
+            if merged_idx is None:
+                deduped.append(incoming)
+                continue
+
+            kept = deduped[merged_idx]
+            keep_seniority = (
+                kept.seniorityHint
+                if (
+                    kept.claimKind == "direct"
+                    and kept.directRelation == "sibling_of"
+                    and (incoming.subjectRef, incoming.objectRef)
+                    != (kept.subjectRef, kept.objectRef)
+                )
+                else _merge_unknown(kept.seniorityHint, incoming.seniorityHint)
+            )
+            deduped[merged_idx] = kept.model_copy(
+                update={
+                    "sideHint": _merge_unknown(kept.sideHint, incoming.sideHint),
+                    "seniorityHint": keep_seniority,
+                    "birthOrderIndex": (
+                        kept.birthOrderIndex
+                        if kept.birthOrderIndex is not None
+                        else incoming.birthOrderIndex
+                    ),
+                    "unionType": _merge_unknown(kept.unionType, incoming.unionType),
+                    "unionStatus": _merge_unknown(kept.unionStatus, incoming.unionStatus),
+                }
+            )
+
+        self.claims = deduped
 
     def _expand_possessive_chain_claims(
         self,
@@ -383,44 +491,101 @@ class Stage1Extraction(BaseModel):
                 new_claims.append(claim)
                 continue
 
+            def _matches_placeholder(
+                person: ExtractedPerson,
+                subject_ref: str = claim.subjectRef,
+                base_term: str = base_norm,
+            ) -> bool:
+                return (
+                    person.isPlaceholderHint
+                    and person.tempId != subject_ref
+                    and base_term in normalize_relation_term(person.displayName)
+                )
+
+            all_other_claims = (*new_claims, *self.claims[idx + 1 :])
+            reused_bridge_tid: str | None = None
+            has_anchor_bridge = False
+            if claim.objectRef != "ANCHOR":
+                obj_idx = people_index_by_id.get(claim.objectRef)
+                if obj_idx is not None and _matches_placeholder(new_people[obj_idx]):
+                    reused_bridge_tid = claim.objectRef
+                    has_anchor_bridge = any(
+                        c.subjectRef == reused_bridge_tid
+                        and c.claimKind == "kinship_term"
+                        and normalize_relation_term(c.relationTerm or "") == base_norm
+                        for c in all_other_claims
+                    )
+            else:
+                for candidate in new_people:
+                    if not _matches_placeholder(candidate):
+                        continue
+                    if any(
+                        c.subjectRef == candidate.tempId
+                        and c.objectRef == "ANCHOR"
+                        and c.claimKind == "kinship_term"
+                        and normalize_relation_term(c.relationTerm or "") == base_norm
+                        for c in all_other_claims
+                    ):
+                        reused_bridge_tid = candidate.tempId
+                        has_anchor_bridge = True
+                        break
+                if reused_bridge_tid is None:
+                    for candidate in new_people:
+                        if not _matches_placeholder(candidate):
+                            continue
+                        if not any(
+                            c.subjectRef == candidate.tempId or c.objectRef == candidate.tempId
+                            for c in all_other_claims
+                        ):
+                            reused_bridge_tid = candidate.tempId
+                            has_anchor_bridge = False
+                            break
+
             remaining_after = len(self.claims) - idx - 1
+            needed_people = 0 if reused_bridge_tid is not None else 1
+            needed_claims = 1 if has_anchor_bridge else 2
             if (
-                len(new_people) + 1 > MAX_EXTRACTED_PEOPLE
-                or len(new_claims) + 2 + remaining_after > MAX_EXTRACTED_CLAIMS
+                len(new_people) + needed_people > MAX_EXTRACTED_PEOPLE
+                or len(new_claims) + needed_claims + remaining_after > MAX_EXTRACTED_CLAIMS
             ):
                 new_claims.append(claim)
                 continue
 
-            while f"pb{bridge_counter}" in existing_temp_ids:
-                bridge_counter += 1
-            bridge_tid = f"pb{bridge_counter}"
-            existing_temp_ids.add(bridge_tid)
+            if reused_bridge_tid is not None:
+                bridge_tid = reused_bridge_tid
+            else:
+                while f"pb{bridge_counter}" in existing_temp_ids:
+                    bridge_counter += 1
+                bridge_tid = f"pb{bridge_counter}"
+                existing_temp_ids.add(bridge_tid)
 
             bridge_cid = f"{claim.claimId[:12]}_b"
-            suffix_idx = 1
-            while bridge_cid in existing_claim_ids:
-                bridge_cid = f"{claim.claimId[:10]}_b{suffix_idx}"
-                suffix_idx += 1
-            existing_claim_ids.add(bridge_cid)
+            if not has_anchor_bridge:
+                suffix_idx = 1
+                while bridge_cid in existing_claim_ids:
+                    bridge_cid = f"{claim.claimId[:10]}_b{suffix_idx}"
+                    suffix_idx += 1
+                existing_claim_ids.add(bridge_cid)
 
-            cand_genders: set[Gender] = {c.targetGender for c in base_candidates}
-            bridge_gender: Gender = (
-                next(iter(cand_genders)) if len(cand_genders) == 1 else "unknown"
-            )
-            label_term = base_norm.title()
-            bridge_name = (
-                f"Anchor's {label_term}"
-                if claim.objectRef == "ANCHOR"
-                else f"Unknown {label_term}"
-            )
-            bridge_person = ExtractedPerson(
-                tempId=bridge_tid,
-                displayName=bridge_name,
-                gender=bridge_gender,
-                isPlaceholderHint=True,
-            )
-            people_index_by_id[bridge_tid] = len(new_people)
-            new_people.append(bridge_person)
+            if reused_bridge_tid is None:
+                cand_genders: set[Gender] = {c.targetGender for c in base_candidates}
+                bridge_gender: Gender = (
+                    next(iter(cand_genders)) if len(cand_genders) == 1 else "unknown"
+                )
+                label_term = base_norm.title()
+                bridge_name = (
+                    f"Anchor's {label_term}"
+                    if claim.objectRef == "ANCHOR"
+                    else f"Unknown {label_term}"
+                )
+                bridge_person = ExtractedPerson(
+                    tempId=bridge_tid,
+                    displayName=bridge_name,
+                    gender=bridge_gender,
+                    isPlaceholderHint=True,
+                )
+                people_index_by_id[bridge_tid] = len(new_people)
+                new_people.append(bridge_person)
 
             (
                 direct_rel,
@@ -472,15 +637,18 @@ class Stage1Extraction(BaseModel):
             ):
                 effective_union_type = "marriage"
 
-            bridge_claim = ExtractedClaim(
-                claimId=bridge_cid,
-                subjectRef=bridge_tid,
-                objectRef=claim.objectRef,
-                claimKind="kinship_term",
-                relationTerm=base_norm,
-                sideHint=claim.sideHint,
-                seniorityHint=bridge_seniority,
-            )
+            bridge_target_ref = "ANCHOR" if reused_bridge_tid is not None else claim.objectRef
+            if not has_anchor_bridge:
+                bridge_claim = ExtractedClaim(
+                    claimId=bridge_cid,
+                    subjectRef=bridge_tid,
+                    objectRef=bridge_target_ref,
+                    claimKind="kinship_term",
+                    relationTerm=base_norm,
+                    sideHint=claim.sideHint,
+                    seniorityHint=bridge_seniority,
+                )
+                new_claims.append(bridge_claim)
             if bridge_is_subject:
                 direct_claim = ExtractedClaim(
                     claimId=claim.claimId,
@@ -505,7 +673,6 @@ class Stage1Extraction(BaseModel):
                     unionType=effective_union_type,
                     unionStatus=claim.unionStatus,
                 )
-            new_claims.append(bridge_claim)
             new_claims.append(direct_claim)
 
         self.people = new_people
@@ -773,7 +940,8 @@ _STAGE1_SYSTEM_PROMPT = (
     '"thangachi"), else "unknown".\n'
     '   - For Tamil, grandparent, or ambiguous kinship terms ("appa", "amma", "chithi", "maama", '
     '"thai maama", "athai", "periyappa", "chithappa", "periyamma", "thatha", "paati", "machan", '
-    '"athaan", "maamanaar", "maamiyaar", "marumagan", "marumagal", "anna", "thambi", "akka", '
+    '"athaan", "maamanaar", "maamiyaar", "marumagan", "marumagal", "athai magal", "athai magan", '
+    '"maama magal", "maama magan", "anna", "thambi", "akka", '
     '"thangai", "paternal grandfather", "maternal grandmother", "uncle", "aunt", "cousin", '
     '"brother-in-law", "sister-in-law"), use claimKind="kinship_term" with subjectRef=relative, '
     'objectRef="ANCHOR" (or target person), and copy relationTerm VERBATIM (NEVER translate '

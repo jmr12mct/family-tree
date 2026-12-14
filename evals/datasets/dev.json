@@ -707,6 +707,73 @@
       "expectedStage2": {
         "expectNewUnionsCount": 3
       }
+    },
+    {
+      "caseId": "dev-25",
+      "split": "dev",
+      "language": "tanglish",
+      "slice": "verbatim_kinship_terms",
+      "description": "Tamil cross-cousin marriage with child using atomic athai magal and maama magal terms.",
+      "noteText": "En anna Prakash married his athai magal Kavitha. Avanga son Harish 2019 la born. En thambi Deepak avaroda maama magal Nisha ah marriage pannar.",
+      "anchorSummary": { "displayName": "Meena", "gender": "female" },
+      "expectedExtraction": {
+        "people": [
+          { "tempId": "p1", "displayName": "Prakash", "gender": "male" },
+          { "tempId": "p2", "displayName": "Kavitha", "gender": "female" },
+          { "tempId": "p3", "displayName": "Harish", "gender": "male", "birthYear": 2019 },
+          { "tempId": "p4", "displayName": "Deepak", "gender": "male" },
+          { "tempId": "p5", "displayName": "Nisha", "gender": "female" }
+        ],
+        "claims": [
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "anna", "seniorityHint": "elder" },
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "p1", "claimKind": "kinship_term", "relationTerm": "athai magal" },
+          { "claimId": "c3", "subjectRef": "p1", "objectRef": "p2", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" },
+          { "claimId": "c4", "subjectRef": "p1", "objectRef": "p3", "claimKind": "direct", "directRelation": "parent_of" },
+          { "claimId": "c5", "subjectRef": "p2", "objectRef": "p3", "claimKind": "direct", "directRelation": "parent_of" },
+          { "claimId": "c6", "subjectRef": "p4", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "thambi", "seniorityHint": "younger" },
+          { "claimId": "c7", "subjectRef": "p5", "objectRef": "p4", "claimKind": "kinship_term", "relationTerm": "maama magal" },
+          { "claimId": "c8", "subjectRef": "p4", "objectRef": "p5", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" }
+        ],
+        "ambiguityNotes": []
+      },
+      "expectedStage2": {}
+    },
+    {
+      "caseId": "dev-26",
+      "split": "dev",
+      "language": "en",
+      "slice": "chained_relation_refs",
+      "description": "English possessive-chain safety via unnamed aunt placeholder plus ambiguous brother-in-law.",
+      "noteText": "My aunt's husband Mohan lives in Madurai. My brother-in-law Ashok lives in Trichy.",
+      "anchorSummary": { "displayName": "Deepa", "gender": "female" },
+      "expectedExtraction": {
+        "people": [
+          { "tempId": "p1", "displayName": "Anchor's Aunt", "gender": "female", "isPlaceholderHint": true },
+          { "tempId": "p2", "displayName": "Mohan", "gender": "male", "isLiving": true, "notes": "Lives in Madurai" },
+          { "tempId": "p3", "displayName": "Ashok", "gender": "male", "isLiving": true, "notes": "Lives in Trichy" }
+        ],
+        "claims": [
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "aunt" },
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "p1", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" },
+          { "claimId": "c3", "subjectRef": "p3", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "brother-in-law" }
+        ],
+        "ambiguityNotes": [
+          "aunt side unspecified",
+          "brother-in-law side unspecified"
+        ]
+      },
+      "expectedStage2": {
+        "expectedAmbiguities": [
+          {
+            "relationTerm": "aunt",
+            "requiredPatternKeys": ["fathers_sister", "mothers_elder_sister", "mothers_younger_sister"]
+          },
+          {
+            "relationTerm": "brother-in-law",
+            "requiredPatternKeys": ["sisters_husband", "spouses_brother"]
+          }
+        ]
+      }
     }
   ]
 }

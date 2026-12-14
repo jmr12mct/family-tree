@@ -6,3 +6,4 @@ export {
   type DemoPreset,
   type DemoPresetId,
 } from "./fixtures";
+export { getDemoKinshipBetween, getDemoKinshipFrom } from "./kinship";
