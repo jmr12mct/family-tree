@@ -11,7 +11,7 @@ import {
 } from "./components/modals";
 import { SearchAutocomplete } from "./components/search";
 import { TopBar, WarningsBar } from "./components/toolbar";
-import { DemoBanner } from "./demo";
+import { DemoBanner, getDemoKinshipBetween } from "./demo";
 import { useWorkspace } from "./state/useWorkspace";
 import { findPersonInGraph } from "./state/workspaceHelpers";
 import "./App.css";
@@ -24,15 +24,25 @@ export default function App({ client = apiClient }: AppProps = {}) {
   const workspace = useWorkspace(client);
   const people = workspace.graph.people ?? [];
 
-  const anchorPersonName = !workspace.isDemoMode
-    ? (findPersonInGraph(workspace.graph, workspace.anchorPersonId)
-        ?.displayName ?? null)
-    : null;
+  const anchorPersonName =
+    findPersonInGraph(workspace.graph, workspace.anchorPersonId)?.displayName ??
+    null;
 
   const handleFindRelationship = useCallback(
-    (egoId: string, targetId: string, pack: LanguagePack) =>
-      client.getKinshipBetween(egoId, targetId, pack),
-    [client],
+    (egoId: string, targetId: string, pack: LanguagePack) => {
+      if (workspace.isDemoMode) {
+        return Promise.resolve(
+          getDemoKinshipBetween(
+            workspace.demoPresetId,
+            egoId,
+            targetId,
+            pack,
+          ),
+        );
+      }
+      return client.getKinshipBetween(egoId, targetId, pack);
+    },
+    [client, workspace.isDemoMode, workspace.demoPresetId],
   );
 
   const showInitialConnectionBanner =

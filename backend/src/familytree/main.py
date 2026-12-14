@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response
 
 from familytree.config import Settings
 from familytree.errors import (
@@ -116,7 +120,68 @@ def create_app(
     app.include_router(kinship.router)
     app.include_router(ingestion.router)
 
+    static_root = _resolve_static_root(resolved_settings.static_dir)
+    if static_root is not None:
+        _register_static_fallback(app, static_root)
+
     return app
+
+
+def _resolve_static_root(configured_dir: Path | None) -> Path | None:
+    candidate = (
+        configured_dir
+        if configured_dir is not None
+        else Path(__file__).resolve().parents[3] / "frontend" / "dist"
+    )
+    if (candidate / "index.html").is_file():
+        return candidate.resolve()
+    return None
+
+
+def _not_found_json_response(request: Request, message: str) -> JSONResponse:
+    err = AppError("ERR_NOT_FOUND", message, 404)
+    mark_scope_error_code(request.scope, err.code)
+    return JSONResponse(
+        status_code=err.status_code,
+        content=err.to_response().model_dump(mode="json"),
+    )
+
+
+def _register_static_fallback(app: FastAPI, static_root: Path) -> None:
+    index_file = static_root / "index.html"
+
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_static_spa_fallback(
+        request: Request, exc: StarletteHTTPException
+    ) -> Response:
+        if exc.status_code != 404:
+            return await http_exception_handler(request, exc)
+
+        rel_path = request.url.path.lstrip("/").replace("\\", "/")
+        if rel_path == "api" or rel_path.startswith("api/"):
+            return _not_found_json_response(request, "Endpoint not found.")
+
+        if request.method not in {"GET", "HEAD"}:
+            return await http_exception_handler(request, exc)
+
+        try:
+            target = (static_root / rel_path).resolve()
+        except (OSError, ValueError):
+            return _not_found_json_response(request, "Resource not found.")
+
+        if not target.is_relative_to(static_root):
+            return _not_found_json_response(request, "Resource not found.")
+
+        if target.is_file():
+            if target == index_file:
+                return FileResponse(target, headers={"Cache-Control": "no-cache"})
+            return FileResponse(target)
+
+        rel_parts = target.relative_to(static_root).parts
+        if rel_parts and rel_parts[0] == "assets":
+            return _not_found_json_response(request, "Static asset not found.")
+
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
 
 app = create_app(init_store=False)

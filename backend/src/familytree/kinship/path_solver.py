@@ -268,6 +268,10 @@ def _is_suppressed_detour(
         and bool(parents_of[prev_node_id] & parents_of[next_id])
     ):
         return True
+    # 6. No Sibling -> Parent Detour (shared parent is direct `up`;
+    # non-shared parent is `up -> spouse`)
+    if prev_hop.edgeType == "sibling" and edge.edgeType == "up":
+        return True
     return False
 
 

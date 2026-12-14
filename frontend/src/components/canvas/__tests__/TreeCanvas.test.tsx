@@ -280,7 +280,7 @@ describe("TreeCanvas", () => {
     layoutSpy.mockRestore();
   });
 
-  it("renders Anchor and bilingual kinship badges on PersonCard and PlaceholderCard while preserving fixed dimensions and Demo Mode hiding", () => {
+  it("renders Anchor and bilingual kinship badges on PersonCard and PlaceholderCard while preserving fixed dimensions in both Personal and Demo Mode", () => {
     const p1Id = "11111111-1111-4111-8111-111111111111";
     const phId = "22222222-2222-4222-8222-222222222222";
     const p3Id = "33333333-3333-4333-8333-333333333333";
@@ -334,7 +334,7 @@ describe("TreeCanvas", () => {
     expect(childBadge).toHaveTextContent("Magal / மகள்");
     expect(childBadge).toHaveAttribute("title", "Magal / மகள் — Daughter");
 
-    // Demo Mode hides all kinship & anchor badges
+    // Demo Mode also renders anchor & kinship badges when provided
     rerender(
       <TreeCanvas
         {...makeDefaultProps({
@@ -344,8 +344,14 @@ describe("TreeCanvas", () => {
         })}
       />,
     );
-    expect(screen.queryByTestId(`kinship-badge-${p1Id}`)).not.toBeInTheDocument();
-    expect(screen.queryByTestId(`kinship-badge-${phId}`)).not.toBeInTheDocument();
-    expect(screen.queryByTestId(`kinship-badge-${p3Id}`)).not.toBeInTheDocument();
+    expect(screen.getByTestId(`kinship-badge-${p1Id}`)).toHaveTextContent(
+      "Anchor",
+    );
+    expect(screen.getByTestId(`kinship-badge-${phId}`)).toHaveTextContent(
+      "Kanavar / கணவர்",
+    );
+    expect(screen.getByTestId(`kinship-badge-${p3Id}`)).toHaveTextContent(
+      "Magal / மகள்",
+    );
   });
 });

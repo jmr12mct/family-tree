@@ -1,15 +1,30 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 from pathlib import Path
 from uuid import UUID
 
 from familytree.graph_engine import canonicalize_graph, compute_warnings, validate_graph
-from familytree.models import FamilyGraph, Person, Union
+from familytree.kinship import (
+    format_kinship_path,
+    solve_kinship_paths,
+    solve_primary_paths_from_ego,
+)
+from familytree.models import (
+    FamilyGraph,
+    KinshipAnchorLabel,
+    KinshipPathSummary,
+    LanguagePack,
+    Person,
+    Union,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRESETS_PATH = REPO_ROOT / "frontend" / "src" / "demo" / "presets.json"
+KINSHIP_PATH = REPO_ROOT / "frontend" / "src" / "demo" / "kinship.json"
+EXPORT_SCRIPT_PATH = REPO_ROOT / "backend" / "scripts" / "export_demo_kinship.py"
 
 UUID_V4_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -222,3 +237,149 @@ def test_demo_presets_contain_no_secrets_or_banned_terms() -> None:
         joined_lower = "\n".join(all_strings).lower()
         for banned in BANNED_TERMS:
             assert banned not in joined_lower, f"{preset_name}: found banned term '{banned}'"
+
+
+def _load_exporter_module() -> object:
+    spec = importlib.util.spec_from_file_location("export_demo_kinship", EXPORT_SCRIPT_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_demo_kinship_json_zero_drift_and_schema() -> None:
+    assert KINSHIP_PATH.is_file(), f"Missing precomputed demo kinship file at {KINSHIP_PATH}"
+    assert KINSHIP_PATH.stat().st_size < 500_000, (
+        f"frontend/src/demo/kinship.json exceeded 500 KB budget: {KINSHIP_PATH.stat().st_size}"
+    )
+
+    exporter = _load_exporter_module()
+    expected_payload = exporter.build_demo_kinship_payload(PRESETS_PATH)  # type: ignore[attr-defined]
+    expected_text = exporter.serialize_demo_kinship(expected_payload)  # type: ignore[attr-defined]
+
+    actual_text = KINSHIP_PATH.read_text(encoding="utf-8")
+    assert actual_text == expected_text, (
+        "frontend/src/demo/kinship.json drifted from Python solver output; "
+        "re-run `uv run --project backend python backend/scripts/export_demo_kinship.py`."
+    )
+
+    data = json.loads(actual_text)
+    assert data["schemaVersion"] == 1
+    assert set(data.keys()) == {"schemaVersion", "labels", "presets"}
+    assert set(data["presets"].keys()) == {"simple", "tamil"}
+
+    labels = data["labels"]
+    assert isinstance(labels, list) and len(labels) > 0
+    for entry in labels:
+        assert isinstance(entry, list) and len(entry) == 8
+        (
+            primary_label,
+            romanized,
+            tamil_script,
+            gloss,
+            hop_count,
+            affinal_count,
+            is_consang,
+            fallback,
+        ) = entry
+        assert isinstance(primary_label, str)
+        assert romanized is None or isinstance(romanized, str)
+        assert tamil_script is None or isinstance(tamil_script, str)
+        assert isinstance(gloss, str)
+        assert isinstance(hop_count, int) and not isinstance(hop_count, bool)
+        assert isinstance(affinal_count, int) and not isinstance(affinal_count, bool)
+        assert isinstance(is_consang, bool)
+        assert isinstance(fallback, bool)
+        KinshipPathSummary.model_validate(
+            {
+                "primaryLabel": primary_label,
+                "romanized": romanized,
+                "tamilScript": tamil_script,
+                "englishGloss": gloss,
+                "hopCount": hop_count,
+                "affinalHopCount": affinal_count,
+                "isConsanguineal": is_consang,
+                "fallbackApplied": fallback,
+                "hops": [],
+            }
+        )
+
+    presets = _load_presets()
+    packs: tuple[LanguagePack, ...] = ("en-generic", "ta-IN")
+    for preset_id in ("simple", "tamil"):
+        graph = FamilyGraph.model_validate(presets[preset_id])
+        person_ids = {str(p.id) for p in graph.people}
+        preset_kinship = data["presets"][preset_id]
+        assert set(preset_kinship.keys()) == set(packs)
+
+        for pack in packs:
+            pack_data = preset_kinship[pack]
+            assert set(pack_data.keys()) == person_ids
+            for ego in graph.people:
+                ego_id = str(ego.id)
+                target_map = pack_data[ego_id]
+                assert ego_id not in target_map
+                primary_paths = solve_primary_paths_from_ego(graph, ego.id)
+                assert set(target_map.keys()) == {str(tid) for tid in primary_paths}
+
+                for target_id, indices in target_map.items():
+                    assert isinstance(indices, list) and len(indices) >= 1
+                    for idx in indices:
+                        assert isinstance(idx, int) and 0 <= idx < len(labels)
+                    primary_tuple = labels[indices[0]]
+                    anchor_label = KinshipAnchorLabel.model_validate(
+                        {
+                            "primaryLabel": primary_tuple[0],
+                            "romanized": primary_tuple[1],
+                            "tamilScript": primary_tuple[2],
+                            "englishGloss": primary_tuple[3],
+                            "hopCount": primary_tuple[4],
+                            "isConsanguineal": primary_tuple[6],
+                            "fallbackApplied": primary_tuple[7],
+                        }
+                    )
+                    expected_label = format_kinship_path(primary_paths[UUID(target_id)], pack=pack)
+                    assert anchor_label.model_dump() == expected_label.model_dump()
+
+
+def test_demo_kinship_uncle_niece_dual_path_and_no_roundabout_detours() -> None:
+    data = json.loads(KINSHIP_PATH.read_text(encoding="utf-8"))
+    labels = data["labels"]
+    niece_id = "d9ed4d1c-4e13-43a9-b013-c7b8c8410fd3"  # V. Meenakshi
+    uncle_id = "c24e20f7-50fd-4cfc-acd3-2cd6fab23196"  # K. Murugan
+
+    ta_indices = data["presets"]["tamil"]["ta-IN"][niece_id][uncle_id]
+    assert labels[ta_indices[0]][0] == "Kanavar / கணவர்"
+    assert any(labels[idx][0] == "Maama / மாமா" for idx in ta_indices[1:])
+
+    en_indices = data["presets"]["tamil"]["en-generic"][niece_id][uncle_id]
+    assert labels[en_indices[0]][0] == "Husband"
+    assert any(labels[idx][0] == "Mother's Brother" for idx in en_indices[1:])
+
+    presets = _load_presets()
+    for preset_id in ("simple", "tamil"):
+        graph = FamilyGraph.model_validate(presets[preset_id])
+        for ego in graph.people:
+            for target in graph.people:
+                if ego.id == target.id:
+                    continue
+                for path in solve_kinship_paths(graph, ego.id, target.id):
+                    edge_seq = [hop.edgeType for hop in path.hops]
+                    for idx in range(len(edge_seq) - 1):
+                        assert (edge_seq[idx], edge_seq[idx + 1]) != ("sibling", "up"), (
+                            f"Roundabout sibling->up detour found in {preset_id}: {edge_seq}"
+                        )
+
+
+def test_demo_kinship_contains_no_secrets_or_banned_terms() -> None:
+    raw_text = KINSHIP_PATH.read_text(encoding="utf-8")
+    for pattern in SECRET_PATTERNS:
+        assert not pattern.search(raw_text), (
+            f"Demo kinship matched forbidden secret pattern: {pattern.pattern}"
+        )
+
+    data = json.loads(raw_text)
+    all_strings = _collect_strings(data)
+    joined_lower = "\n".join(all_strings).lower()
+    for banned in BANNED_TERMS:
+        assert banned not in joined_lower, f"kinship.json: found banned term '{banned}'"

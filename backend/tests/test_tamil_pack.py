@@ -468,3 +468,150 @@ def test_reverse_lexicon_and_hint_lookup() -> None:
     assert [c.patternKey for c in lookup_relation_term("maternal grandmother")] == [
         "maternal_grandmother"
     ]
+
+
+def test_parallel_cousin_parent_seniority_and_short_ta_fallbacks() -> None:
+    # Dateless Father's Elder Brother's Daughter/Son
+    feb_d_ta = format_kinship_path(
+        _path(
+            [
+                _hop("up", "male"),
+                _hop("sibling", "male", seniority="elder"),
+                _hop("down", "female"),
+            ],
+            ego_vs_target="unknown",
+        ),
+        "ta-IN",
+    )
+    assert feb_d_ta.primaryLabel == "Akka / Thangai"
+    assert feb_d_ta.englishGloss == "Father's Elder Brother's Daughter"
+    assert feb_d_ta.fallbackApplied is True
+    assert feb_d_ta.romanized is None
+    assert feb_d_ta.tamilScript is None
+
+    feb_d_en = format_kinship_path(
+        _path(
+            [
+                _hop("up", "male"),
+                _hop("sibling", "male", seniority="elder"),
+                _hop("down", "female"),
+            ],
+            ego_vs_target="unknown",
+        ),
+        "en-generic",
+    )
+    assert feb_d_en.primaryLabel == "Parallel Cousin"
+    assert feb_d_en.englishGloss == "Father's Elder Brother's Daughter"
+    assert feb_d_en.fallbackApplied is True
+
+    feb_s_ta = format_kinship_path(
+        _path(
+            [_hop("up", "male"), _hop("sibling", "male", seniority="elder"), _hop("down", "male")],
+            ego_vs_target="unknown",
+        ),
+        "ta-IN",
+    )
+    assert feb_s_ta.primaryLabel == "Anna / Thambi"
+    assert feb_s_ta.englishGloss == "Father's Elder Brother's Son"
+    assert feb_s_ta.fallbackApplied is True
+    assert feb_s_ta.romanized is None
+    assert feb_s_ta.tamilScript is None
+
+    feb_s_en = format_kinship_path(
+        _path(
+            [_hop("up", "male"), _hop("sibling", "male", seniority="elder"), _hop("down", "male")],
+            ego_vs_target="unknown",
+        ),
+        "en-generic",
+    )
+    assert feb_s_en.primaryLabel == "Parallel Cousin"
+    assert feb_s_en.englishGloss == "Father's Elder Brother's Son"
+    assert feb_s_en.fallbackApplied is True
+
+    # Dateless Father's Younger Brother's / Mother's Sister's / unknown h1 seniority
+    fyb_s = format_kinship_path(
+        _path(
+            [
+                _hop("up", "male"),
+                _hop("sibling", "male", seniority="younger"),
+                _hop("down", "male"),
+            ],
+            ego_vs_target="unknown",
+        ),
+        "ta-IN",
+    )
+    assert fyb_s.primaryLabel == "Anna / Thambi"
+    assert fyb_s.englishGloss == "Father's Younger Brother's Son"
+    assert fyb_s.fallbackApplied is True
+
+    mes_d = format_kinship_path(
+        _path(
+            [
+                _hop("up", "female"),
+                _hop("sibling", "female", seniority="elder"),
+                _hop("down", "female"),
+            ],
+            ego_vs_target="unknown",
+        ),
+        "ta-IN",
+    )
+    assert mes_d.primaryLabel == "Akka / Thangai"
+    assert mes_d.englishGloss == "Mother's Elder Sister's Daughter"
+    assert mes_d.fallbackApplied is True
+
+    mys_s = format_kinship_path(
+        _path(
+            [
+                _hop("up", "female"),
+                _hop("sibling", "female", seniority="younger"),
+                _hop("down", "male"),
+            ],
+            ego_vs_target="unknown",
+        ),
+        "ta-IN",
+    )
+    assert mys_s.primaryLabel == "Anna / Thambi"
+    assert mys_s.englishGloss == "Mother's Younger Sister's Son"
+    assert mys_s.fallbackApplied is True
+
+    unk_h1 = format_kinship_path(
+        _path(
+            [
+                _hop("up", "male"),
+                _hop("sibling", "male", seniority="unknown"),
+                _hop("down", "male"),
+            ],
+            ego_vs_target="unknown",
+        ),
+        "ta-IN",
+    )
+    assert unk_h1.primaryLabel == "Anna / Thambi"
+    assert unk_h1.englishGloss == "Father's Brother's Son"
+    assert unk_h1.fallbackApplied is True
+
+    # Dated parallel cousins (Option A — own birth dates only, preserving parent seniority)
+    periyappa_younger_son = format_kinship_path(
+        _path(
+            [_hop("up", "male"), _hop("sibling", "male", seniority="elder"), _hop("down", "male")],
+            ego_vs_target="younger",
+        ),
+        "ta-IN",
+    )
+    assert periyappa_younger_son.primaryLabel == "Thambi / தம்பி"
+    assert periyappa_younger_son.englishGloss == "Father's Elder Brother's Son (Younger)"
+    assert periyappa_younger_son.fallbackApplied is False
+
+    chithappa_elder_daughter = format_kinship_path(
+        _path(
+            [
+                _hop("up", "male"),
+                _hop("sibling", "male", seniority="younger"),
+                _hop("down", "female"),
+            ],
+            ego_vs_target="elder",
+        ),
+        "ta-IN",
+    )
+    assert chithappa_elder_daughter.primaryLabel == "Akka / அக்கா"
+    assert chithappa_elder_daughter.englishGloss == "Father's Younger Brother's Daughter (Elder)"
+    assert chithappa_elder_daughter.fallbackApplied is False

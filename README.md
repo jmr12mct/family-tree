@@ -56,6 +56,18 @@ uv sync
 
 ### 3. Run the Application Locally
 
+**Option A — 1-Command Local Launcher (Recommended for Everyday Use):**
+
+Build/serve the static UI directly from FastAPI (`127.0.0.1:8000`) and probe local Ollama status in one command from the **repo root** (never spawns `ollama serve` automatically):
+
+```bash
+python scripts/run_local.py --open
+```
+
+- Useful flags: `--db <path>` (overrides `FAMILYTREE_DB_PATH`), `--port 8000`, `--host 127.0.0.1` (loopback-only), `--rebuild` (forces `npm run build`), `--no-build`.
+
+**Option B — Two-Terminal Dev Mode (Vite Hot-Reload):**
+
 Start the local FastAPI backend and Vite frontend in two terminals from the **repo root**:
 
 **Terminal 1 — FastAPI Backend (`127.0.0.1:8000`):**
@@ -76,12 +88,12 @@ cd frontend
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173` in your browser.
+Open `http://127.0.0.1:5173` in your browser (or `http://127.0.0.1:8000` when using Option A).
 
 ### 4. Demo Mode vs. Personal Workspace & JSON Backups
 
 - **Personal Workspace (`data/personal/personal.db`):** The app boots in Personal Mode, persisting every change to local SQLite with **1-click Undo** (up to 100 snapshots) and automatic deletion-impact previews.
-- **In-Memory Demo Mode:** Click **Demo Mode** in the top toolbar (or **Try Demo Family** on an empty tree) to explore the **Simple Family** and **Tamil Multi-Generation** presets purely in memory. Demo Mode is read-only, issues zero backend requests, leaves `personal.db` untouched, and lets you download sample JSON files client-side.
+- **In-Memory Demo Mode:** Click **Demo Mode** in the top toolbar (or **Try Demo Family** on an empty tree) to explore the **Simple Family** and **Tamil Multi-Generation** presets purely in memory—including read-only Canvas Anchor kinship badges (`en-generic` ↔ `ta-IN`) and the Relationship Finder backed by precomputed zero-drift demo kinship data (`frontend/src/demo/kinship.json`). Demo Mode issues zero backend requests, leaves `personal.db` untouched, keeps AI Note Import and all edits disabled, and lets you download sample JSON files client-side.
 - **JSON Backup Export & Undoable Import:**
   - Click **Export JSON** to download a full snapshot (`family-tree-export.json`).
   - Click **Import JSON** to upload a `.json` backup (up to 10 MiB), inspect the schema/entity count preview, and replace your Personal Tree in one atomic, undoable step (with structured `422`/`413` validation feedback if rejected).
@@ -116,10 +128,10 @@ ollama pull gemma4:e4b
    - `FAMILYTREE_OLLAMA_NUM_CTX=4096`, `FAMILYTREE_OLLAMA_NUM_PREDICT=1024`, `FAMILYTREE_OLLAMA_TIMEOUT_SECONDS=75`, `FAMILYTREE_OLLAMA_KEEP_ALIVE=5m`
    - `FAMILYTREE_LOG_DIR=logs`
 
-4. **Using M2 Features in Personal Mode:**
-   - **Kinship & Relationship Finder (`US-201`):** Toggle `en-generic` ↔ `ta-IN` in the top bar, click any person to set the Canvas Anchor and view bilingual relationship badges, or open **Find Relationship** to inspect ranked multi-path links (`primary` + `also ...`).
+4. **Using M2 Features in Personal & Demo Modes:**
+   - **Kinship & Relationship Finder (`US-201`):** Toggle `en-generic` ↔ `ta-IN` in the top bar, click any person to set the Canvas Anchor and view bilingual relationship badges, or open **Find Relationship** to inspect ranked multi-path links (`primary` + `also ...`). Works both live in Personal Mode and offline in Demo Mode (via precomputed `frontend/src/demo/kinship.json`).
    - **Import from Notes (AI) (`US-202`–`US-204`):** Click **Import from Notes (AI)** in Personal Mode. The modal checks `GET /api/ingestion/status` (`Ready`, `Ollama off` + Retry, or `Model missing` + `ollama pull` command), extracts flat `Stage1Extraction` claims with at most 1 same-model retry, compiles ambiguities/fuzzy matches/initial conflicts/overwrites/quarantines deterministically, lets you resolve choices via stateless re-compile (0 LLM calls), and commits in 1 undoable atomic snapshot.
-   - *(Note: Demo Mode keeps AI Note Import, Relationship Finder, and Anchor Kinship disabled with explanatory tooltips to preserve the zero-backend Demo Mode invariant.)*
+   - *(Note: Demo Mode keeps AI Note Import and all create/edit/delete/merge/import/undo actions disabled to preserve the zero-backend Demo Mode invariant.)*
 
 5. **PII-Safe Local Telemetry (`US-206`):**
    - Structured JSONL counters are written strictly under gitignored `logs/` (overrideable via `FAMILYTREE_LOG_DIR`):
@@ -158,9 +170,10 @@ uv run ruff check
 uv run pyright
 uv run pytest
 uv run python scripts/export_openapi.py
+uv run python scripts/export_demo_kinship.py
 ```
 
-**Frontend & OpenAPI-to-TS Schema Drift (`frontend/` and Repo Root):**
+**Frontend & OpenAPI-to-TS / Demo Kinship Drift (`frontend/` and Repo Root):**
 
 ```bash
 cd frontend
@@ -170,9 +183,9 @@ npm run lint
 npm test
 npm run build
 
-# From repo root: confirm zero OpenAPI <-> TypeScript schema drift
+# From repo root: confirm zero OpenAPI <-> TypeScript and Demo Kinship drift
 cd ..
-git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts
+git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/src/demo/kinship.json
 ```
 
 ---
@@ -207,4 +220,4 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts
   - [`openspec/changes/archive/2026-12-08-m1-core-tree-mvp/`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md) — Archived Milestone 1 blueprint (`proposal.md`, `design.md`, `tasks.md`)
   - [`openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/`](openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/proposal.md) — Archived Milestone 2 blueprint (`proposal.md`, `design.md`, `tasks.md`)
   - [`openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/`](openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/proposal.md) — Archived Milestone 2.1 Dogfooding Polish Wave 1 blueprint (`proposal.md`, `design.md`, `tasks.md`)
-- [`evals/`](evals/pyproject.toml) — Isolated 100% deterministic golden eval suite (`evals/datasets/{dev,test}.json`, `evals/scorer.py`, `evals/runner.py`, recorded CI replay fixtures, and committed scorecards [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) & [`evals/reports/m2_1_test_scorecard.md`](evals/reports/m2_1_test_scorecard.md))
+- [`evals/`](evals/pyproject.toml) — Isolated 100% deterministic golden eval suite (`evals/datasets/{dev,test}.json`, `evals/scorer.py`, `evals/runner.py`, recorded CI replay fixtures, and committed scorecards [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md), [`evals/reports/m2_1_test_scorecard.md`](evals/reports/m2_1_test_scorecard.md) & [`evals/reports/m2_1_wave2_test_scorecard.md`](evals/reports/m2_1_wave2_test_scorecard.md))

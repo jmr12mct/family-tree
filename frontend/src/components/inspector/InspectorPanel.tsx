@@ -1014,13 +1014,8 @@ export function InspectorPanel({
               <div className="ft-secondary-actions">
                 <button
                   type="button"
-                  disabled={isDemoMode}
-                  aria-pressed={!isDemoMode && anchorPersonId === selectedPerson.id}
-                  title={
-                    isDemoMode
-                      ? "Anchor Kinship is disabled in Demo Mode (read-only offline mode)."
-                      : undefined
-                  }
+                  disabled={false}
+                  aria-pressed={anchorPersonId === selectedPerson.id}
                   onClick={() =>
                     onSetAnchorPerson?.(
                       anchorPersonId === selectedPerson.id
@@ -1029,7 +1024,7 @@ export function InspectorPanel({
                     )
                   }
                 >
-                  {!isDemoMode && anchorPersonId === selectedPerson.id
+                  {anchorPersonId === selectedPerson.id
                     ? "Clear Anchor"
                     : "Set as Anchor"}
                 </button>
@@ -1049,11 +1044,6 @@ export function InspectorPanel({
                   Delete Person
                 </button>
               </div>
-              {isDemoMode ? (
-                <p className="ft-helper-text">
-                  Anchor Kinship is disabled in Demo Mode (read-only offline mode).
-                </p>
-              ) : null}
 
               <QuickActions
                 anchorPersonId={selectedPerson.id}

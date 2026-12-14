@@ -7,6 +7,8 @@ import pytest
 from familytree.errors import AppError
 from familytree.graph_engine import validate_graph
 from familytree.kinship import (
+    format_kinship_path,
+    format_kinship_paths,
     resolve_ego_vs_target_seniority,
     solve_kinship_paths,
     solve_primary_paths_from_ego,
@@ -415,25 +417,30 @@ def test_batch_solver_preserves_tier2_over_tier3_across_visited_chokepoint() -> 
     validate_graph(graph)
 
     pairwise = solve_kinship_paths(graph, ego.id, spouse_sib.id)
-    assert pairwise[0].hopCount == 6
-    assert pairwise[0].affinalHopCount == 0
-    assert [h.edgeType for h in pairwise[0].hops] == [
-        "sibling",
-        "down",
-        "sibling",
-        "up",
-        "up",
-        "sibling",
-    ]
+    assert len(pairwise) >= 1
+    assert pairwise[0].hopCount == 2
+    assert pairwise[0].affinalHopCount == 1
+    assert [h.edgeType for h in pairwise[0].hops] == ["spouse", "sibling"]
 
     batch = solve_primary_paths_from_ego(graph, ego.id)
     assert batch[spouse_sib.id] == pairwise[0]
 
     pairwise_consang = solve_kinship_paths(graph, ego.id, spouse_sib.id, max_affinal_hops=0)
     batch_consang = solve_primary_paths_from_ego(graph, ego.id, max_affinal_hops=0)
-    assert len(pairwise_consang) == 1
-    assert spouse_sib.id in batch_consang
-    assert batch_consang[spouse_sib.id] == pairwise_consang[0]
+    assert pairwise_consang == []
+    assert spouse_sib.id not in batch_consang
+
+    for src in graph.people:
+        batch_src = solve_primary_paths_from_ego(graph, src.id)
+        for dst in graph.people:
+            if dst.id == src.id:
+                assert dst.id not in batch_src
+                continue
+            pw = solve_kinship_paths(graph, src.id, dst.id)
+            if pw:
+                assert batch_src[dst.id] == pw[0]
+            else:
+                assert dst.id not in batch_src
 
 
 def test_batch_solver_rule4_visited_diamond_tier2_and_phase2_equivalence() -> None:
@@ -474,12 +481,14 @@ def test_batch_solver_rule4_visited_diamond_tier2_and_phase2_equivalence() -> No
     validate_graph(g_tier2)
 
     pw_tier2 = solve_kinship_paths(g_tier2, ego.id, t.id)
-    assert pw_tier2[0].hopCount == 8
-    assert pw_tier2[0].affinalHopCount == 0
+    assert len(pw_tier2) == 1
+    assert pw_tier2[0].hopCount == 2
+    assert pw_tier2[0].affinalHopCount == 1
+    assert [h.edgeType for h in pw_tier2[0].hops] == ["sibling", "spouse"]
     batch_tier2 = solve_primary_paths_from_ego(g_tier2, ego.id)
     assert batch_tier2[t.id] == pw_tier2[0]
 
-    # Case 2: Phase 2 (ego --spouse--> s, 8-hop affinal=1 path to t; Rule 4 blocks s->v->t)
+    # Case 2: Phase 2 (ego --spouse--> s already uses 1 affinal hop; Rule 6 blocks sibling -> up)
     g_phase2 = FamilyGraph(
         schemaVersion=1,
         people=[gp0, gp1, a1, ego, s, t, v, p2, p3, x, curr, next_node],
@@ -496,16 +505,22 @@ def test_batch_solver_rule4_visited_diamond_tier2_and_phase2_equivalence() -> No
     )
     validate_graph(g_phase2)
 
-    pw_phase2 = solve_kinship_paths(g_phase2, ego.id, t.id)
-    assert pw_phase2[0].hopCount == 8
-    assert pw_phase2[0].affinalHopCount == 1
-    batch_phase2 = solve_primary_paths_from_ego(g_phase2, ego.id)
-    assert t.id in batch_phase2
-    assert batch_phase2[t.id] == pw_phase2[0]
+    assert solve_kinship_paths(g_phase2, ego.id, t.id) == []
+    assert t.id not in solve_primary_paths_from_ego(g_phase2, ego.id)
 
-    # Bounded max_hops < 8 check
-    assert solve_kinship_paths(g_phase2, ego.id, t.id, max_hops=7) == []
-    assert t.id not in solve_primary_paths_from_ego(g_phase2, ego.id, max_hops=7)
+    # All-pairs Pareto-dominance equivalence on both multi-diamond pedigrees
+    for pedigree in (g_tier2, g_phase2):
+        for src in pedigree.people:
+            batch_src = solve_primary_paths_from_ego(pedigree, src.id)
+            for dst in pedigree.people:
+                if dst.id == src.id:
+                    assert dst.id not in batch_src
+                    continue
+                pw = solve_kinship_paths(pedigree, src.id, dst.id)
+                if pw:
+                    assert batch_src[dst.id] == pw[0]
+                else:
+                    assert dst.id not in batch_src
 
 
 def test_batch_solver_200_person_tree_with_15_sibling_clique_performance() -> None:
@@ -575,3 +590,189 @@ def test_batch_solver_200_person_tree_with_15_sibling_clique_performance() -> No
             assert batch[sample.id] == pairwise[0]
         else:
             assert sample.id not in batch
+
+
+def test_rule6_suppresses_sibling_up_detours_for_married_in_and_step_relatives() -> None:
+    # 1. Manual-entry style graph with birthOrderKnown=True and 2+ children per couple
+    gf = _person("Thatha", gender="male", birth_year=1930)
+    gm = _person("Paati", gender="female", birth_year=1935)
+    periyappa = _person("Periyappa", gender="male", birth_year=1956)
+    father = _person("Father", gender="male", birth_year=1960)
+    chithappa = _person("Chithappa", gender="male", birth_year=1964)
+    athai = _person("Athai", gender="female", birth_year=1967)
+
+    periyamma = _person("Periyamma", gender="female", birth_year=1958)
+    cousin_d = _person("CousinDaughter", gender="female", birth_year=1985)
+    cousin_yb = _person("CousinYoungerBro", gender="male", birth_year=1988)
+
+    chithi = _person("Chithi", gender="female", birth_year=1966)
+    chithi_c1 = _person("ChithiC1", gender="female", birth_year=1992)
+    chithi_c2 = _person("ChithiC2", gender="male", birth_year=1995)
+
+    maama_fsh = _person("MaamaFSH", gender="male", birth_year=1963)
+    athai_c1 = _person("AthaiC1", gender="female", birth_year=1993)
+    athai_c2 = _person("AthaiC2", gender="male", birth_year=1996)
+
+    mgf = _person("MGF", gender="male", birth_year=1932)
+    mgm = _person("MGM", gender="female", birth_year=1937)
+    m_elder_sis = _person("MotherElderSis", gender="female", birth_year=1959)
+    mother = _person("Mother", gender="female", birth_year=1963)
+    m_periyappa = _person("MaternalPeriyappa", gender="male", birth_year=1957)
+    mes_c1 = _person("MESC1", gender="female", birth_year=1986)
+    mes_c2 = _person("MESC2", gender="male", birth_year=1989)
+
+    elder_bro = _person("ElderBro", gender="male", birth_year=1986)
+    ego = _person("Ego", gender="male", birth_year=1990)
+    anni = _person("Anni", gender="female", birth_year=1988)
+    nephew1 = _person("Nephew1", gender="male", birth_year=2014)
+    nephew2 = _person("Nephew2", gender="female", birth_year=2017)
+
+    manual_graph = FamilyGraph(
+        schemaVersion=1,
+        people=[
+            gf,
+            gm,
+            periyappa,
+            father,
+            chithappa,
+            athai,
+            periyamma,
+            cousin_d,
+            cousin_yb,
+            chithi,
+            chithi_c1,
+            chithi_c2,
+            maama_fsh,
+            athai_c1,
+            athai_c2,
+            mgf,
+            mgm,
+            m_elder_sis,
+            mother,
+            m_periyappa,
+            mes_c1,
+            mes_c2,
+            elder_bro,
+            ego,
+            anni,
+            nephew1,
+            nephew2,
+        ],
+        unions=[
+            _union(
+                [gf.id, gm.id],
+                [periyappa.id, father.id, chithappa.id, athai.id],
+                birth_order_known=True,
+            ),
+            _union(
+                [periyappa.id, periyamma.id],
+                [cousin_d.id, cousin_yb.id],
+                birth_order_known=True,
+            ),
+            _union([chithappa.id, chithi.id], [chithi_c1.id, chithi_c2.id], birth_order_known=True),
+            _union([athai.id, maama_fsh.id], [athai_c1.id, athai_c2.id], birth_order_known=True),
+            _union([mgf.id, mgm.id], [m_elder_sis.id, mother.id], birth_order_known=True),
+            _union(
+                [m_elder_sis.id, m_periyappa.id],
+                [mes_c1.id, mes_c2.id],
+                birth_order_known=True,
+            ),
+            _union([father.id, mother.id], [elder_bro.id, ego.id], birth_order_known=True),
+            _union([elder_bro.id, anni.id], [nephew1.id, nephew2.id], birth_order_known=True),
+        ],
+    )
+    validate_graph(manual_graph)
+
+    periyamma_paths = solve_kinship_paths(manual_graph, ego.id, periyamma.id)
+    assert len(periyamma_paths) == 1
+    assert [h.edgeType for h in periyamma_paths[0].hops] == ["up", "sibling", "spouse"]
+    periyamma_labels = format_kinship_paths(periyamma_paths, pack="ta-IN")
+    assert [lbl.primaryLabel for lbl in periyamma_labels] == ["Periyamma / பெரியம்மா"]
+    assert periyamma_labels[0].englishGloss == "Father's Elder Brother's Wife"
+    assert not any(
+        "Daughter's Younger Brother's Mother" in lbl.englishGloss for lbl in periyamma_labels
+    )
+
+    chithi_paths = solve_kinship_paths(manual_graph, ego.id, chithi.id)
+    assert len(chithi_paths) == 1
+    assert [h.edgeType for h in chithi_paths[0].hops] == ["up", "sibling", "spouse"]
+    assert format_kinship_path(chithi_paths[0], pack="ta-IN").primaryLabel == "Chithi / சித்தி"
+
+    m_periyappa_paths = solve_kinship_paths(manual_graph, ego.id, m_periyappa.id)
+    assert len(m_periyappa_paths) == 1
+    assert [h.edgeType for h in m_periyappa_paths[0].hops] == ["up", "sibling", "spouse"]
+    m_periyappa_lbl = format_kinship_path(m_periyappa_paths[0], pack="ta-IN")
+    assert m_periyappa_lbl.primaryLabel == "Periyappa / பெரியப்பா"
+    assert m_periyappa_lbl.englishGloss == "Mother's Elder Sister's Husband"
+
+    anni_paths = solve_kinship_paths(manual_graph, ego.id, anni.id)
+    assert len(anni_paths) == 1
+    assert [h.edgeType for h in anni_paths[0].hops] == ["sibling", "spouse"]
+    assert format_kinship_path(anni_paths[0], pack="ta-IN").primaryLabel == "Anni / அண்ணி"
+
+    maama_paths = solve_kinship_paths(manual_graph, ego.id, maama_fsh.id)
+    assert len(maama_paths) == 1
+    assert [h.edgeType for h in maama_paths[0].hops] == ["up", "sibling", "spouse"]
+    maama_lbl = format_kinship_path(maama_paths[0], pack="ta-IN")
+    assert maama_lbl.primaryLabel == "Maama / மாமா"
+    assert maama_lbl.englishGloss == "Father's Sister's Husband"
+
+    # 2. AI-entry style graph (placeholder parent, birthOrderKnown=False, dateless cousins,
+    #    plus Father + Step-Mother having a half-sibling of Ego)
+    ai_gp = Person(id=uuid4(), displayName="Unknown Parent", gender="unknown", isPlaceholder=True)
+    ai_periyappa = _person("AIPeriyappa", gender="male", birth_year=1956)
+    ai_father = _person("AIFather", gender="male", birth_year=1960)
+    ai_mother = _person("AIMother", gender="female", birth_year=1964)
+    ai_step_mother = _person("AIStepMother", gender="female", birth_year=1968)
+    ai_periyamma = _person("AIPeriyamma", gender="female", birth_year=1959)
+    ai_ego = _person("AIEgo", gender="male", birth_year=1990)
+    ai_half_sib = _person("AIHalfSib", gender="male", birth_year=1996)
+    ai_cousin_1 = _person("AICousin1", gender="female")
+    ai_cousin_2 = _person("AICousin2", gender="male")
+
+    ai_graph = FamilyGraph(
+        schemaVersion=1,
+        people=[
+            ai_gp,
+            ai_periyappa,
+            ai_father,
+            ai_mother,
+            ai_step_mother,
+            ai_periyamma,
+            ai_ego,
+            ai_half_sib,
+            ai_cousin_1,
+            ai_cousin_2,
+        ],
+        unions=[
+            _union([ai_gp.id], [ai_periyappa.id, ai_father.id], birth_order_known=False),
+            _union(
+                [ai_periyappa.id, ai_periyamma.id],
+                [ai_cousin_1.id, ai_cousin_2.id],
+                birth_order_known=False,
+            ),
+            _union([ai_father.id, ai_mother.id], [ai_ego.id], birth_order_known=False),
+            _union([ai_father.id, ai_step_mother.id], [ai_half_sib.id], birth_order_known=False),
+        ],
+    )
+    validate_graph(ai_graph)
+
+    ai_periyamma_paths = solve_kinship_paths(ai_graph, ai_ego.id, ai_periyamma.id)
+    assert len(ai_periyamma_paths) == 1
+    assert [h.edgeType for h in ai_periyamma_paths[0].hops] == ["up", "sibling", "spouse"]
+    assert (
+        format_kinship_path(ai_periyamma_paths[0], pack="ta-IN").primaryLabel
+        == "Periyamma / பெரியம்மா"
+    )
+
+    step_mom_paths = solve_kinship_paths(ai_graph, ai_ego.id, ai_step_mother.id)
+    assert len(step_mom_paths) == 1
+    assert [h.edgeType for h in step_mom_paths[0].hops] == ["up", "spouse"]
+    step_mom_lbl = format_kinship_path(step_mom_paths[0], pack="ta-IN")
+    assert step_mom_lbl.primaryLabel == "Father's Wife (Step-Mother)"
+    assert step_mom_lbl.englishGloss == "Father's Wife (Step-Mother)"
+    assert not any([h.edgeType for h in p.hops] == ["sibling", "up"] for p in step_mom_paths)
+
+    batch_ai = solve_primary_paths_from_ego(ai_graph, ai_ego.id)
+    assert batch_ai[ai_periyamma.id] == ai_periyamma_paths[0]
+    assert batch_ai[ai_step_mother.id] == step_mom_paths[0]

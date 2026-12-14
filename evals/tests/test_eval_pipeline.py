@@ -491,10 +491,15 @@ def test_canonical_claim_symmetry_seniority_and_hallucination_rules() -> None:
 
     # 5. Duplicate extra underspecified claims must count as hallucinations (never excuse
     # extra copies of already-matched claims or dilute hallucinatedEdgeRate).
-    dup_pred = scorer.CasePrediction(
+    dup_pred = scorer.CasePrediction.model_construct(
         caseId="unit-01",
         schemaValidPostRetry=True,
-        extraction=Stage1Extraction(
+        retryTriggered=False,
+        latencyMs=None,
+        promptTokens=None,
+        completionTokens=None,
+        errorType="none",
+        extraction=Stage1Extraction.model_construct(
             people=[
                 ExtractedPerson(tempId="a1", displayName="Alice", gender="female"),
                 ExtractedPerson(tempId="a2", displayName="Bob", gender="male"),
@@ -532,6 +537,7 @@ def test_canonical_claim_symmetry_seniority_and_hallucination_rules() -> None:
                     relationTerm="chithi",
                 ),
             ],
+            ambiguityNotes=[],
         ),
     )
     dup_score = scorer.score_case(base_case, dup_pred)
