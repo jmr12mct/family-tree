@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | v0.5 (Milestones 1, 2 & 2.1 Shipped — Next: Public-Release Gate & v3 Backlog) |
+| **Status** | v0.6 (Milestones 1, 2 & 2.1 Waves 1–2 Shipped — Next: Public-Release Gate & v3 Backlog) |
 | **Repository** | `https://github.com/jmr12mct/family-tree.git` |
 | **Project Constitution** | [`AGENTS.md`](../AGENTS.md) |
 | **Target Stack** | React + Vite (TypeScript) UI · Python (FastAPI + Pydantic) Backend · Local SQLite Storage · Local Ollama (100% Local Runtime) + Offline CLI Evals (Gemini API / Optional One-Time Claude API Frontier Baselines Only) |
@@ -12,7 +12,7 @@
 
 ## 1. Problem Statement, Delivery Context & Domain Glossary
 
-Milestones 1, 2, and 2.1 (Wave 1) are shipped and archived under `openspec/changes/archive/`, governed by this PRD, accepted Architecture Decision Records (`docs/adr/`), and canonical OpenSpec specifications (`openspec/specs/`, where changes follow `propose → apply → verify → archive`).
+Milestones 1, 2, and 2.1 (Waves 1–2) are shipped and archived under `openspec/changes/archive/`, governed by this PRD, accepted Architecture Decision Records (`docs/adr/`), and canonical OpenSpec specifications (`openspec/specs/`, where changes follow `propose → apply → verify → archive`).
 
 This project builds a **Universal Family Tree AI Application**—a deterministic graph application with an LLM-assisted unstructured ingestion pipeline, **not** an autonomous agent. It is **designed and stress-tested around Tamil / South Indian (Dravidian) genealogy as the flagship domain standard and reference cultural pack**, because Dravidian kinship is a strict superset of Western genealogy: it requires relative sibling seniority even without birth dates, cross- vs. parallel-relative path tracking, inter-generational collateral unions, concurrent historical unions, pet-name aliases, and patronymic initials.
 
@@ -150,7 +150,7 @@ Each Milestone maps to a **GitHub Milestone (Epic)**; each User Story (`US-*`) m
 
 ### Milestone 2 (v2 / Kinship Engine, Bilingual `ta-IN` Pack, Local AI Ingestion & Deterministic Evals) — Complete (Shipped)
 *Goal: Add canonical multi-path kinship + bilingual Tamil labels, local-only Ollama note ingestion with stateless Stage 2 disambiguation, HITL diff preview, PII-safe logs, and 100% deterministic golden evals.*  
-*Post-M2 Dogfooding Polish (M2.1 Wave 1):* Shipped and archived at [`openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/`](../openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/).
+*Post-M2 Dogfooding Polish:* Wave 1 shipped and archived at [`openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/`](../openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/); Wave 2 (QA kinship fixes, cross-cousin evals, offline Demo Mode kinship & 1-command local startup) shipped and archived at [`openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/`](../openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/).
 
 | ID | User Story | Priority | Acceptance Criteria |
 |---|---|---|---|
