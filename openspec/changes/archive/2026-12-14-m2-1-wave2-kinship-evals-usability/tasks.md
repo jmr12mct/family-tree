@@ -25,5 +25,5 @@
 ## 5. Verification, PR/CI, Merge & OpenSpec Archive
 
 - [x] 5.1 Run full verification gates: `openspec validate --specs --strict`, `scripts/check_hygiene.py --tracked`, backend `ruff` / `pyright` / `pytest`, OpenAPI→TS and Demo Kinship drift checks, frontend `typecheck` / `lint` / `test` / `build`, and offline `evals` pytest + replay.
-- [ ] 5.2 Open PR from `feat/m2-1-wave2-qa-evals-usability` referencing `Closes #38, Closes #39, Closes #40, Closes #41, Closes #42`, verify green CI checks (`ubuntu-latest` and `windows-latest`), Squash & Merge to `main`, and close Milestone #4.
-- [ ] 5.3 Sync canonical `openspec/specs/`, archive `m2-1-wave2-kinship-evals-usability` via `openspec archive`, and update `AGENTS.md`, `README.md`, `docs/PRD.md`, and `openspec/config.yaml` in a follow-up PR.
+- [x] 5.2 Open PR from `feat/m2-1-wave2-qa-evals-usability` referencing `Closes #38, Closes #39, Closes #40, Closes #41, Closes #42`, verify green CI checks (`ubuntu-latest` and `windows-latest`), Squash & Merge to `main`, and close Milestone #4.
+- [x] 5.3 Sync canonical `openspec/specs/`, archive `m2-1-wave2-kinship-evals-usability` via `openspec archive`, and update `AGENTS.md`, `README.md`, `docs/PRD.md`, and `openspec/config.yaml` in a follow-up PR.
