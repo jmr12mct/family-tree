@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | v0.4.1 (ADRs Accepted — Ready for Milestone 1 OpenSpec) |
+| **Status** | v0.5 (Milestones 1, 2 & 2.1 Shipped — Next: Public-Release Gate & v3 Backlog) |
 | **Repository** | `https://github.com/jmr12mct/family-tree.git` |
 | **Project Constitution** | [`AGENTS.md`](../AGENTS.md) |
 | **Target Stack** | React + Vite (TypeScript) UI · Python (FastAPI + Pydantic) Backend · Local SQLite Storage · Local Ollama (100% Local Runtime) + Offline CLI Evals (Gemini API / Optional One-Time Claude API Frontier Baselines Only) |
@@ -10,9 +10,9 @@
 
 ---
 
-## 1. Problem Statement, Greenfield Context & Domain Glossary
+## 1. Problem Statement, Delivery Context & Domain Glossary
 
-This is a **greenfield repository**—no application code exists yet. All requirements, lean Architecture Decision Records (`docs/adr/`), and formal OpenSpec specifications (`openspec/`, where changes follow `propose → apply → verify → archive`) are authored before writing code.
+Milestones 1, 2, and 2.1 (Wave 1) are shipped and archived under `openspec/changes/archive/`, governed by this PRD, accepted Architecture Decision Records (`docs/adr/`), and canonical OpenSpec specifications (`openspec/specs/`, where changes follow `propose → apply → verify → archive`).
 
 This project builds a **Universal Family Tree AI Application**—a deterministic graph application with an LLM-assisted unstructured ingestion pipeline, **not** an autonomous agent. It is **designed and stress-tested around Tamil / South Indian (Dravidian) genealogy as the flagship domain standard and reference cultural pack**, because Dravidian kinship is a strict superset of Western genealogy: it requires relative sibling seniority even without birth dates, cross- vs. parallel-relative path tracking, inter-generational collateral unions, concurrent historical unions, pet-name aliases, and patronymic initials.
 
@@ -134,7 +134,7 @@ flowchart LR
 Each Milestone maps to a **GitHub Milestone (Epic)**; each User Story (`US-*`) maps to one or more **GitHub Issues** refined via **OpenSpec** prior to implementation.  
 **Priority Gate Policy:** **`P0`** stories are mandatory milestone completion gates; **`P1`** stories are post-core polish within the milestone (non-blocking for core completion).
 
-### Milestone 1 (v1 / Lean Core Tree MVP): Deterministic DAG, Proven Layout & Local Persistence
+### Milestone 1 (v1 / Lean Core Tree MVP): Deterministic DAG, Proven Layout & Local Persistence — Complete (Shipped)
 *Goal: Deliver a fast, zero-overlap Family Tree app with unified placeholder handling, `mergePeople`, undo, search, JSON backup, and full test coverage before introducing kinship packs or LLM complexity.*
 
 | ID | User Story | Priority | Acceptance Criteria |
@@ -148,8 +148,9 @@ Each Milestone maps to a **GitHub Milestone (Epic)**; each User Story (`US-*`) m
 
 ---
 
-### Milestone 2 (v2 / Kinship Engine, Bilingual `ta-IN` Pack, Local AI Ingestion & Deterministic Evals)
-*Goal: Add canonical multi-path kinship + bilingual Tamil labels, local-only Ollama note ingestion with stateless Stage 2 disambiguation, HITL diff preview, PII-safe logs, and 100% deterministic golden evals.*
+### Milestone 2 (v2 / Kinship Engine, Bilingual `ta-IN` Pack, Local AI Ingestion & Deterministic Evals) — Complete (Shipped)
+*Goal: Add canonical multi-path kinship + bilingual Tamil labels, local-only Ollama note ingestion with stateless Stage 2 disambiguation, HITL diff preview, PII-safe logs, and 100% deterministic golden evals.*  
+*Post-M2 Dogfooding Polish (M2.1 Wave 1):* Shipped and archived at [`openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/`](../openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/).
 
 | ID | User Story | Priority | Acceptance Criteria |
 |---|---|---|---|
