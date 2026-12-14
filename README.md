@@ -11,11 +11,12 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 | Phase | Status | Artifact |
 |---|---|---|
 | **Project Constitution & Privacy Rules** | Complete | [`AGENTS.md`](AGENTS.md) |
-| **Product Requirements (`v0.5`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
+| **Product Requirements (`v0.6`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
 | **Architecture Decisions (`ADR-001`, `ADR-002`, `ADR-003`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
 | **OpenSpec Proposals & Milestone 1 App** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-08-m1-core-tree-mvp`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md))* |
 | **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-kinship-ingestion-evals`](openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/proposal.md))* + [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) + [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) |
 | **Milestone 2.1 (Dogfooding Polish Wave 1)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-1-ingestion-kinship-polish`](openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/proposal.md))* + [`evals/reports/m2_1_test_scorecard.md`](evals/reports/m2_1_test_scorecard.md) *(GitHub Issues `#26`–`#30`, `#32`)* |
+| **Milestone 2.1 Wave 2 (QA Kinship, Eval Polish, Demo Kinship & Launcher)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-14-m2-1-wave2-kinship-evals-usability`](openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/proposal.md))* + [`evals/reports/m2_1_wave2_test_scorecard.md`](evals/reports/m2_1_wave2_test_scorecard.md) *(GitHub Issues `#38`–`#42`)* |
 
 ---
 
@@ -220,4 +221,5 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/
   - [`openspec/changes/archive/2026-12-08-m1-core-tree-mvp/`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md) — Archived Milestone 1 blueprint (`proposal.md`, `design.md`, `tasks.md`)
   - [`openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/`](openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/proposal.md) — Archived Milestone 2 blueprint (`proposal.md`, `design.md`, `tasks.md`)
   - [`openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/`](openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/proposal.md) — Archived Milestone 2.1 Dogfooding Polish Wave 1 blueprint (`proposal.md`, `design.md`, `tasks.md`)
+  - [`openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/`](openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/proposal.md) — Archived Milestone 2.1 Wave 2 blueprint (`proposal.md`, `design.md`, `tasks.md`)
 - [`evals/`](evals/pyproject.toml) — Isolated 100% deterministic golden eval suite (`evals/datasets/{dev,test}.json`, `evals/scorer.py`, `evals/runner.py`, recorded CI replay fixtures, and committed scorecards [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md), [`evals/reports/m2_1_test_scorecard.md`](evals/reports/m2_1_test_scorecard.md) & [`evals/reports/m2_1_wave2_test_scorecard.md`](evals/reports/m2_1_wave2_test_scorecard.md))
