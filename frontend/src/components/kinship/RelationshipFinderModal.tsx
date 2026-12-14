@@ -12,7 +12,7 @@ export interface RelationshipFinderModalProps {
   graph: FamilyGraph;
   languagePack: LanguagePack;
   initialEgoId?: string | null;
-  isDemoMode: boolean;
+  isDemoMode?: boolean;
   onChangeLanguagePack: (pack: LanguagePack) => void;
   onFindRelationship: (
     egoId: string,
@@ -54,7 +54,6 @@ export function RelationshipFinderModal({
   graph,
   languagePack,
   initialEgoId = null,
-  isDemoMode,
   onChangeLanguagePack,
   onFindRelationship,
   onClose,
@@ -73,8 +72,7 @@ export function RelationshipFinderModal({
   const wasActiveOpenRef = useRef<boolean>(false);
 
   useEffect(() => {
-    const activeOpen = isOpen && !isDemoMode;
-    if (!activeOpen) {
+    if (!isOpen) {
       wasActiveOpenRef.current = false;
       requestSeqRef.current += 1;
       setEgoId(initialEgoId ?? "");
@@ -97,10 +95,10 @@ export function RelationshipFinderModal({
       setError(null);
       setIsLoading(false);
     }
-  }, [isOpen, isDemoMode, initialEgoId]);
+  }, [isOpen, initialEgoId]);
 
   useEffect(() => {
-    if (!isOpen || isDemoMode) {
+    if (!isOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -110,10 +108,10 @@ export function RelationshipFinderModal({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, isDemoMode, onClose]);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
-    if (!isOpen || isDemoMode) {
+    if (!isOpen) {
       return;
     }
 
@@ -157,7 +155,7 @@ export function RelationshipFinderModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, isDemoMode, egoId, targetId, languagePack, onFindRelationship]);
+  }, [isOpen, egoId, targetId, languagePack, onFindRelationship]);
 
   const filteredEgoPeople = useMemo(
     () => filterPeopleByQuery(people, egoSearch),
@@ -169,7 +167,7 @@ export function RelationshipFinderModal({
     [people, targetSearch],
   );
 
-  if (!isOpen || isDemoMode) {
+  if (!isOpen) {
     return null;
   }
 

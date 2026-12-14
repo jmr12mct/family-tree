@@ -25,7 +25,11 @@ import type {
   AddSpouseParams,
 } from "../components/inspector";
 import type { DeleteTarget } from "../components/modals";
-import { DEMO_PRESETS, type DemoPresetId } from "../demo";
+import {
+  DEMO_PRESETS,
+  getDemoKinshipFrom,
+  type DemoPresetId,
+} from "../demo";
 import {
   EMPTY_GRAPH,
   entityExistsInGraph,
@@ -125,11 +129,14 @@ export interface WorkspaceActions {
 
 export type UseWorkspaceReturn = WorkspaceState & WorkspaceActions;
 
+const EMPTY_KINSHIP_LABELS: Record<string, KinshipAnchorLabel> = {};
+
 export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn {
   const [mode, setMode] = useState<WorkspaceMode>("personal");
   const modeRef = useRef<WorkspaceMode>("personal");
   const modeEpochRef = useRef<number>(0);
   const [demoPresetId, setDemoPresetId] = useState<DemoPresetId>("tamil");
+  const demoPresetIdRef = useRef<DemoPresetId>("tamil");
   const [personalData, setPersonalData] = useState<PersonalWorkspaceData>({
     snapshotId: null,
     canUndo: false,
@@ -1204,6 +1211,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       modeEpochRef.current += 1;
       modeRef.current = "demo";
       if (presetId) {
+        demoPresetIdRef.current = presetId;
         setDemoPresetId(presetId);
       }
       setMode("demo");
@@ -1252,6 +1260,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   const selectDemoPreset = useCallback(
     (presetId: DemoPresetId) => {
       modeEpochRef.current += 1;
+      demoPresetIdRef.current = presetId;
       setDemoPresetId(presetId);
       setSelectedPersonId(null);
       setSelectedUnionId(null);
@@ -1259,9 +1268,10 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       setFocusRequest(null);
       setErrorMessage(null);
       setNoticeMessage(null);
+      resetAnchorState();
       closeAllModals();
     },
-    [closeAllModals],
+    [closeAllModals, resetAnchorState],
   );
 
   const downloadDemoSampleJson = useCallback(() => {
@@ -1273,10 +1283,17 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
 
   const setAnchorPerson = useCallback(
     (personId: string | null) => {
-      if (modeRef.current === "demo") {
+      if (personId === null) {
+        resetAnchorState();
         return;
       }
-      if (personId === null) {
+      if (
+        modeRef.current === "demo" &&
+        !findPersonInGraph(
+          DEMO_PRESETS[demoPresetIdRef.current].graph,
+          personId,
+        )
+      ) {
         resetAnchorState();
         return;
       }
@@ -1301,9 +1318,6 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   }, []);
 
   const openRelationshipFinder = useCallback(() => {
-    if (modeRef.current === "demo") {
-      return;
-    }
     setIsRelationshipFinderOpen(true);
   }, []);
 
@@ -1445,6 +1459,23 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     resetAnchorState,
   ]);
 
+  const demoKinshipLabelsByPersonId = useMemo(() => {
+    if (mode !== "demo" || anchorPersonId === null) {
+      return EMPTY_KINSHIP_LABELS;
+    }
+    if (!findPersonInGraph(activeGraph, anchorPersonId)) {
+      return EMPTY_KINSHIP_LABELS;
+    }
+    return (
+      getDemoKinshipFrom(demoPresetId, anchorPersonId, languagePack).labels ??
+      EMPTY_KINSHIP_LABELS
+    );
+  }, [mode, anchorPersonId, activeGraph, demoPresetId, languagePack]);
+
+  const effectiveKinshipLabelsByPersonId = isDemoMode
+    ? demoKinshipLabelsByPersonId
+    : kinshipLabelsByPersonId;
+
   const mergeSourcePerson = useMemo(
     () =>
       isDemoMode
@@ -1481,7 +1512,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     importErrorDetails,
     anchorPersonId,
     languagePack,
-    kinshipLabelsByPersonId,
+    kinshipLabelsByPersonId: effectiveKinshipLabelsByPersonId,
     isKinshipLoading,
     isRelationshipFinderOpen,
     isNoteImportOpen,

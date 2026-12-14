@@ -361,10 +361,8 @@ export function TreeCanvas({
             if (!person) return null;
             const isSelected = selectedPersonId === person.id;
             const isHighlighted = highlightedSet.has(person.id);
-            const isAnchor = !isDemoMode && anchorPersonId === person.id;
-            const kinshipLabel = !isDemoMode
-              ? (kinshipLabelsByPersonId[person.id] ?? null)
-              : null;
+            const isAnchor = anchorPersonId === person.id;
+            const kinshipLabel = kinshipLabelsByPersonId[person.id] ?? null;
 
             if (node.kind === "placeholder" || person.isPlaceholder) {
               return (

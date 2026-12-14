@@ -21,10 +21,6 @@ export interface TopBarProps {
   onToggleDemoMode: () => void;
 }
 
-const DEMO_OFFLINE_PACK_TITLE =
-  "Available in Personal Mode only (Demo Mode is offline)";
-const DEMO_OFFLINE_FINDER_TITLE =
-  "Relationship Finder is disabled in Demo Mode (read-only offline mode)";
 const DEMO_OFFLINE_NOTE_IMPORT_TITLE =
   "AI Note Import is disabled in Demo Mode (read-only offline mode)";
 
@@ -70,8 +66,6 @@ export function TopBar({
           <button
             type="button"
             aria-pressed={languagePack === "en-generic"}
-            disabled={isDemoMode}
-            title={isDemoMode ? DEMO_OFFLINE_PACK_TITLE : undefined}
             onClick={() => onChangeLanguagePack?.("en-generic")}
           >
             English
@@ -79,8 +73,6 @@ export function TopBar({
           <button
             type="button"
             aria-pressed={languagePack === "ta-IN"}
-            disabled={isDemoMode}
-            title={isDemoMode ? DEMO_OFFLINE_PACK_TITLE : undefined}
             onClick={() => onChangeLanguagePack?.("ta-IN")}
           >
             தமிழ் (ta-IN)
@@ -89,20 +81,18 @@ export function TopBar({
 
         <button
           type="button"
-          disabled={isDemoMode || personCount < 2}
+          disabled={personCount < 2}
           title={
-            isDemoMode
-              ? DEMO_OFFLINE_FINDER_TITLE
-              : personCount < 2
-                ? "Add at least two people to find relationships"
-                : undefined
+            personCount < 2
+              ? "Add at least two people to find relationships"
+              : undefined
           }
           onClick={() => onOpenRelationshipFinder?.()}
         >
           Relationship Finder
         </button>
 
-        {anchorPersonName && !isDemoMode ? (
+        {anchorPersonName ? (
           <div className="ft-anchor-pill" data-testid="topbar-anchor-pill">
             <span>Anchor: {anchorPersonName}</span>
             <button

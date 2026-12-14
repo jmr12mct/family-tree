@@ -738,16 +738,115 @@ describe("App black-box integration", () => {
     ).not.toBeInTheDocument();
     expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(2);
 
-    // Enter Demo Mode -> all M2 kinship controls disabled, zero kinship calls
+    // Enter Demo Mode -> offline kinship controls enabled while AI Note Import & mutations stay disabled
+    const DEMO_MURUGAN_ID = "c24e20f7-50fd-4cfc-acd3-2cd6fab23196";
+    const DEMO_MEENAKSHI_ID = "d9ed4d1c-4e13-43a9-b013-c7b8c8410fd3";
+    const DEMO_SENTHIL_ID = "1897fbd0-3d34-4903-a3f8-7744328ada71";
+
     fireEvent.click(screen.getByRole("button", { name: "Demo Mode" }));
     expect(
       screen.getByRole("button", { name: "Relationship Finder" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     expect(
       within(
         screen.getByRole("group", { name: "Kinship language pack" }),
       ).getByRole("button", { name: "தமிழ் (ta-IN)" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Import from Notes (AI)" }),
     ).toBeDisabled();
+
+    // Language pack carried over as ta-IN from Personal Mode; test toggling en-generic <-> ta-IN with Anchor on K. Murugan
+    fireEvent.click(screen.getByTestId(`person-card-${DEMO_MURUGAN_ID}`));
+    const demoSetAnchorBtn = screen.getByRole("button", {
+      name: "Set as Anchor",
+    });
+    expect(demoSetAnchorBtn).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete Person" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Merge Duplicate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "+ Add Person" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Export JSON" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Import JSON" })).toBeDisabled();
+
+    fireEvent.click(demoSetAnchorBtn);
+    expect(screen.getByTestId("topbar-anchor-pill")).toHaveTextContent(
+      "Anchor: K. Murugan",
+    );
+    expect(screen.getByTestId(`kinship-badge-${DEMO_MURUGAN_ID}`)).toHaveTextContent(
+      "Anchor",
+    );
+    expect(screen.getByTestId(`kinship-badge-${DEMO_MEENAKSHI_ID}`)).toHaveTextContent(
+      "Manaivi / மனைவி",
+    );
+    expect(screen.getByTestId(`kinship-badge-${DEMO_SENTHIL_ID}`)).toHaveTextContent(
+      "Marumagan / மருமகன்",
+    );
+
+    // Switch to English in TopBar
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: "Kinship language pack" }),
+      ).getByRole("button", { name: "English" }),
+    );
+    expect(screen.getByTestId(`kinship-badge-${DEMO_MEENAKSHI_ID}`)).toHaveTextContent(
+      "Wife",
+    );
+    expect(screen.getByTestId(`kinship-badge-${DEMO_SENTHIL_ID}`)).toHaveTextContent(
+      "Cross-Nephew",
+    );
+
+    // Open Relationship Finder in Demo Mode and inspect uncle-niece dual paths (V. Meenakshi -> K. Murugan)
+    fireEvent.click(
+      screen.getByRole("button", { name: "Relationship Finder" }),
+    );
+    const demoRfDialog = screen.getByRole("dialog", {
+      name: "Relationship Finder",
+    });
+    fireEvent.change(within(demoRfDialog).getByLabelText("Person A (Ego)"), {
+      target: { value: DEMO_MEENAKSHI_ID },
+    });
+    fireEvent.change(within(demoRfDialog).getByLabelText("Person B (Target)"), {
+      target: { value: DEMO_MURUGAN_ID },
+    });
+    await waitFor(() => {
+      const results = within(demoRfDialog).getByTestId(
+        "relationship-finder-results",
+      );
+      expect(results).toHaveTextContent("Husband");
+      expect(results).toHaveTextContent("also Mother's Brother");
+    });
+
+    // Toggle to ta-IN inside Demo Relationship Finder
+    fireEvent.click(
+      within(
+        within(demoRfDialog).getByRole("group", {
+          name: "Relationship Finder language pack",
+        }),
+      ).getByRole("button", { name: "தமிழ் (ta-IN)" }),
+    );
+    await waitFor(() => {
+      const results = within(demoRfDialog).getByTestId(
+        "relationship-finder-results",
+      );
+      expect(results).toHaveTextContent("Kanavar / கணவர்");
+      expect(results).toHaveTextContent("also Maama / மாமா (Mother's Brother)");
+    });
+    fireEvent.click(within(demoRfDialog).getByRole("button", { name: "Close" }));
+
+    // Clear Anchor from TopBar pill
+    fireEvent.click(
+      within(screen.getByTestId("topbar-anchor-pill")).getByRole("button", {
+        name: "Clear Anchor",
+      }),
+    );
+    expect(screen.queryByTestId("topbar-anchor-pill")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId(`kinship-badge-${DEMO_MEENAKSHI_ID}`),
+    ).not.toBeInTheDocument();
+
+    // Still zero extra backend kinship calls and zero fetch calls!
     expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(2);
     expect(mockClient.getKinshipBetween).toHaveBeenCalledTimes(1);
     expect(fetchSpy).not.toHaveBeenCalled();

@@ -111,10 +111,28 @@ export interface ApiClient {
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
 
-function resolveBaseUrl(baseUrl?: string): string {
-  const envUrl = import.meta.env?.VITE_API_BASE_URL as string | undefined;
-  const raw = baseUrl ?? envUrl ?? DEFAULT_API_BASE_URL;
-  return raw.replace(/\/+$/, "");
+export function resolveBaseUrl(baseUrl?: string): string {
+  if (baseUrl !== undefined) {
+    return baseUrl.trim().replace(/\/+$/, "");
+  }
+
+  const rawEnvUrl = import.meta.env?.VITE_API_BASE_URL as string | undefined;
+  const envUrl = typeof rawEnvUrl === "string" ? rawEnvUrl.trim() : "";
+  if (envUrl.length > 0) {
+    return envUrl.replace(/\/+$/, "");
+  }
+
+  if (
+    typeof window !== "undefined" &&
+    !import.meta.env?.DEV &&
+    import.meta.env?.MODE !== "test" &&
+    (window.location.protocol === "http:" ||
+      window.location.protocol === "https:")
+  ) {
+    return "";
+  }
+
+  return DEFAULT_API_BASE_URL;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

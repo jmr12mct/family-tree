@@ -824,9 +824,20 @@ def format_kinship_path(
 
             if h0.targetGender == h1.targetGender:
                 # #21 Parallel Cousin
+                sib_sen_prefix = (
+                    "Elder "
+                    if h1.seniority == "elder"
+                    else ("Younger " if h1.seniority == "younger" else "")
+                )
                 if path.egoVsTargetSeniority in ("elder", "younger"):
                     sen_word = "Elder" if path.egoVsTargetSeniority == "elder" else "Younger"
-                    gloss = f"{parent_word}'s {sib_word}'s {sen_word} {child_word}"
+                    if h1.seniority in ("elder", "younger"):
+                        gloss = (
+                            f"{parent_word}'s {sib_sen_prefix}{sib_word}'s "
+                            f"{child_word} ({sen_word})"
+                        )
+                    else:
+                        gloss = f"{parent_word}'s {sib_word}'s {sen_word} {child_word}"
                     if h2.targetGender == "male":
                         if path.egoVsTargetSeniority == "elder":
                             return _make_canonical(
@@ -867,10 +878,10 @@ def format_kinship_path(
                         is_consanguineal=is_consang,
                     )
 
-                base_gloss = f"{parent_word}'s {sib_word}'s {child_word}"
-                hint = "(Anna / Thambi)" if h2.targetGender == "male" else "(Akka / Thangai)"
+                base_gloss = f"{parent_word}'s {sib_sen_prefix}{sib_word}'s {child_word}"
+                short_ta = "Anna / Thambi" if h2.targetGender == "male" else "Akka / Thangai"
                 return _make_fallback(
-                    primary_label=f"{base_gloss} {hint}" if pack == "ta-IN" else "Parallel Cousin",
+                    primary_label=short_ta if pack == "ta-IN" else "Parallel Cousin",
                     english_gloss=base_gloss,
                     hop_count=hop_count,
                     is_consanguineal=is_consang,

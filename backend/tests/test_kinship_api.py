@@ -353,3 +353,148 @@ def test_kinship_api_zero_pii_in_logs_and_errors(
     assert canary_alias not in caplog.text
     assert canary_notes not in caplog.text
     assert canary_query not in caplog.text
+
+
+def test_kinship_api_married_in_periyamma_chithi_anni_maama_and_step_mother_no_detours(
+    tmp_path: Path,
+) -> None:
+    client, _ = _make_client(tmp_path)
+    with client:
+        gf = _create_person(client, "Thatha", "male", birth_year=1930)
+        gm = _create_person(client, "Paati", "female", birth_year=1935)
+        periyappa = _create_person(client, "Periyappa", "male", birth_year=1956)
+        father = _create_person(client, "Father", "male", birth_year=1960)
+        chithappa = _create_person(client, "Chithappa", "male", birth_year=1964)
+        athai = _create_person(client, "Athai", "female", birth_year=1967)
+
+        periyamma = _create_person(client, "Periyamma", "female", birth_year=1958)
+        cousin_d = _create_person(client, "CousinD", "female", birth_year=1985)
+        cousin_yb = _create_person(client, "CousinYB", "male", birth_year=1988)
+
+        chithi = _create_person(client, "Chithi", "female", birth_year=1966)
+        ch_c1 = _create_person(client, "ChC1", "female", birth_year=1992)
+        ch_c2 = _create_person(client, "ChC2", "male", birth_year=1995)
+
+        maama_fsh = _create_person(client, "MaamaFSH", "male", birth_year=1963)
+        at_c1 = _create_person(client, "AtC1", "female", birth_year=1993)
+        at_c2 = _create_person(client, "AtC2", "male", birth_year=1996)
+
+        mgf = _create_person(client, "MGF", "male", birth_year=1932)
+        mgm = _create_person(client, "MGM", "female", birth_year=1937)
+        m_elder_sis = _create_person(client, "MElderSis", "female", birth_year=1959)
+        mother = _create_person(client, "Mother", "female", birth_year=1963)
+        m_periyappa = _create_person(client, "MPeriyappa", "male", birth_year=1957)
+        mes_c1 = _create_person(client, "MESC1", "female", birth_year=1986)
+        mes_c2 = _create_person(client, "MESC2", "male", birth_year=1989)
+
+        elder_bro = _create_person(client, "ElderBro", "male", birth_year=1986)
+        ego = _create_person(client, "Ego", "male", birth_year=1990)
+        anni = _create_person(client, "Anni", "female", birth_year=1988)
+        n1 = _create_person(client, "Nephew1", "male", birth_year=2014)
+        n2 = _create_person(client, "Nephew2", "female", birth_year=2017)
+
+        step_mom = _create_person(client, "StepMom", "female", birth_year=1968)
+        half_sib = _create_person(client, "HalfSib", "male", birth_year=1996)
+
+        _create_union(client, [gf, gm], [periyappa, father, chithappa, athai])
+        _create_union(client, [periyappa, periyamma], [cousin_d, cousin_yb])
+        _create_union(client, [chithappa, chithi], [ch_c1, ch_c2])
+        _create_union(client, [athai, maama_fsh], [at_c1, at_c2])
+        _create_union(client, [mgf, mgm], [m_elder_sis, mother])
+        _create_union(client, [m_elder_sis, m_periyappa], [mes_c1, mes_c2])
+        _create_union(client, [father, mother], [elder_bro, ego])
+        _create_union(client, [elder_bro, anni], [n1, n2])
+        _create_union(client, [father, step_mom], [half_sib])
+
+        expectations = [
+            (periyamma, "Periyamma / பெரியம்மா", "Father's Elder Brother's Wife"),
+            (chithi, "Chithi / சித்தி", "Father's Younger Brother's Wife"),
+            (m_periyappa, "Periyappa / பெரியப்பா", "Mother's Elder Sister's Husband"),
+            (anni, "Anni / அண்ணி", "Elder Brother's Wife"),
+            (maama_fsh, "Maama / மாமா", "Father's Sister's Husband"),
+            (step_mom, "Father's Wife (Step-Mother)", "Father's Wife (Step-Mother)"),
+        ]
+        for target_id, expected_label, expected_gloss in expectations:
+            r = client.get(f"/api/kinship/between?egoId={ego}&targetId={target_id}&pack=ta-IN")
+            assert r.status_code == 200
+            body = r.json()
+            assert body["primary"]["primaryLabel"] == expected_label
+            assert body["primary"]["englishGloss"] == expected_gloss
+            assert body["secondary"] == []
+
+        r_from = client.get(f"/api/kinship/from/{ego}?pack=ta-IN")
+        assert r_from.status_code == 200
+        labels = r_from.json()["labels"]
+        assert labels[periyamma]["primaryLabel"] == "Periyamma / பெரியம்மா"
+        assert labels[chithi]["primaryLabel"] == "Chithi / சித்தி"
+        assert labels[m_periyappa]["primaryLabel"] == "Periyappa / பெரியப்பா"
+        assert labels[anni]["primaryLabel"] == "Anni / அண்ணி"
+        assert labels[maama_fsh]["primaryLabel"] == "Maama / மாமா"
+        assert labels[step_mom]["primaryLabel"] == "Father's Wife (Step-Mother)"
+
+
+def test_kinship_api_parallel_cousin_parent_seniority_and_dateless_fallbacks(
+    tmp_path: Path,
+) -> None:
+    client, _ = _make_client(tmp_path)
+    with client:
+        gf = _create_person(client, "Thatha", "male", birth_year=1930)
+        gm = _create_person(client, "Paati", "female", birth_year=1935)
+        periyappa = _create_person(client, "Periyappa", "male", birth_year=1956)
+        father = _create_person(client, "Father", "male", birth_year=1960)
+        chithappa = _create_person(client, "Chithappa", "male", birth_year=1964)
+
+        ego = _create_person(client, "Ego", "male", birth_year=1990)
+        dateless_cousin_f = _create_person(client, "DatelessDaughter", "female")
+        younger_dated_cousin_m = _create_person(client, "YoungerSon", "male", birth_year=1993)
+        older_dated_cousin_f = _create_person(client, "OlderDaughter", "female", birth_year=1987)
+
+        _create_union(client, [gf, gm], [periyappa, father, chithappa])
+        _create_union(client, [father], [ego])
+        _create_union(
+            client,
+            [periyappa],
+            [dateless_cousin_f, younger_dated_cousin_m],
+            birth_order_known=False,
+        )
+        _create_union(client, [chithappa], [older_dated_cousin_f])
+
+        r_dateless_ta = client.get(
+            f"/api/kinship/between?egoId={ego}&targetId={dateless_cousin_f}&pack=ta-IN"
+        )
+        assert r_dateless_ta.status_code == 200
+        b_ta = r_dateless_ta.json()["primary"]
+        assert b_ta["primaryLabel"] == "Akka / Thangai"
+        assert b_ta["englishGloss"] == "Father's Elder Brother's Daughter"
+        assert b_ta["fallbackApplied"] is True
+        assert b_ta["romanized"] is None
+        assert b_ta["tamilScript"] is None
+
+        r_dateless_en = client.get(
+            f"/api/kinship/between?egoId={ego}&targetId={dateless_cousin_f}&pack=en-generic"
+        )
+        assert r_dateless_en.status_code == 200
+        b_en = r_dateless_en.json()["primary"]
+        assert b_en["primaryLabel"] == "Parallel Cousin"
+        assert b_en["englishGloss"] == "Father's Elder Brother's Daughter"
+        assert b_en["fallbackApplied"] is True
+
+        r_dated_younger = client.get(
+            f"/api/kinship/between?egoId={ego}&targetId={younger_dated_cousin_m}&pack=ta-IN"
+        )
+        assert r_dated_younger.status_code == 200
+        assert r_dated_younger.json()["primary"]["primaryLabel"] == "Thambi / தம்பி"
+        assert (
+            r_dated_younger.json()["primary"]["englishGloss"]
+            == "Father's Elder Brother's Son (Younger)"
+        )
+
+        r_dated_older = client.get(
+            f"/api/kinship/between?egoId={ego}&targetId={older_dated_cousin_f}&pack=ta-IN"
+        )
+        assert r_dated_older.status_code == 200
+        assert r_dated_older.json()["primary"]["primaryLabel"] == "Akka / அக்கா"
+        assert (
+            r_dated_older.json()["primary"]["englishGloss"]
+            == "Father's Younger Brother's Daughter (Elder)"
+        )

@@ -1065,7 +1065,11 @@ describe("useWorkspace", () => {
     expect(result.current.kinshipLabelsByPersonId).toEqual({});
   });
 
-  it("enforces Demo Mode isolation for anchor, relationship finder, and zero kinship API calls", async () => {
+  it("supports synchronous offline Anchor kinship and Relationship Finder in Demo Mode, resets anchor across mode/preset switches, and makes zero kinship API calls", async () => {
+    const DEMO_MURUGAN_ID = "c24e20f7-50fd-4cfc-acd3-2cd6fab23196";
+    const DEMO_MEENAKSHI_ID = "d9ed4d1c-4e13-43a9-b013-c7b8c8410fd3";
+    const DEMO_SENTHIL_ID = "1897fbd0-3d34-4903-a3f8-7744328ada71";
+
     const mockClient = createMockApiClient(BASE_GRAPH);
     vi.mocked(mockClient.getKinshipFrom).mockResolvedValueOnce({
       egoId: ALICE_ID,
@@ -1097,7 +1101,7 @@ describe("useWorkspace", () => {
     });
     expect(result.current.isRelationshipFinderOpen).toBe(true);
 
-    // Entering Demo Mode resets anchor, labels, and Relationship Finder
+    // Entering Demo Mode resets Personal Mode anchor, labels, and Relationship Finder
     act(() => {
       result.current.enterDemoMode("tamil");
     });
@@ -1105,23 +1109,63 @@ describe("useWorkspace", () => {
     expect(result.current.kinshipLabelsByPersonId).toEqual({});
     expect(result.current.isRelationshipFinderOpen).toBe(false);
 
-    // Calling setAnchorPerson / openRelationshipFinder in Demo Mode is a no-op
+    // Setting an anchor and toggling language pack in Demo Mode computes labels synchronously with zero backend calls
     act(() => {
-      result.current.setAnchorPerson(ALICE_ID);
+      result.current.setAnchorPerson(DEMO_MURUGAN_ID);
       result.current.openRelationshipFinder();
     });
-    expect(result.current.anchorPersonId).toBeNull();
-    expect(result.current.isRelationshipFinderOpen).toBe(false);
-    expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(1);
-    expect(mockClient.getKinshipBetween).not.toHaveBeenCalled();
+    expect(result.current.anchorPersonId).toBe(DEMO_MURUGAN_ID);
+    expect(result.current.isRelationshipFinderOpen).toBe(true);
+    expect(
+      result.current.kinshipLabelsByPersonId[DEMO_MEENAKSHI_ID]?.primaryLabel,
+    ).toBe("Wife");
+    expect(
+      result.current.kinshipLabelsByPersonId[DEMO_SENTHIL_ID]?.primaryLabel,
+    ).toBe("Cross-Nephew");
 
-    // Exiting Demo Mode leaves anchor & finder reset
+    act(() => {
+      result.current.toggleLanguagePack();
+    });
+    expect(result.current.languagePack).toBe("ta-IN");
+    expect(
+      result.current.kinshipLabelsByPersonId[DEMO_MEENAKSHI_ID]?.primaryLabel,
+    ).toBe("Manaivi / மனைவி");
+    expect(
+      result.current.kinshipLabelsByPersonId[DEMO_SENTHIL_ID]?.primaryLabel,
+    ).toBe("Marumagan / மருமகன்");
+
+    // Switching demo preset resets anchorPersonId and labels so IDs never leak across presets
+    act(() => {
+      result.current.selectDemoPreset("simple");
+    });
+    expect(result.current.demoPresetId).toBe("simple");
+    expect(result.current.anchorPersonId).toBeNull();
+    expect(result.current.kinshipLabelsByPersonId).toEqual({});
+    expect(result.current.isRelationshipFinderOpen).toBe(false);
+
+    // Non-existent ID for active preset is ignored cleanly
+    act(() => {
+      result.current.setAnchorPerson(ALICE_ID);
+    });
+    expect(result.current.anchorPersonId).toBeNull();
+
+    // Exiting Demo Mode resets demo anchor & finder cleanly
+    act(() => {
+      result.current.setAnchorPerson("3cf2eb5e-b258-4b2e-979b-0a8f786b6271");
+      result.current.openRelationshipFinder();
+    });
+    expect(result.current.anchorPersonId).toBe(
+      "3cf2eb5e-b258-4b2e-979b-0a8f786b6271",
+    );
+
     act(() => {
       result.current.exitDemoMode();
     });
     expect(result.current.anchorPersonId).toBeNull();
     expect(result.current.kinshipLabelsByPersonId).toEqual({});
     expect(result.current.isRelationshipFinderOpen).toBe(false);
+    expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(1);
+    expect(mockClient.getKinshipBetween).not.toHaveBeenCalled();
   });
 
   it("clears anchorPersonId and kinshipLabelsByPersonId synchronously on every render commit when anchor disappears via delete, merge, undo, or import", async () => {

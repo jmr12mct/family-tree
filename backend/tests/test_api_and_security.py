@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import MutableMapping
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -361,3 +364,156 @@ def test_canary_pii_never_leaks_in_errors_or_logs(
 
     assert canary not in caplog.text
     assert query_canary not in caplog.text
+
+
+def test_default_allowed_origins_include_same_origin_and_honor_explicit_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s_default = Settings(db_path=tmp_path / "default.db")
+    assert "http://localhost:5173" in s_default.allowed_origins
+    assert "http://127.0.0.1:5173" in s_default.allowed_origins
+    assert "http://127.0.0.1:8000" in s_default.allowed_origins
+    assert "http://localhost:8000" in s_default.allowed_origins
+
+    s_custom_port = Settings(host="::1", port=9001, db_path=tmp_path / "v6.db")
+    assert "http://127.0.0.1:9001" in s_custom_port.allowed_origins
+    assert "http://localhost:9001" in s_custom_port.allowed_origins
+    assert "http://[::1]:9001" in s_custom_port.allowed_origins
+
+    s_explicit = Settings(
+        port=9001,
+        allowed_origins=("http://localhost:5173",),
+        db_path=tmp_path / "explicit.db",
+    )
+    assert s_explicit.allowed_origins == ("http://localhost:5173",)
+
+    static_dir = tmp_path / "dist"
+    monkeypatch.setenv("FAMILYTREE_PORT", "8123")
+    monkeypatch.setenv("FAMILYTREE_STATIC_DIR", str(static_dir))
+    monkeypatch.setenv("FAMILYTREE_DB_PATH", str(tmp_path / "env.db"))
+    monkeypatch.delenv("FAMILYTREE_ALLOWED_ORIGINS", raising=False)
+    s_env = Settings.from_env()
+    assert s_env.static_dir == static_dir
+    assert "http://127.0.0.1:8123" in s_env.allowed_origins
+    assert "http://localhost:8123" in s_env.allowed_origins
+
+    monkeypatch.setenv("FAMILYTREE_ALLOWED_ORIGINS", "http://127.0.0.1:5173")
+    s_env_explicit = Settings.from_env()
+    assert s_env_explicit.allowed_origins == ("http://127.0.0.1:5173",)
+
+
+def test_same_origin_csrf_acceptance_and_evil_origin_rejection(tmp_path: Path) -> None:
+    with _make_client(tmp_path) as client:
+        for origin in ("http://127.0.0.1:8000", "http://localhost:8000"):
+            resp = client.post(
+                "/api/people",
+                json={"displayName": "SameOrigin"},
+                headers={"Origin": origin},
+            )
+            assert resp.status_code == 201
+
+        bad = client.post(
+            "/api/people",
+            json={"displayName": "Evil"},
+            headers={"Origin": "https://evil.example"},
+        )
+        assert bad.status_code == 403
+        assert bad.json()["error"]["code"] == "ERR_FORBIDDEN_ORIGIN"
+
+
+def test_static_dist_serving_spa_fallback_api_404_traversal_and_openapi_parity(
+    tmp_path: Path,
+) -> None:
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    index_html = "<!doctype html><html><body>FamilyTree SPA</body></html>"
+    (dist_dir / "index.html").write_text(index_html, encoding="utf-8")
+    (assets_dir / "app-123.js").write_text("console.log('ok');", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("TOP_SECRET", encoding="utf-8")
+
+    no_static_app = create_app(
+        settings=Settings(db_path=tmp_path / "no_static.db", static_dir=tmp_path / "missing"),
+        init_store=True,
+    )
+    static_app = create_app(
+        settings=Settings(db_path=tmp_path / "static.db", static_dir=dist_dir),
+        init_store=True,
+    )
+
+    assert static_app.openapi() == no_static_app.openapi()
+
+    with TestClient(static_app) as client:
+        root_resp = client.get("/")
+        assert root_resp.status_code == 200
+        assert root_resp.text == index_html
+        assert root_resp.headers.get("cache-control") == "no-cache"
+
+        head_resp = client.head("/")
+        assert head_resp.status_code == 200
+
+        asset_resp = client.get("/assets/app-123.js")
+        assert asset_resp.status_code == 200
+        assert "console.log('ok');" in asset_resp.text
+
+        missing_asset = client.get("/assets/does-not-exist.js")
+        assert missing_asset.status_code == 404
+        assert missing_asset.json()["error"]["code"] == "ERR_NOT_FOUND"
+
+        spa_fallback = client.get("/tree/person-123")
+        assert spa_fallback.status_code == 200
+        assert spa_fallback.text == index_html
+        assert spa_fallback.headers.get("cache-control") == "no-cache"
+
+        api_missing = client.get("/api/nonexistent")
+        assert api_missing.status_code == 404
+        assert api_missing.json()["error"]["code"] == "ERR_NOT_FOUND"
+
+        api_root = client.get("/api")
+        assert api_root.status_code == 404
+        assert api_root.json()["error"]["code"] == "ERR_NOT_FOUND"
+
+        traversal_encoded = client.get("/%2e%2e/secret.txt")
+        assert traversal_encoded.status_code == 404
+        assert "TOP_SECRET" not in traversal_encoded.text
+
+        traversal_assets = client.get("/assets/%2e%2e/%2e%2e/secret.txt")
+        assert traversal_assets.status_code == 404
+        assert "TOP_SECRET" not in traversal_assets.text
+
+    # Also verify raw un-normalized ASGI paths cannot traverse outside static_dir.
+    async def _raw_asgi_get(raw_path: str) -> tuple[int, bytes]:
+        status = 0
+        chunks: list[bytes] = []
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: MutableMapping[str, Any]) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = int(message["status"])
+            elif message["type"] == "http.response.body":
+                chunks.append(bytes(message.get("body", b"")))
+
+        scope: dict[str, Any] = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": raw_path,
+            "raw_path": raw_path.encode("ascii"),
+            "query_string": b"",
+            "headers": [],
+            "client": ("127.0.0.1", 50000),
+            "server": ("127.0.0.1", 8000),
+        }
+        await static_app(scope, receive, send)
+        return status, b"".join(chunks)
+
+    for raw_traversal in ("/../secret.txt", "/assets/../../secret.txt"):
+        status_code, body = asyncio.run(_raw_asgi_get(raw_traversal))
+        assert status_code == 404
+        assert b"TOP_SECRET" not in body
+

@@ -17,6 +17,7 @@ DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 )
+_UNSET_ALLOWED_ORIGINS: tuple[str, ...] = ("__familytree_unset_origins__",)
 
 DEFAULT_OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL: str = "gemma4:e4b"
@@ -115,9 +116,28 @@ def normalize_origin(origin: str) -> str:
     return f"{parsed.scheme.lower()}://{host_display.lower()}{port_part}"
 
 
-def parse_allowed_origins(raw: str | None) -> tuple[str, ...]:
+def default_allowed_origins(host: str = "127.0.0.1", port: int = 8000) -> tuple[str, ...]:
+    origins = [
+        *DEFAULT_ALLOWED_ORIGINS,
+        f"http://127.0.0.1:{port}",
+        f"http://localhost:{port}",
+    ]
+    normalized_host = host.strip().lower()
+    if normalized_host.startswith("[") and normalized_host.endswith("]"):
+        normalized_host = normalized_host[1:-1]
+    if normalized_host == "::1":
+        origins.append(f"http://[::1]:{port}")
+    return tuple(dict.fromkeys(origins))
+
+
+def parse_allowed_origins(
+    raw: str | None,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+) -> tuple[str, ...]:
     if raw is None or not raw.strip():
-        return DEFAULT_ALLOWED_ORIGINS
+        return default_allowed_origins(host=host, port=port)
     stripped = raw.strip()
     items: list[str]
     if stripped.startswith("["):
@@ -147,7 +167,7 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8000
     db_path: Path = Path("data/personal/personal.db")
-    allowed_origins: tuple[str, ...] = DEFAULT_ALLOWED_ORIGINS
+    allowed_origins: tuple[str, ...] = _UNSET_ALLOWED_ORIGINS
     ollama_base_url: str = DEFAULT_OLLAMA_BASE_URL
     ollama_model: str = DEFAULT_OLLAMA_MODEL
     ollama_num_ctx: int = DEFAULT_OLLAMA_NUM_CTX
@@ -155,13 +175,19 @@ class Settings:
     ollama_timeout_seconds: int = DEFAULT_OLLAMA_TIMEOUT_SECONDS
     ollama_keep_alive: str = DEFAULT_OLLAMA_KEEP_ALIVE
     log_dir: Path = DEFAULT_LOG_DIR
+    static_dir: Path | None = None
 
     def __post_init__(self) -> None:
         validated_host = validate_loopback_host(self.host)
         object.__setattr__(self, "host", validated_host)
         if not (1 <= self.port <= 65535):
             raise ValueError(f"Port must be between 1 and 65535, got {self.port}.")
-        validated_origins = tuple(dict.fromkeys(normalize_origin(o) for o in self.allowed_origins))
+        raw_origins = (
+            default_allowed_origins(host=validated_host, port=self.port)
+            if self.allowed_origins is _UNSET_ALLOWED_ORIGINS
+            else self.allowed_origins
+        )
+        validated_origins = tuple(dict.fromkeys(normalize_origin(o) for o in raw_origins))
         if not validated_origins:
             raise ValueError("allowed_origins must contain at least one loopback origin.")
         object.__setattr__(self, "allowed_origins", validated_origins)
@@ -197,6 +223,14 @@ class Settings:
             raise ValueError("log_dir must not be empty.")
         object.__setattr__(self, "log_dir", resolved_log_dir)
 
+        if self.static_dir is not None:
+            if isinstance(self.static_dir, str) and not self.static_dir.strip():
+                raise ValueError("static_dir must not be empty when provided.")
+            resolved_static_dir = (
+                self.static_dir if isinstance(self.static_dir, Path) else Path(self.static_dir)
+            )
+            object.__setattr__(self, "static_dir", resolved_static_dir)
+
     @classmethod
     def from_env(cls) -> Settings:
         host = os.getenv("FAMILYTREE_HOST", "127.0.0.1")
@@ -206,7 +240,11 @@ class Settings:
         except ValueError as exc:
             raise ValueError(f"Invalid FAMILYTREE_PORT: {port_raw!r}") from exc
         db_path = Path(os.getenv("FAMILYTREE_DB_PATH", "data/personal/personal.db"))
-        allowed_origins = parse_allowed_origins(os.getenv("FAMILYTREE_ALLOWED_ORIGINS"))
+        allowed_origins = parse_allowed_origins(
+            os.getenv("FAMILYTREE_ALLOWED_ORIGINS"),
+            host=host,
+            port=port,
+        )
 
         ollama_base_url = os.getenv("FAMILYTREE_OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL)
         ollama_model = os.getenv("FAMILYTREE_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
@@ -219,6 +257,12 @@ class Settings:
         )
         ollama_keep_alive = os.getenv("FAMILYTREE_OLLAMA_KEEP_ALIVE", DEFAULT_OLLAMA_KEEP_ALIVE)
         log_dir = Path(os.getenv("FAMILYTREE_LOG_DIR", str(DEFAULT_LOG_DIR)))
+        raw_static_dir = os.getenv("FAMILYTREE_STATIC_DIR")
+        static_dir = (
+            Path(raw_static_dir.strip())
+            if raw_static_dir is not None and raw_static_dir.strip()
+            else None
+        )
 
         return cls(
             host=host,
@@ -232,4 +276,5 @@ class Settings:
             ollama_timeout_seconds=ollama_timeout_seconds,
             ollama_keep_alive=ollama_keep_alive,
             log_dir=log_dir,
+            static_dir=static_dir,
         )

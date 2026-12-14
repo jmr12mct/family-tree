@@ -476,7 +476,7 @@ describe("InspectorPanel", () => {
     );
   });
 
-  it("supports Set as Anchor / Clear Anchor in Personal Mode and disables Anchor Kinship in Demo Mode", () => {
+  it("supports Set as Anchor / Clear Anchor in both Personal Mode and Demo Mode while keeping mutations disabled in Demo Mode", () => {
     const onSetAnchorPerson = vi.fn();
     const { rerender } = render(
       <InspectorPanel
@@ -512,6 +512,25 @@ describe("InspectorPanel", () => {
       <InspectorPanel
         {...makeProps({
           selectedPersonId: P1.id,
+          anchorPersonId: null,
+          isDemoMode: true,
+          onSetAnchorPerson,
+        })}
+      />,
+    );
+
+    const demoSetAnchorBtn = screen.getByRole("button", {
+      name: "Set as Anchor",
+    });
+    expect(demoSetAnchorBtn).toBeEnabled();
+    expect(demoSetAnchorBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(demoSetAnchorBtn);
+    expect(onSetAnchorPerson).toHaveBeenLastCalledWith(P1.id);
+
+    rerender(
+      <InspectorPanel
+        {...makeProps({
+          selectedPersonId: P1.id,
           anchorPersonId: P1.id,
           isDemoMode: true,
           onSetAnchorPerson,
@@ -519,18 +538,16 @@ describe("InspectorPanel", () => {
       />,
     );
 
-    const disabledAnchorBtn = screen.getByRole("button", {
-      name: "Set as Anchor",
+    const demoClearAnchorBtn = screen.getByRole("button", {
+      name: "Clear Anchor",
     });
-    expect(disabledAnchorBtn).toBeDisabled();
-    expect(disabledAnchorBtn).toHaveAttribute(
-      "title",
-      "Anchor Kinship is disabled in Demo Mode (read-only offline mode).",
-    );
+    expect(demoClearAnchorBtn).toBeEnabled();
+    expect(demoClearAnchorBtn).toHaveAttribute("aria-pressed", "true");
     expect(
-      screen.getByText(
-        "Anchor Kinship is disabled in Demo Mode (read-only offline mode).",
-      ),
-    ).toBeInTheDocument();
+      screen.queryByText(/Anchor Kinship is disabled in Demo Mode/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Merge Duplicate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete Person" })).toBeDisabled();
   });
 });

@@ -1102,3 +1102,364 @@ def test_compiler_appa_amma_overrides_unionkey_stability_and_parent_gender_quara
     assert len(gp_prop.quarantinedClaims) == 1
     assert gp_prop.quarantinedClaims[0].reasonCode == "ERR_VALIDATION_FAILED"
     assert "gender is unknown" in gp_prop.quarantinedClaims[0].reason
+
+
+def test_stage1_prompt_and_compiler_preserve_atomic_tamil_cross_cousins() -> None:
+    sys_prompt, _ = build_stage1_prompts(
+        "En anna Vignesh avaroda athai magal Swathi ah marriage pannar.",
+        AnchorSummary(displayName="Arjun", gender="male"),
+    )
+    for term in ("athai magal", "athai magan", "maama magal", "maama magan"):
+        assert term in sys_prompt
+    assert "copy relationTerm VERBATIM" in sys_prompt
+
+    ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Vignesh", gender="male"),
+            ExtractedPerson(tempId="p2", displayName="Swathi", gender="female"),
+            ExtractedPerson(tempId="p3", displayName="Karthik", gender="male"),
+            ExtractedPerson(tempId="p4", displayName="Divya", gender="female"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="anna",
+                seniorityHint="elder",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="kinship_term",
+                relationTerm="athai magal",
+            ),
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p1",
+                objectRef="p2",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="marriage",
+            ),
+            ExtractedClaim(
+                claimId="c4",
+                subjectRef="p3",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="thambi",
+                seniorityHint="younger",
+            ),
+            ExtractedClaim(
+                claimId="c5",
+                subjectRef="p4",
+                objectRef="p3",
+                claimKind="kinship_term",
+                relationTerm="maama magal",
+            ),
+            ExtractedClaim(
+                claimId="c6",
+                subjectRef="p3",
+                objectRef="p4",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="marriage",
+            ),
+        ],
+    )
+    assert not any(p.isPlaceholderHint for p in ext.people)
+    assert [c.relationTerm for c in ext.claims if c.claimKind == "kinship_term"] == [
+        "anna",
+        "athai magal",
+        "thambi",
+        "maama magal",
+    ]
+
+    anchor = Person(id=uuid4(), displayName="Arjun", gender="male")
+    base_graph = FamilyGraph(schemaVersion=1, people=[anchor], unions=[])
+    proposal = compile_ingestion_proposal(
+        base_graph,
+        ext,
+        UserResolutions(anchorPersonId=anchor.id),
+    )
+    assert proposal.ambiguities == []
+    assert proposal.quarantinedClaims == []
+    validate_graph(proposal.proposedGraph)
+
+
+def test_possessive_chain_expansion_reuses_existing_anchor_placeholder() -> None:
+    # Case A: Anchor's Chithi already linked to ANCHOR -> reuse p1 without pb1 or duplicate claim
+    with_anchor_link = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Anchor's Chithi",
+                gender="female",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p2", displayName="Ramesh", gender="unknown"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="kinship_term",
+                relationTerm="chithi's husband",
+            ),
+        ],
+    )
+    assert len(with_anchor_link.people) == 2
+    assert not any(p.tempId.startswith("pb") for p in with_anchor_link.people)
+    assert len(with_anchor_link.claims) == 2
+    by_cid = {c.claimId: c for c in with_anchor_link.claims}
+    assert by_cid["c1"].relationTerm == "chithi"
+    assert by_cid["c2"].claimKind == "direct"
+    assert by_cid["c2"].directRelation == "spouse_of"
+    assert by_cid["c2"].subjectRef == "p2"
+    assert by_cid["c2"].objectRef == "p1"
+    assert by_cid["c2"].unionType == "marriage"
+
+    # Case B: Anchor's Chithi exists without anchor link -> reuse p1 and emit c1_b -> ANCHOR
+    without_anchor_link = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Anchor's Chithi",
+                gender="female",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p2", displayName="Arun", gender="unknown"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="kinship_term",
+                relationTerm="chithi oda son",
+            )
+        ],
+    )
+    assert len(without_anchor_link.people) == 2
+    assert not any(p.tempId.startswith("pb") for p in without_anchor_link.people)
+    assert len(without_anchor_link.claims) == 2
+    by_cid_b = {c.claimId: c for c in without_anchor_link.claims}
+    assert by_cid_b["c1_b"].subjectRef == "p1"
+    assert by_cid_b["c1_b"].objectRef == "ANCHOR"
+    assert by_cid_b["c1_b"].relationTerm == "chithi"
+    assert by_cid_b["c1"].directRelation == "parent_of"
+    assert by_cid_b["c1"].subjectRef == "p1"
+    assert by_cid_b["c1"].objectRef == "p2"
+
+    # Case A2: Non-"Anchor's" placeholder ("Unknown Maama") as objectRef reuses p1 cleanly
+    unknown_maama_obj = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Unknown Maama",
+                gender="male",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p2", displayName="Suresh", gender="unknown"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="kinship_term",
+                relationTerm="maama's son",
+            )
+        ],
+    )
+    assert len(unknown_maama_obj.people) == 2
+    assert not any(p.tempId.startswith("pb") for p in unknown_maama_obj.people)
+    assert len(unknown_maama_obj.claims) == 2
+    by_cid_a2 = {c.claimId: c for c in unknown_maama_obj.claims}
+    assert by_cid_a2["c1_b"].subjectRef == "p1"
+    assert by_cid_a2["c1_b"].objectRef == "ANCHOR"
+    assert by_cid_a2["c1_b"].relationTerm == "maama"
+    assert by_cid_a2["c1"].directRelation == "parent_of"
+    assert by_cid_a2["c1"].subjectRef == "p1"
+    assert by_cid_a2["c1"].objectRef == "p2"
+
+    # Case B1: Possessive claim targets ANCHOR while orphaned "Unknown Maama" placeholder exists
+    orphaned_ph_anchor = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Unknown Maama",
+                gender="male",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p2", displayName="Lakshmi", gender="unknown"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p2",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="maama's wife",
+            )
+        ],
+    )
+    assert len(orphaned_ph_anchor.people) == 2
+    assert not any(p.tempId.startswith("pb") for p in orphaned_ph_anchor.people)
+    assert len(orphaned_ph_anchor.claims) == 2
+    by_cid_b1 = {c.claimId: c for c in orphaned_ph_anchor.claims}
+    assert by_cid_b1["c1_b"].subjectRef == "p1"
+    assert by_cid_b1["c1_b"].objectRef == "ANCHOR"
+    assert by_cid_b1["c1_b"].relationTerm == "maama"
+    assert by_cid_b1["c1"].directRelation == "spouse_of"
+    assert by_cid_b1["c1"].subjectRef == "p2"
+    assert by_cid_b1["c1"].objectRef == "p1"
+
+    # Case B2: Possessive claim targets ANCHOR while "Anchor's Maama" is already linked to ANCHOR
+    linked_ph_anchor = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Anchor's Maama",
+                gender="male",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p2", displayName="Karthi", gender="unknown"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="maama",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="maama's daughter",
+            ),
+        ],
+    )
+    assert len(linked_ph_anchor.people) == 2
+    assert not any(p.tempId.startswith("pb") for p in linked_ph_anchor.people)
+    assert len(linked_ph_anchor.claims) == 2
+    by_cid_b2 = {c.claimId: c for c in linked_ph_anchor.claims}
+    assert by_cid_b2["c1"].relationTerm == "maama"
+    assert by_cid_b2["c2"].directRelation == "parent_of"
+    assert by_cid_b2["c2"].subjectRef == "p1"
+    assert by_cid_b2["c2"].objectRef == "p2"
+
+
+def test_stage1_deduplicate_redundant_claims_preserves_remarriages() -> None:
+    ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Elena", gender="female"),
+            ExtractedPerson(tempId="p2", displayName="Frank", gender="male"),
+            ExtractedPerson(tempId="p3", displayName="Hannah", gender="female"),
+            ExtractedPerson(tempId="p4", displayName="Ramesh", gender="male"),
+            ExtractedPerson(tempId="p5", displayName="Vikram", gender="male"),
+            ExtractedPerson(tempId="p6", displayName="Arun", gender="male"),
+        ],
+        claims=[
+            # Symmetric spouse_of with compatible union metadata -> collapsed & merged
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="p2",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="marriage",
+                unionStatus="unknown",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="unknown",
+                unionStatus="divorced",
+            ),
+            # Remarriage on same couple (divorced vs active) -> MUST NOT collapse
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p1",
+                objectRef="p2",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="marriage",
+                unionStatus="active",
+            ),
+            # Duplicate parent_of -> collapsed with merged birthOrderIndex
+            ExtractedClaim(
+                claimId="c4",
+                subjectRef="p1",
+                objectRef="p3",
+                claimKind="direct",
+                directRelation="parent_of",
+            ),
+            ExtractedClaim(
+                claimId="c5",
+                subjectRef="p1",
+                objectRef="p3",
+                claimKind="direct",
+                directRelation="parent_of",
+                birthOrderIndex=1,
+            ),
+            # Symmetric inverse sibling_of (elder <-> younger) -> collapsed
+            ExtractedClaim(
+                claimId="c6",
+                subjectRef="p5",
+                objectRef="p6",
+                claimKind="direct",
+                directRelation="sibling_of",
+                seniorityHint="elder",
+            ),
+            ExtractedClaim(
+                claimId="c7",
+                subjectRef="p6",
+                objectRef="p5",
+                claimKind="direct",
+                directRelation="sibling_of",
+                seniorityHint="younger",
+            ),
+            # Duplicate kinship_term -> collapsed with merged sideHint
+            ExtractedClaim(
+                claimId="c8",
+                subjectRef="p4",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="Maama",
+                sideHint="unknown",
+            ),
+            ExtractedClaim(
+                claimId="c9",
+                subjectRef="p4",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="maama",
+                sideHint="maternal",
+            ),
+        ],
+    )
+    by_id = {c.claimId: c for c in ext.claims}
+    assert set(by_id.keys()) == {"c1", "c3", "c4", "c6", "c8"}
+    assert by_id["c1"].unionType == "marriage"
+    assert by_id["c1"].unionStatus == "divorced"
+    assert by_id["c3"].unionStatus == "active"
+    assert by_id["c4"].birthOrderIndex == 1
+    assert by_id["c6"].seniorityHint == "elder"
+    assert by_id["c8"].sideHint == "maternal"
