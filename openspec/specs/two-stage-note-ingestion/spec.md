@@ -14,8 +14,8 @@ Stage 1 extraction SHALL send only the pasted note (`1..8000` UTF-8 bytes in `<U
 - **THEN** `"Mani"` and `"Selvam"` MUST bind `gender` strictly to `"unknown"`, while `"Sundar"` (`appa`) and `"Revathi"` (`amma`) MUST resolve `gender` to `"male"` and `"female"` respectively
 
 #### Scenario: Separate current residence from ancestral ooru and detect living status
-- **WHEN** a note states `"My appa Sundar and my amma Revathi live in Kallakurichi. We are from Madurai."`
-- **THEN** Stage 1 MUST set `isLiving=true` and current residence (`"Lives in Kallakurichi"`) in `notes` while reserving `nativePlace="Madurai"` strictly for explicit ancestral/birthplace cues
+- **WHEN** a note states `"My appa Sundar and my amma Revathi live in Erode. We are from Madurai."`
+- **THEN** Stage 1 MUST set `isLiving=true` and current residence (`"Lives in Erode"`) in `notes` while reserving `nativePlace="Madurai"` strictly for explicit ancestral/birthplace cues
 
 #### Scenario: Conservative unionType extraction without guessing status on unstated parent couples
 - **WHEN** a note states `"Karthik and his wife Meena"` versus `"My appa Sundar and my amma Revathi"`

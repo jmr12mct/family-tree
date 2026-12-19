@@ -3,7 +3,7 @@ schema: spec-driven
 context: |
   Authoritative Docs:
   - Project constitution, coaching roles, and privacy boundaries: AGENTS.md
-  - Frozen product scope and user stories (v0.5): docs/PRD.md
+  - Frozen product scope and user stories (v0.6): docs/PRD.md
   - Accepted Architecture Decision Records:
     - docs/adr/ADR-001-domain-invariants-storage-and-api.md (Schema, invariants, SQLite WAL snapshots, REST API, local security)
     - docs/adr/ADR-002-deterministic-layout-engine.md (d3-dag v2.0.0 with pedigree layering and birth-order-preserving decrossing)

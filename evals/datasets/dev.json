@@ -541,11 +541,11 @@
       "language": "tanglish",
       "slice": "tanglish_prose",
       "description": "Tanglish appa/amma gender inference, simultaneous NRI work notes and ooru nativePlace, alias, and deceased paternal grandfather.",
-      "noteText": "En appa Sundaram ippo Saudi la work panrar, enga ooru Kallakurichi. En amma Revathi veetla Revu nu koopduvanga. Enga paternal grandfather Velu thavari poittanga.",
+      "noteText": "En appa Sundaram ippo Saudi la work panrar, enga ooru Erode. En amma Revathi veetla Revu nu koopduvanga. Enga paternal grandfather Velu thavari poittanga.",
       "anchorSummary": { "displayName": "Kavin", "gender": "male" },
       "expectedExtraction": {
         "people": [
-          { "tempId": "p1", "displayName": "Sundaram", "gender": "male", "isLiving": true, "nativePlace": "Kallakurichi", "notes": "Works in Saudi" },
+          { "tempId": "p1", "displayName": "Sundaram", "gender": "male", "isLiving": true, "nativePlace": "Erode", "notes": "Works in Saudi" },
           { "tempId": "p2", "displayName": "Revathi", "aliases": ["Revu"], "gender": "female" },
           { "tempId": "p3", "displayName": "Velu", "gender": "male", "isLiving": false }
         ],
