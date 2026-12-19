@@ -17,6 +17,7 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 | **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-kinship-ingestion-evals`](openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/proposal.md))* + [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) + [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) |
 | **Milestone 2.1 (Dogfooding Polish Wave 1)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-1-ingestion-kinship-polish`](openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/proposal.md))* + [`evals/reports/m2_1_test_scorecard.md`](evals/reports/m2_1_test_scorecard.md) *(GitHub Issues `#26`–`#30`, `#32`)* |
 | **Milestone 2.1 Wave 2 (QA Kinship, Eval Polish, Demo Kinship & Launcher)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-14-m2-1-wave2-kinship-evals-usability`](openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/proposal.md))* + [`evals/reports/m2_1_wave2_test_scorecard.md`](evals/reports/m2_1_wave2_test_scorecard.md) *(GitHub Issues `#38`–`#42`)* |
+| **Public-Release Security Audit & Hardening** | Complete (Public Repo) | [`LICENSE`](LICENSE) + GitHub Issue `#10` (`Protect main` ruleset, Secret scanning, Push protection, CodeQL, Dependabot) |
 
 ---
 

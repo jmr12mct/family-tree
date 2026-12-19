@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines lossless UUID-preserving JSON backup export, undoable atomic full-replace JSON import with explicit UI confirmation, and automated pre-commit and CI guards blocking PII, secrets, backend cloud SDKs, and schema drift.
+Defines lossless UUID-preserving JSON backup export, undoable atomic full-replace JSON import with explicit UI confirmation, automated pre-commit and CI guards blocking PII, secrets, backend cloud SDKs, and schema drift, and the least-privilege public-repository security baseline.
 
 ## Requirements
 
@@ -34,3 +34,14 @@ The repository SHALL enforce cross-platform pre-commit and CI hygiene checks blo
 #### Scenario: Fail CI when OpenAPI and TypeScript types diverge
 - **WHEN** CI runs schema export and `openapi-typescript` generation against `frontend/src/api/schema.d.ts`
 - **THEN** CI MUST fail if any uncommitted diff exists between generated and committed TypeScript API definitions
+
+### Requirement: Least-Privilege CI & Public-Repository Security Baseline
+The public repository SHALL maintain an explicit MIT `LICENSE`, least-privilege CI workflow token permissions (`permissions: contents: read`), active `main` branch ruleset protections (`Protect main`), and automated GitHub repository security scanning controls.
+
+#### Scenario: Enforce read-only CI workflow token permissions and root license
+- **WHEN** repository governance and CI configuration are inspected on `main`
+- **THEN** `.github/workflows/ci.yml` MUST declare `permissions: contents: read`, a root MIT `LICENSE` file MUST be present, and the `Protect main` ruleset MUST require Pull Requests, linear history, no force pushes or deletions, and green `CI (ubuntu-latest)` and `CI (windows-latest)` checks
+
+#### Scenario: Maintain active repository security scanning controls
+- **WHEN** GitHub security settings are audited for the public repository
+- **THEN** Secret scanning, Push protection, CodeQL Default Setup (Python and JavaScript/TypeScript), and Dependabot alerts MUST be enabled, and default `GITHUB_TOKEN` workflow permissions MUST remain read-only
