@@ -36,11 +36,11 @@ The repository SHALL enforce cross-platform pre-commit and CI hygiene checks blo
 - **THEN** CI MUST fail if any uncommitted diff exists between generated and committed TypeScript API definitions
 
 ### Requirement: Least-Privilege CI & Public-Repository Security Baseline
-The public repository SHALL maintain an explicit MIT `LICENSE`, least-privilege CI workflow token permissions (`permissions: contents: read`), active `main` branch ruleset protections (`Protect main`), and automated GitHub repository security scanning controls.
+The public repository SHALL maintain an explicit MIT `LICENSE`, least-privilege CI workflow token permissions (`permissions: contents: read`) on Node 24-compatible GitHub Actions (`@v7`), active `main` branch ruleset protections (`Protect main`), and automated GitHub repository security scanning controls.
 
 #### Scenario: Enforce read-only CI workflow token permissions and root license
 - **WHEN** repository governance and CI configuration are inspected on `main`
-- **THEN** `.github/workflows/ci.yml` MUST declare `permissions: contents: read`, a root MIT `LICENSE` file MUST be present, and the `Protect main` ruleset MUST require Pull Requests, linear history, no force pushes or deletions, and green `CI (ubuntu-latest)` and `CI (windows-latest)` checks
+- **THEN** `.github/workflows/ci.yml` MUST declare `permissions: contents: read` and use Node 24-compatible major action versions (`actions/checkout@v7`, `actions/setup-python@v7`, `astral-sh/setup-uv@v7`, `actions/setup-node@v7`), a root MIT `LICENSE` file MUST be present, and the `Protect main` ruleset MUST require Pull Requests, linear history, no force pushes or deletions, and green `CI (ubuntu-latest)` and `CI (windows-latest)` checks
 
 #### Scenario: Maintain active repository security scanning controls
 - **WHEN** GitHub security settings are audited for the public repository
