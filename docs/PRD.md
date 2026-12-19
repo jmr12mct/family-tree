@@ -2,11 +2,11 @@
 
 | Field | Value |
 |---|---|
-| **Status** | v0.6 (Milestones 1, 2 & 2.1 Waves 1–2 Shipped — Next: Public-Release Gate & v3 Backlog) |
+| **Status** | v0.6 (Milestones 1, 2 & 2.1 Waves 1–2 Shipped & Public-Release Gate #10 Complete — Next: v3 Backlog) |
 | **Repository** | `https://github.com/jmr12mct/family-tree.git` |
 | **Project Constitution** | [`AGENTS.md`](../AGENTS.md) |
 | **Target Stack** | React + Vite (TypeScript) UI · Python (FastAPI + Pydantic) Backend · Local SQLite Storage · Local Ollama (100% Local Runtime) + Offline CLI Evals (Gemini API / Optional One-Time Claude API Frontier Baselines Only) |
-| **Visibility Strategy** | Private during personal use; engineered for **public portfolio release** from commit #1 (zero real family PII or secrets in Git) |
+| **Visibility Strategy** | Public portfolio repository (GitHub Issue #10 security audit, MIT LICENSE, branch protection & CodeQL complete; zero real family PII or secrets in Git) |
 
 ---
 

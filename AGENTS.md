@@ -52,6 +52,11 @@ Follow a structured workflow that maps cleanly to GitHub Projects and OpenSpec:
 - `openspec/` holds concrete per-change schemas, API contracts, and test matrices.
 - `GitHub Issues` link to `docs/PRD.md` and `openspec/` rather than duplicating spec text.
 - **Branching & PR Discipline (GitHub Flow):** All changes (docs, OpenSpec proposals, features, fixes) must use short-lived feature branches (`docs/...`, `feat/...`, `fix/...`, `chore/...`) branched from up-to-date `main` and merged via Pull Request (Squash & Merge)—never commit directly to `main`.
+- **Mandatory Change-Control Gate (No Ad-Hoc Changes):**
+  - Every change to this repository MUST be tracked by a **GitHub Issue linked to the GitHub Project** before work starts—no untracked or ad-hoc commits/PRs.
+  - All features, behavior changes, schema/API/layout/kinship/AI/eval changes, and multi-file refactors MUST follow the full **OpenSpec lifecycle** (`propose → apply → verify → archive`), syncing canonical capability specs in `openspec/specs/` and updating `openspec/config.yaml`, `AGENTS.md`, and `README.md`.
+  - Small bug fixes, security/ops chores, and doc-only updates still require a linked **GitHub Issue (on the GitHub Project)** and **Pull Request**, and MUST update any affected canonical spec in `openspec/specs/` plus `openspec/config.yaml`, `AGENTS.md`, and `README.md` in the same PR so future agents always have accurate repo context.
+  - **Agent Pre-Flight Check:** Before modifying files or opening a PR, agents MUST verify the linked GitHub Issue (and OpenSpec proposal when required) and pause to create/link them instead of executing ad-hoc edits.
 
 ---
 
@@ -63,11 +68,11 @@ Follow a structured workflow that maps cleanly to GitHub Projects and OpenSpec:
 ---
 
 ## 6. Privacy, Security & Public-Repo Readiness
-This repository may transition from **private to public** in the future as a portfolio case study. Enforce strict hygiene from commit #1:
+This repository is a **public portfolio case study** (`MIT` `LICENSE`). Enforce strict hygiene on every change:
 - **Zero real personal family data in Git:** Never commit real names, birthdates, photos, local DB dumps, or exports of the owner's actual family. Use clearly synthetic fixtures (e.g., *Alice, Bob, Carol* or fictional test families) in all tests, docs, seeds, and evals.
 - **Zero secrets in Git:** Never commit `.env` files, API keys, or tokens. Provide `.env.example` with empty placeholders only.
 - **Local-First Persistence & Repo Hygiene:** Persist personal family data strictly in gitignored local SQLite under `data/personal/` (never browser `localStorage`), paired with user-controlled JSON backup/export and CI checks blocking banned extensions and leaked secrets.
-- **Public-Release Gate:** Complete GitHub Issue `#10` (`chore: Public-Release Security Audit & Main Branch Protection Checklist`) before switching this repository from private to public.
+- **Public-Release Gate (Complete):** GitHub Issue `#10` (`chore: Public-Release Security Audit & Main Branch Protection Checklist`) is complete—`main` branch ruleset (`Protect main`), Secret scanning, Push protection, CodeQL Default Setup, Dependabot alerts, MIT `LICENSE`, and least-privilege CI `GITHUB_TOKEN` (`permissions: contents: read`) are active.
 
 ---
 
@@ -75,7 +80,7 @@ This repository may transition from **private to public** in the future as a por
 - **Doc-Sync Rule:** Every PR adding, updating, or archiving major docs (`docs/PRD.md`, `docs/adr/`, `openspec/`) must update both `AGENTS.md` (this map) and `README.md` in the same PR.
 - `README.md` — Front-door project overview and live milestone status.
 - `AGENTS.md` — Project constitution, timeless engineering standards & branching rules (this file).
-- `docs/PRD.md` — Product Requirements Document (`v0.6 — Milestones 1, 2 & 2.1 Waves 1–2 Shipped; Next: Public-Release Gate & v3 Backlog`).
+- `docs/PRD.md` — Product Requirements Document (`v0.6 — Milestones 1, 2 & 2.1 Waves 1–2 Shipped; Public-Release Gate (#10) Complete; Next: v3 Backlog`).
 - `docs/adr/` — Architecture Decision Records (`docs/adr/README.md`, `ADR-001` *Accepted*, `ADR-002` *Accepted*, `ADR-003` *Accepted*).
 - `openspec/` — Spec-driven change proposals & technical contracts (`openspec/config.yaml` initialized; Milestone 1, Milestone 2, and Milestone 2.1 Waves 1–2 canonical specs synced to `openspec/specs/` and archived at `openspec/changes/archive/2026-12-08-m1-core-tree-mvp/`, `openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/`, `openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/`, and `openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/`).
 - `evals/` — Isolated synthetic golden dataset (`dev.json`/`test.json`), 100% deterministic scorer/runner, offline CI replay fixtures, and committed scorecards (`evals/reports/m2_test_scorecard.md`, `evals/reports/m2_1_test_scorecard.md`, `evals/reports/m2_1_wave2_test_scorecard.md`).
