@@ -72,7 +72,7 @@ This repository is a **public portfolio case study** (`MIT` `LICENSE`). Enforce 
 - **Zero real personal family data in Git:** Never commit real names, birthdates, photos, local DB dumps, or exports of the owner's actual family. Use clearly synthetic fixtures (e.g., *Alice, Bob, Carol* or fictional test families) in all tests, docs, seeds, and evals.
 - **Zero secrets in Git:** Never commit `.env` files, API keys, or tokens. Provide `.env.example` with empty placeholders only.
 - **Local-First Persistence & Repo Hygiene:** Persist personal family data strictly in gitignored local SQLite under `data/personal/` (never browser `localStorage`), paired with user-controlled JSON backup/export and CI checks blocking banned extensions and leaked secrets.
-- **Public-Release Gate (Complete):** GitHub Issue `#10` (`chore: Public-Release Security Audit & Main Branch Protection Checklist`) is complete—`main` branch ruleset (`Protect main`), Secret scanning, Push protection, CodeQL Default Setup, Dependabot alerts, MIT `LICENSE`, and least-privilege CI `GITHUB_TOKEN` (`permissions: contents: read`) are active.
+- **Public-Release Gate (Complete):** GitHub Issue `#10` (`chore: Public-Release Security Audit & Main Branch Protection Checklist`) is complete—`main` branch ruleset (`Protect main`), Secret scanning, Push protection, CodeQL Default Setup, Dependabot alerts, MIT `LICENSE`, and least-privilege CI `GITHUB_TOKEN` (`permissions: contents: read`) on Node 24 GitHub Actions are active.
 
 ---
 
