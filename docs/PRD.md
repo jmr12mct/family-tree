@@ -150,7 +150,7 @@ Each Milestone maps to a **GitHub Milestone (Epic)**; each User Story (`US-*`) m
 
 ### Milestone 2 (v2 / Kinship Engine, Bilingual `ta-IN` Pack, Local AI Ingestion & Deterministic Evals) — Complete (Shipped)
 *Goal: Add canonical multi-path kinship + bilingual Tamil labels, local-only Ollama note ingestion with stateless Stage 2 disambiguation, HITL diff preview, PII-safe logs, and 100% deterministic golden evals.*  
-*Post-M2 Dogfooding Polish:* Wave 1 shipped and archived at [`openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/`](../openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/); Wave 2 (QA kinship fixes, cross-cousin evals, offline Demo Mode kinship & 1-command local startup) shipped and archived at [`openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/`](../openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/).
+*Post-M2 Dogfooding Polish:* Wave 1 shipped and archived at [`openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/`](../openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/); Wave 2 (QA kinship fixes, cross-cousin evals, offline Demo Mode kinship & 1-command local startup) shipped and archived at [`openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/`](../openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/); Wave 3 (Tamil genealogy review gate, deterministic gender inference, 3-model scorecard & 50-person live Tamil tree dogfooding in `22m 26s`) shipped and archived at [`openspec/changes/archive/2026-12-21-m2-1-wave3-metadata-and-dogfooding/`](../openspec/changes/archive/2026-12-21-m2-1-wave3-metadata-and-dogfooding/).
 
 | ID | User Story | Priority | Acceptance Criteria |
 |---|---|---|---|

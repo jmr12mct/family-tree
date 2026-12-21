@@ -10,6 +10,6 @@
 - [x] Execute live browser 50-person dogfooding session (`22m 26s`, `< 30 min`) on disposable temp DB and audit JSONL telemetry for zero PII.
 - [x] Log all findings as GitHub Issues on Project #1 (`#55`, `#56` bugs; `#57–#59` UX polish backlog); fix `#55` and `#56` with regression tests and verify on 50-person DB.
 - [x] Sync canonical specs (`openspec/specs/`), `openspec/config.yaml`, and `README.md`.
-- [ ] Run full 8-item `sdlc-change-control` Pre-PR Verification Checklist.
-- [ ] Open PR 2, pass CI (Ubuntu + Windows + CodeQL), squash-merge.
-- [ ] Archive OpenSpec change in PR 3, sync docs, merge, and close Milestone #5.
+- [x] Run full 8-item `sdlc-change-control` Pre-PR Verification Checklist.
+- [x] Open PR 2 (`#60`), pass CI (Ubuntu + Windows + CodeQL), squash-merge (`c8ea025`).
+- [x] Archive OpenSpec change in PR 3, sync docs, merge, and close Milestone #5.
