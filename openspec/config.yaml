@@ -17,5 +17,5 @@ context: |
   - Change-Control Gate: Every change requires a tracked GitHub Issue in the GitHub Project. Feature, behavior, schema/API, and AI/eval changes follow OpenSpec propose -> apply -> verify -> archive and keep affected openspec/specs/, openspec/config.yaml, and README.md synchronized. Edit AGENTS.md only when a lasting rule or core command changes.
 
   Current Baseline:
-  - Milestones 1, 2, and 2.1 Waves 1–2 shipped and archived under openspec/changes/archive/; Wave 3 (deterministic gender inference, 3-model scorecard, 50-person Tamil tree dogfooding, bugs #55/#56) in progress under openspec/changes/m2-1-wave3-metadata-and-dogfooding/; canonical capability specs live in openspec/specs/; live milestone status and public-release audit details live in README.md.
+  - Milestones 1, 2, and 2.1 Waves 1–3 shipped and archived under openspec/changes/archive/; canonical capability specs live in openspec/specs/; live milestone status and public-release audit details live in README.md.
   - Next Up: Ollama 0.40.23 drift (#54), frontend Dependabot (#51), UX polish (#57–#59), v3 backlog.
