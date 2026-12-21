@@ -19,6 +19,7 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 | **Milestone 2.1 Wave 2 (QA Kinship, Eval Polish, Demo Kinship & Launcher)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-14-m2-1-wave2-kinship-evals-usability`](openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/proposal.md))* + [`evals/reports/m2_1_wave2_test_scorecard.md`](evals/reports/m2_1_wave2_test_scorecard.md) *(GitHub Issues `#38`–`#42`)* |
 | **Public-Release Security Audit & Hardening** | Complete (Public Repo) | [`LICENSE`](LICENSE) + GitHub Issue `#10` (`Protect main` ruleset, Secret scanning, Push protection, CodeQL, Dependabot) |
 | **CI Node 24 Actions Maintenance** | Complete (PR 1) | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) + GitHub Issue `#47` (`@v7` Node 24 actions) |
+| **Agent Context Standardization (`AGENTS.md` + Workspace Skills)** | Complete | [`AGENTS.md`](AGENTS.md) + `.agents/skills/` + GitHub Issue `#49` |
 
 ---
 
@@ -212,7 +213,8 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/
 
 ## Documentation Map
 
-- [`AGENTS.md`](AGENTS.md) — Engineering standards, coaching roles, and non-negotiable invariants
+- [`AGENTS.md`](AGENTS.md) — Open-standard (`https://agents.md/`) agent instructions: commands, invariants, privacy, change control, and context hygiene
+- [`.agents/skills/`](.agents/skills/) — On-demand workspace Agent Skills (`sdlc-change-control`, `tamil-genealogy-review`, `deterministic-evals-workflow`)
 - [`docs/PRD.md`](docs/PRD.md) — Product scope, personas, `US-101`–`US-206` user stories, and release gates
 - [`docs/adr/README.md`](docs/adr/README.md) — Architecture Decision Records index
   - [`ADR-001`](docs/adr/ADR-001-domain-invariants-storage-and-api.md) — Universal DAG Schema, Graph Invariants, Local SQLite Snapshot Storage & API Security Boundary
