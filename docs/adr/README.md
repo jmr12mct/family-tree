@@ -2,7 +2,7 @@
 
 This directory records key architectural decisions, technical trade-offs, concrete system boundaries, and empirical benchmark spikes for the **Family Tree AI Application**.
 
-> **Single-Source-of-Truth Boundary ([`AGENTS.md`](../../AGENTS.md) §4):** ADRs capture architectural decisions, technical trade-offs, hardware/model configs, and empirical spike benchmarks. Product scope lives in [`docs/PRD.md`](../PRD.md); per-change schemas, endpoint request/response examples, and test matrices live in `openspec/`.
+> **Single-Source-of-Truth Boundary ([`AGENTS.md`](../../AGENTS.md)):** ADRs capture architectural decisions, technical trade-offs, hardware/model configs, and empirical spike benchmarks. Product scope lives in [`docs/PRD.md`](../PRD.md); per-change schemas, endpoint request/response examples, and test matrices live in `openspec/`.
 
 ## Lifecycle
 
