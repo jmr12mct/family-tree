@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| **Status** | v0.6 (Milestones 1, 2 & 2.1 Waves 1–2 Shipped & Public-Release Gate #10 Complete — Next: v3 Backlog) |
+| **Status** | v0.7 (v2.1.0 Shipped & Tagged — Active Frozen Target: v2.2.0; Next Project: v3.0.0; Deferred: v3.1+) |
 | **Repository** | `https://github.com/jmr12mct/family-tree.git` |
 | **Project Constitution** | [`AGENTS.md`](../AGENTS.md) |
 | **Target Stack** | React + Vite (TypeScript) UI · Python (FastAPI + Pydantic) Backend · Local SQLite Storage · Local Ollama (100% Local Runtime) + Offline CLI Evals (Gemini API / Optional One-Time Claude API Frontier Baselines Only) |
@@ -12,7 +12,7 @@
 
 ## 1. Problem Statement, Delivery Context & Domain Glossary
 
-Milestones 1, 2, and 2.1 (Waves 1–2) are shipped and archived under `openspec/changes/archive/`, governed by this PRD, accepted Architecture Decision Records (`docs/adr/`), and canonical OpenSpec specifications (`openspec/specs/`, where changes follow `propose → apply → verify → archive`).
+Milestones 1, 2, and 2.1 (Waves 1–3, tagged `v2.1.0`) are shipped and archived under `openspec/changes/archive/`, governed by this PRD, accepted Architecture Decision Records (`docs/adr/`), and canonical OpenSpec specifications (`openspec/specs/`, where changes follow `propose → apply → verify → archive`).
 
 This project builds a **Universal Family Tree AI Application**—a deterministic graph application with an LLM-assisted unstructured ingestion pipeline, **not** an autonomous agent. It is **designed and stress-tested around Tamil / South Indian (Dravidian) genealogy as the flagship domain standard and reference cultural pack**, because Dravidian kinship is a strict superset of Western genealogy: it requires relative sibling seniority even without birth dates, cross- vs. parallel-relative path tracking, inter-generational collateral unions, concurrent historical unions, pet-name aliases, and patronymic initials.
 
@@ -38,7 +38,7 @@ Personal family tree applications frequently fail in three ways:
 
 ## 2. Vision, Goals & Non-Goals
 
-**Release Mapping:** `v1` = Milestone 1 (Lean Core Tree MVP) · `v2` = Milestone 2 (Kinship Engine, Bilingual `ta-IN` Pack, Local AI Ingestion & Deterministic Evals) · `v3` = Future Backlog.
+**Release Mapping:** `v1` = Milestone 1 (Lean Core Tree MVP) · `v2` / `v2.1.0` = Milestone 2 + Waves 1–3 (Shipped & Tagged) · `v2.2.0` = Frozen Product Polish, Extended Tamil Kinship & Applied AI Hardening (Active, Milestone `#6`) · `v3.0.0` = Local RAG, Graph Q&A, Clarification Helper & Case Study (Next Project, Milestone `#7`) · `v3.1+` = Deferred Future Backlog (Milestone `#8`).
 
 ### Vision
 A local-first, privacy-preserving Family Tree web application where a **deterministic graph and proven layout engine** guarantees clean, zero-overlap visualization for arbitrary global and South Indian/Tamil topologies, and a **config-driven local LLM ingestion pipeline** translates unstructured English and Tanglish family narratives into validated, human-confirmed graph updates without leaking personal data to external clouds.
@@ -163,13 +163,39 @@ Each Milestone maps to a **GitHub Milestone (Epic)**; each User Story (`US-*`) m
 
 ---
 
-### Future Backlog (v3 / Post-M2 — Non-Committed Extensions)
-- **Bounded Clarification Agent:** Tool-using, human-in-the-loop agent invoked when Stage 2 hits ambiguity (*"Which Kutty?"*), querying read-only graph lookup tools to ask targeted questions before producing a confirmed proposal.
-- **Grounded Natural-Language Graph Q&A:** `NL → typed GraphQuery tool call → deterministic solver → verified cited answer`, paired with offline faithfulness and abstention evals.
+### Release `v2.2.0` (Active Frozen Scope — Milestone `#6`, Slices 0–7)
+*Goal: Close open backlog issues (`#51`, `#54`, `#57`–`#59`), ship approved UAT fixes (`UAT-02`–`UAT-15` except `UAT-06`), and harden the Applied AI pipeline (Master Plan Phases 1–3) in small single-PR slices. Hard scope freeze: zero new features enter `v2.2.0`; any new finding or idea is filed directly into `Future Backlog (v3.1+)` (`#8`).*
+
+| Slice | Track | GitHub Issues | Key Scope & Exit Gate |
+|---|---|---|---|
+| **Slice 0** | Setup (Lightweight PR) | `#62` | Tag `v2.1.0`, create Milestones `#6`–`#8` & Issues `#62`–`#71`, sync `PRD.md` (`v0.7`), `openspec/config.yaml`, `README.md`. |
+| **Slice 1** | Security & Ollama Runtime | `#63`, `#51`, `#54` | Upgrade `vitest` (0 Dependabot alerts); evaluate Ollama `0.40.23` (`cuda_v12` vs `cuda_v13`) & update runbook; background startup warm-up + `"Warming up..."` UI badge (`UAT-02`). |
+| **Slice 2** | Canvas, Inspector & Layout | `#64`, `#57`, `#58`, `#59` | Collapsible Inspector (`UAT-03`); same-row couple grouping + deterministic male-left/female-right order fixing Gen-3 flip (`UAT-04`, `UAT-05`); zoom floor `< 20%`; Link Existing Child; duplicate-name disambiguation. |
+| **Slice 3** | Extended Tamil Kinship | `#65` | **Tamil Genealogy Review Gate first**; 2-hop in-laws (`Sagalai`, `Orappadi`, alias `Orakathi`; `UAT-08`), 3-gen `Kollu` labels (`UAT-10`), 4-hop parallel classificatory aunts/uncles (`UAT-09`); regen `kinship.json` with 100% Canvas–Finder parity. |
+| **Slice 4** | Prompt Governance & Injection Gate | `#66` | `STAGE1_PROMPT_VERSION` + SHA-256 CI guard; `requestId` + `promptVersion` audit trail incl. `graph_snapshots`; `undone_after_apply` + escaped graph error rate; `<USER_NOTE>` escaping; separate `evals/datasets/security.json` zero-injection gate (frozen `test.json` untouched). |
+| **Slice 5** | Grounded Extraction, 1-Hop Context & Guardrails | `#67` | **Tamil Genealogy Review Gate first**; lexicon `patternKey` pre-scan; bounded 1-hop anchor + union context (`UAT-14`); Tamil ordinal birth-order hints (`periya`/`nadu`/`kadaisi`, `UAT-12`) with bare `chittapa`/`chithi` picker (`UAT-11`); `sourceQuote`; 5s probe timeout, shared retry deadline, log rotation, `--max-tokens`; synthetic `UAT-11`–`UAT-15` regressions; `evals/reports/v2_2_test_scorecard.md`. |
+| **Slice 6** | Selective Proposal Review & Citations UI | `#68` | Per-proposal accept/reject checkboxes in `DiffPreviewPanel` with auto-uncheck/disable of dependent links & plain-English reason (`UAT-07`); inline `sourceQuote`; 1-click Undo intact. |
+| **Slice 7** | Local Tracing, Mocked Playwright CI & Release | `#69` | Local JSONL OpenTelemetry (`X-Request-ID`, `gen_ai.*` spans & eval events, PII-canary tested); mocked Playwright UAT suite in `.github/workflows/ci.yml`; archive OpenSpec, sync docs, close `#6`, tag `v2.2.0`. |
+
+**Deferment Rule:** No deferred item is considered tracked until it has **both** a GitHub Issue in a milestone outside `v2.2.0` (`#7` or `#8`) **and** an entry in the backlog subsections below. Chat-only deferments do not count.
+
+---
+
+### Next Project (`v3.0.0` — Separate Release, Post-`v2.2.0`, Milestone `#7`, Epic `#70`)
+*Starts only after `v2.2.0` is tagged and closed (Master Plan Phases 4 & 5).*
+- **Stage A — Tamil Kinship Knowledge RAG + Grounded Graph Q&A:** 35–50 structured kinship cards derived from `tamil_pack.py`, typed read-only `GraphQuery` routing, rebuildable local hybrid index (`REVERSE_KINSHIP_LEXICON` + `SQLite FTS5` + local Ollama embeddings + reranking) benchmarked against lexical-only search.
+- **Bounded Clarification Agent:** Tool-using, read-only helper invoked only when Stage 2 hits ambiguity (*"Which Kutty?"*) with bounded turns/tools, returning a standard reviewable proposal without mutating the graph.
+- **Stages B & C — Family Memories & Hybrid Graph + RAG Q&A:** Ingest uploaded biographies, letters, and notes into the local derived index with offline retrieval (`Recall@k`, `MRR`), citation faithfulness, and abstention evals.
+- **Live Smoke Test, ADR & Sanitized Case Study:** 3-note live Playwright check against local FastAPI + Ollama, ADR in `docs/adr/`, and 4 sanitized synthetic case-study artifacts.
+
+---
+
+### Deferred Future Backlog (`v3.1+` — Non-Committed, Milestone `#8`)
+- **Wide-Generation Scaling (`UAT-06`, `#71`):** Handle wide generations (`11+` people on one row) via linked branch family trees anchored on a shared relative (preserving cross-branch kinship tracing) or focus/collapse/subgraph views. Cross-referenced with immediate `v2.2.0` mitigations `#57` (zoom floor `< 20%`) and `UAT-03` (collapsible Inspector).
 - **Tamil Unicode (`தமிழ்`) Ingestion + Lightweight Script-to-Latin Map** and **Additional Regional Kinship Packs (`hi-IN`, `en-IN`, etc.)** on the canonical path model.
-- **Adoptive/Step Parentage Typing & Life Events Timeline:** Additive `schemaVersion` bump supporting backward-compatible import of v1 backups.
+- **Adoptive/Step Parentage Typing & Life Events Timeline (Schema v2):** Additive `schemaVersion` bump supporting backward-compatible import of v1 backups, plus separate `currentLocation` vs. ancestral `nativePlace` (*ooru*).
 - **Local Photo / Media Attachments:** Stored outside Git, canonicalized paths, raster-only magic-byte validation (`png`/`jpeg`/`webp`).
-- **GEDCOM 5.5.1/7.0 Import / Export & Optional Derived Hybrid RAG:** `SQLite FTS5` + local vectors built strictly as a rebuildable index alongside SQLite source of truth.
+- **GEDCOM 5.5.1/7.0 Import / Export:** Interoperability with external genealogy tools.
 
 ---
 
@@ -210,6 +236,18 @@ Milestone 1 is gated on **2 lean ADRs** in `docs/adr/` (`ADR-003` is deferred un
 3. **Enterprise SDLC Boundaries:** Retain `AGENTS.md`, `PRD.md`, `ADRs`, `OpenSpec`, and GitHub Projects with strict single-source-of-truth boundaries (no cross-layer duplication).
 4. **Unified Unknown-Parent & Cross-Union Seniority Rules:** Drop `0`-partner unions in favor of `isPlaceholder=true` parents (`1..2` partners) + M1 `mergePeople`; use `Union.childIds` within unions and `PartialDate`/`circa` across unions, accepting `seniority: unknown` for dateless cross-union half-siblings in v1.
 5. **Simple M2 Recovery, Deterministic Evals & Bilingual `ta-IN` Labels:** Single local model + 1 fast same-model retry + manual fallback (no VRAM swap, no LLM-as-a-Judge); 100% deterministic `dev`/`test` evals covering **English + Romanized Tanglish** with minimum accuracy floors & hallucination ceilings; bilingual `ta-IN` display (`Periyappa / பெரியப்பா`) with `en-generic` toggle.
+
+### Owner Sign-Off Decisions Locked Into `v0.7` (`v2.2.0` Release)
+1. **Release Boundary & Hard Scope Freeze:** Tag `v2.1.0` on Milestone 2.1 Wave 3; freeze `v2.2.0` (Milestone `#6`, Slices 0–7); keep `v3.0.0` (Milestone `#7`, Epic `#70`) as a separate next project; defer items outside both releases to Milestone `#8` (`Future Backlog (v3.1+)`). Every deferment requires both a GitHub Issue outside `v2.2.0` and a PRD backlog entry.
+2. **Background Ollama Warm-Up (`UAT-02`):** Non-blocking warm-up on startup so the browser opens immediately; AI Note Import displays `"Warming up..."` until ready.
+3. **Couple Grouping & Gender Order (`UAT-04`, `UAT-05`):** Keep married spouses side-by-side first (elder-to-younger across sibling-couple units) and enforce fixed **male-left / female-right** ordering for opposite-gender couples **only when both spouses share a layout row** (preserving `y_parent < y_child` on uncle–niece unions).
+4. **Wide-Generation Scaling (`UAT-06`, `#57`, `UAT-03`):** Ship zoom floor `< 20%` and collapsible Inspector in `v2.2.0`; defer linked branch family trees / focus-collapse redesign to `Future Backlog (v3.1+)` (`#71`).
+5. **Tamil Kinship Additions & Spellings (`UAT-08`, `UAT-10`):** Add symmetric 2-hop in-laws `Sagalai / சகலை` (wife's sister's husband) and `Orappadi / ஓரப்படி` (husband's brother's wife; accept `Orakathi` alias) strictly below 1-hop in-laws; add 3-gen `Kollu Thatha / Paati / Peran / Pethi` (preserving branch chain in `englishGloss`); retain existing spellings `Athai` and `Chithappa`.
+6. **4-Hop Classificatory Seniority & Scope (`UAT-09`):** Cover parent's parallel cousins (`Athai`, `Periyappa / Chithappa`, `Maama`, `Periyamma / Chithi`). Compare **only** the cousin's `birthDate` against ego's parent's `birthDate`; emit neutral fallback when either date is missing (never guess from grandparent sibling order). Reverse labels: `Marumagan / Marumagal` from `Athai`/`Maama`; descriptive `"Cousin's Son"` / `"Cousin's Daughter"` from `Periyappa`/`Chithi`.
+7. **Separate Security Eval Dataset (Master Plan Phase 1):** Store prompt-injection / delimiter-breakout cases in `evals/datasets/security.json` with a zero-injection CI gate, keeping frozen `evals/datasets/test.json` untouched.
+8. **Tanglish Birth-Order Hints (`UAT-12`) & Side Context (`UAT-11`):** Extract deterministic ordinal hints (`periya` → elder, `nadu` → middle, `kadaisi` → youngest) anchored around the parent; keep bare `chittapa`/`chithi` as a deterministic 2-option picker unless side context is explicit.
+9. **Selective Proposal Review Dependency Rule (`UAT-07`):** Unchecking a proposed person auto-unchecks and disables dependent relationships with a plain-English reason; re-checking restores them.
+10. **Synthetic-Only Test Hygiene:** Never copy personal names from manual UAT notes into GitHub Issues, tests, fixtures, or evals; use strictly fictional synthetic names.
 
 ---
 
