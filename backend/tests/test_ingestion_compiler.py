@@ -1463,3 +1463,293 @@ def test_stage1_deduplicate_redundant_claims_preserves_remarriages() -> None:
     assert by_id["c4"].birthOrderIndex == 1
     assert by_id["c6"].seniorityHint == "elder"
     assert by_id["c8"].sideHint == "maternal"
+
+
+def test_infer_unambiguous_term_genders_and_override_contract() -> None:
+    male_terms = (
+        "maama",
+        "periyappa",
+        "chithappa",
+        "thatha",
+        "uncle",
+        "machan",
+        "brother-in-law",
+        "marumagan",
+    )
+    female_terms = (
+        "chithi",
+        "periyamma",
+        "athai",
+        "maami",
+        "paati",
+        "aunt",
+        "sister-in-law",
+        "marumagal",
+    )
+
+    caller_people: list[ExtractedPerson] = []
+    claims: list[ExtractedClaim] = []
+    idx = 1
+
+    for term in male_terms:
+        tid = f"m{idx}"
+        caller_people.append(ExtractedPerson(tempId=tid, displayName=f"Person {tid}"))
+        claims.append(
+            ExtractedClaim(
+                claimId=f"cm{idx}",
+                subjectRef=tid,
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm=term,
+            )
+        )
+        idx += 1
+
+    for term in female_terms:
+        tid = f"f{idx}"
+        caller_people.append(ExtractedPerson(tempId=tid, displayName=f"Person {tid}"))
+        claims.append(
+            ExtractedClaim(
+                claimId=f"cf{idx}",
+                subjectRef=tid,
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm=term,
+            )
+        )
+        idx += 1
+
+    # Neutral / unmapped terms and unisex names without gendered terms stay unknown
+    neutral_people = [
+        ExtractedPerson(tempId="n1", displayName="Mani"),
+        ExtractedPerson(tempId="n2", displayName="Selvam"),
+        ExtractedPerson(tempId="n3", displayName="Priya"),
+        ExtractedPerson(tempId="n4", displayName="Kiran"),
+        ExtractedPerson(tempId="n5", displayName="Vasu"),
+    ]
+    caller_people.extend(neutral_people)
+    claims.extend(
+        [
+            ExtractedClaim(
+                claimId="cn1",
+                subjectRef="n4",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="cousin",
+            ),
+            ExtractedClaim(
+                claimId="cn2",
+                subjectRef="n5",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="sammandhi",
+            ),
+        ]
+    )
+
+    # Conflicting gendered kinship_term claims on same tempId stay unknown
+    caller_people.append(ExtractedPerson(tempId="conf1", displayName="Alex"))
+    claims.extend(
+        [
+            ExtractedClaim(
+                claimId="cc1",
+                subjectRef="conf1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="maama",
+            ),
+            ExtractedClaim(
+                claimId="cc2",
+                subjectRef="conf1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="athai",
+            ),
+        ]
+    )
+
+    # Explicit genders (including non_binary) are never overwritten
+    caller_people.extend(
+        [
+            ExtractedPerson(tempId="exp1", displayName="Sam", gender="non_binary"),
+            ExtractedPerson(tempId="exp2", displayName="Ravi", gender="male"),
+            ExtractedPerson(tempId="exp3", displayName="Meena", gender="female"),
+        ]
+    )
+    claims.extend(
+        [
+            ExtractedClaim(
+                claimId="ce1",
+                subjectRef="exp1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="maama",
+            ),
+            ExtractedClaim(
+                claimId="ce2",
+                subjectRef="exp2",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="ce3",
+                subjectRef="exp3",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="thatha",
+            ),
+        ]
+    )
+
+    # ANCHOR subjectRef must never raise or infer onto people
+    claims.append(
+        ExtractedClaim(
+            claimId="ca1",
+            subjectRef="ANCHOR",
+            objectRef="n1",
+            claimKind="kinship_term",
+            relationTerm="maama",
+        )
+    )
+
+    ext = Stage1Extraction(people=caller_people, claims=claims)
+    by_tid = {p.tempId: p for p in ext.people}
+
+    # Caller ExtractedPerson instances must NOT be mutated in place
+    assert all(p.gender == "unknown" for p in caller_people if p.tempId.startswith(("m", "f")))
+
+    for claim in claims:
+        if claim.claimId.startswith("cm"):
+            assert by_tid[claim.subjectRef].gender == "male", claim.relationTerm
+        elif claim.claimId.startswith("cf"):
+            assert by_tid[claim.subjectRef].gender == "female", claim.relationTerm
+
+    for tid in ("n1", "n2", "n3", "n4", "n5", "conf1"):
+        assert by_tid[tid].gender == "unknown", tid
+    assert by_tid["exp1"].gender == "non_binary"
+    assert by_tid["exp2"].gender == "male"
+    assert by_tid["exp3"].gender == "female"
+
+    # Stage 2 PersonInlineOverride(gender=...) still overrides inferred gender cleanly
+    anchor = Person(id=uuid4(), displayName="Arun", gender="male")
+    override_ext = Stage1Extraction(
+        people=[ExtractedPerson(tempId="p1", displayName="Suresh", gender="unknown")],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="maama",
+            )
+        ],
+    )
+    assert override_ext.people[0].gender == "male"
+    graph = FamilyGraph(schemaVersion=1, people=[anchor], unions=[])
+    prop, mutation = compile_for_apply(
+        graph,
+        override_ext,
+        UserResolutions(
+            anchorPersonId=anchor.id,
+            termChoices={"c1": "mothers_brother"},
+            personOverrides={"p1": PersonInlineOverride(gender="non_binary")},
+        ),
+        base_snapshot_id=1,
+    )
+    validate_graph(mutation.graph)
+    assert any(p.tempId == "p1" and p.gender == "non_binary" for p in prop.diff.people)
+    suresh = next(p for p in mutation.graph.people if p.displayName == "Suresh")
+    assert suresh.gender == "non_binary"
+
+
+def test_skipped_kinship_term_prunes_unlinked_placeholder_and_dependent_links() -> None:
+    anchor = Person(id=uuid4(), displayName="B. Karthik", gender="male")
+    existing_aunt = Person(id=uuid4(), displayName="Existing Chithi", gender="female")
+    graph = FamilyGraph(schemaVersion=1, people=[anchor, existing_aunt], unions=[])
+
+    # Mimics AI Batch 1 where model emitted a valid chithi (p1) plus a spurious placeholder (pb1)
+    # linked to spouse p2 via a direct claim.
+    ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="V. Revathi", gender="female"),
+            ExtractedPerson(
+                tempId="pb1",
+                displayName="Anchor's Chithi",
+                gender="female",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p2", displayName="P. Balasundaram", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c_skip",
+                subjectRef="pb1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c_sp_ok",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="marriage",
+            ),
+            ExtractedClaim(
+                claimId="c_sp_bad",
+                subjectRef="p2",
+                objectRef="pb1",
+                claimKind="direct",
+                directRelation="spouse_of",
+                unionType="marriage",
+            ),
+        ],
+    )
+
+    prop, _ = compile_for_apply(
+        graph,
+        ext,
+        UserResolutions(
+            anchorPersonId=anchor.id,
+            termChoices={"c1": "mothers_younger_sister"},
+            skippedClaimIds=["c_skip"],
+        ),
+        base_snapshot_id=1,
+    )
+    validate_graph(prop.proposedGraph)
+
+    # Skipped placeholder is pruned; valid chithi and spouse stay cleanly materialized.
+    names = {p.displayName for p in prop.proposedGraph.people}
+    assert "Anchor's Chithi" not in names
+    assert "V. Revathi" in names
+    assert "P. Balasundaram" in names
+    assert all(p.tempId != "pb1" for p in prop.diff.people)
+    skipped_amb = next(a for a in prop.ambiguities if a.claimId == "c_skip")
+    assert skipped_amb.isSkipped is True
+    assert skipped_amb.resolved is True
+
+    # Explicitly linked placeholder MUST NOT be pruned even if its kinship_term claim is skipped.
+    linked_prop, _ = compile_for_apply(
+        graph,
+        ext,
+        UserResolutions(
+            anchorPersonId=anchor.id,
+            termChoices={"c1": "mothers_younger_sister"},
+            skippedClaimIds=["c_skip"],
+            entityLinks={"pb1": existing_aunt.id},
+        ),
+        base_snapshot_id=1,
+    )
+    assert any(
+        existing_aunt.id in u.partnerIds
+        for u in linked_prop.proposedGraph.unions
+    )

@@ -7,7 +7,11 @@ Defines the privacy-scoped Stage 1 flat extraction contract, deterministic Stage
 ## Requirements
 
 ### Requirement: Scoped Stage 1 Extraction Prompt and Flat Schema
-Stage 1 extraction SHALL send only the pasted note (`1..8000` UTF-8 bytes in `<USER_NOTE>`), optional `anchorPersonId` summary, and 2–3 synthetic examples—never the full tree—constraining output to flat `Stage1Extraction` fields (`max 40` people, `max 60` claims, `max 20` notes), preserving verbatim Tamil cross-cousin terms, inferring term-implied `gender`, separating residence (`notes`) from *ooru* (`nativePlace`), and avoiding unstated co-parent guesses.
+Stage 1 extraction SHALL send only the pasted note (`1..8000` UTF-8 bytes in `<USER_NOTE>`), optional `anchorPersonId` summary, and 2–3 synthetic examples—never the full tree—constraining output to flat `Stage1Extraction` fields (`max 40` people, `max 60` claims, `max 20` notes), preserving verbatim Tamil cross-cousin terms, inferring term-implied `gender` (including deterministic single-gender inference for unambiguous gendered kinship terms whose lexicon candidates agree on one binary gender), separating residence (`notes`) from *ooru* (`nativePlace`), and avoiding unstated co-parent guesses.
+
+#### Scenario: Infer deterministic gender for branch-ambiguous single-gender kinship terms
+- **WHEN** a note links a person with `gender="unknown"` via a `kinship_term` claim whose full `REVERSE_KINSHIP_LEXICON` candidates all share a single binary gender (e.g., `maama`, `periyappa`, `chithappa`, `thatha`, `uncle`, `machan`, `brother-in-law`, `marumagan` → `"male"`; `chithi`, `periyamma`, `athai`, `maami`, `paati`, `aunt`, `sister-in-law`, `marumagal` → `"female"`)
+- **THEN** `Stage1Extraction` MUST fill `gender` deterministically using non-mutating `model_copy(update=...)` even while Stage 2 branch ambiguity remains unresolved, while keeping neutral (`cousin`), unmapped (`sammandhi`), conflicting multi-claim, and unisex name-only (`Mani`, `Selvam`, `Priya`) entries `"unknown"` and preserving Stage 2 `PersonInlineOverride` precedence
 
 #### Scenario: Default gender to unknown unless stated or term-implied
 - **WHEN** a note introduces `"Mani"` or `"Selvam"` without pronouns or gendered kinship terms, OR introduces `"My appa Sundar and my amma Revathi"`
@@ -34,11 +38,15 @@ Stage 1 extraction SHALL send only the pasted note (`1..8000` UTF-8 bytes in `<U
 - **THEN** Stage 1 MUST emit an intermediate `isPlaceholderHint=true` person linked via verbatim `relationTerm="chithi"` and a direct `spouse_of` claim (`unionType="marriage"`) to `Ramesh`
 
 ### Requirement: Deterministic Stage 2 Term Lookup and Ambiguity Blocking
-Stage 2 compilation SHALL resolve verbatim `relationTerm` claims (including regional Tanglish variants like `thai maama`, `maami`, `athaan`, `maapillai`) deterministically against the canonical kinship dictionary, emitting candidate branch choices for multi-branch terms and `WARN_UNMAPPED_KINSHIP_TERM` for unrecognized terms.
+Stage 2 compilation SHALL resolve verbatim `relationTerm` claims (including regional Tanglish variants like `thai maama`, `maami`, `athaan`, `maapillai`) deterministically against the canonical kinship dictionary, emitting candidate branch choices for multi-branch terms and `WARN_UNMAPPED_KINSHIP_TERM` for unrecognized terms, and SHALL prune unlinked `isPlaceholderHint=true` nodes (and dependent non-kinship claims referencing them) when every `kinship_term` claim referencing the placeholder is explicitly skipped.
 
 #### Scenario: Surface ambiguity choices for two-sided Tamil terms
 - **WHEN** a note states `"En chithi Kavitha"` without specifying mother's side vs. father's side
 - **THEN** Stage 2 MUST emit an `AmbiguityItem` offering Mother's Younger Sister vs. Father's Younger Brother's Wife (plus `"Skip this claim"`) and MUST block Apply with `422 ERR_UNRESOLVED_AMBIGUITIES` until resolved
+
+#### Scenario: Prune unlinked skipped-term placeholder nodes and their dependent links
+- **WHEN** an unlinked `isPlaceholderHint=true` person (`tempId` not in `entityLinks`) has one or more `kinship_term` claims and the user selects `"Skip this claim"` for all of them
+- **THEN** Stage 2 MUST omit that placeholder and any dependent direct claims referencing it from the materialized proposal while keeping the skipped ambiguity item visible (reversible) and preserving explicitly linked placeholders
 
 ### Requirement: Warn-Only Fuzzy Matching and Patronymic Initial Conflict Guard
 Stage 2 SHALL normalize existing and extracted names (casefolding, punctuation cleanup, stripping honorific/kinship suffixes) to emit warn-only `"Link to Existing Person"` candidates (`>= 0.84` similarity) while treating differing explicit patronymic initials (`R. Senthil` vs. `M. Senthil`) as a conflict (`WARN_INITIAL_CONFLICT`).

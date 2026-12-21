@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Sequence
 from uuid import UUID
 
 from familytree.errors import AppError
@@ -62,14 +63,42 @@ def _hops_signature(hops: tuple[KinshipHop, ...]) -> HopSignature:
     )
 
 
-def _path_sort_key(path: KinshipPath) -> tuple[int, int, HopSignature]:
+_CANONICAL_MULTI_HOP_SHAPES: frozenset[tuple[EdgeType, ...]] = frozenset(
+    {
+        # 2-hop consanguineal
+        ("up", "up"),
+        ("down", "down"),
+        ("up", "sibling"),
+        ("sibling", "down"),
+        # 2-hop affinal
+        ("spouse", "up"),
+        ("up", "spouse"),
+        ("spouse", "sibling"),
+        ("sibling", "spouse"),
+        ("down", "spouse"),
+        ("spouse", "down"),
+        # 3-hop consanguineal (cross & parallel cousins)
+        ("up", "sibling", "down"),
+        # 3-hop affinal (parent's sibling's spouse)
+        ("up", "sibling", "spouse"),
+    }
+)
+
+
+def _hop_shape_rank(hops: Sequence[KinshipHop]) -> int:
+    if len(hops) == 1 or tuple(h.edgeType for h in hops) in _CANONICAL_MULTI_HOP_SHAPES:
+        return 0
+    return 1
+
+
+def _path_sort_key(path: KinshipPath) -> tuple[int, int, int, HopSignature]:
     if path.hopCount == 1:
         tier = 1
     elif path.affinalHopCount == 0:
         tier = 2
     else:
         tier = 3
-    return (tier, path.hopCount, canonical_hop_signature(path))
+    return (tier, path.hopCount, _hop_shape_rank(path.hops), canonical_hop_signature(path))
 
 
 def resolve_ego_vs_target_seniority(ego: Person, target: Person) -> Seniority:
@@ -449,7 +478,7 @@ def solve_primary_paths_from_ego(
     p1_frontier: list[tuple[UUID, tuple[KinshipHop, ...], int, int]] = [
         (ego_id, (), ego_bit, 0)
     ]
-    p1_tier2_best: dict[UUID, tuple[int, HopSignature, tuple[KinshipHop, ...]]] = {}
+    p1_tier2_best: dict[UUID, tuple[int, int, HopSignature, tuple[KinshipHop, ...]]] = {}
 
     for depth in range(max_hops):
         new_depth = depth + 1
@@ -471,9 +500,14 @@ def solve_primary_paths_from_ego(
                 sig = _hops_signature(new_hops)
 
                 if next_id != ego_id and next_id not in results and new_depth >= 2:
+                    shape_rank = _hop_shape_rank(new_hops)
                     prev_best = p1_tier2_best.get(next_id)
-                    if prev_best is None or (new_depth, sig) < (prev_best[0], prev_best[1]):
-                        p1_tier2_best[next_id] = (new_depth, sig, new_hops)
+                    if prev_best is None or (new_depth, shape_rank, sig) < (
+                        prev_best[0],
+                        prev_best[1],
+                        prev_best[2],
+                    ):
+                        p1_tier2_best[next_id] = (new_depth, shape_rank, sig, new_hops)
 
                 if expand_next:
                     new_visited = visited_mask | next_bit
@@ -495,7 +529,7 @@ def solve_primary_paths_from_ego(
             existing_states.append((new_visited, new_blocked))
             p1_frontier.append((next_id, new_hops, new_visited, new_blocked))
 
-    for target_id, (_, _, best_hops) in p1_tier2_best.items():
+    for target_id, (_, _, _, best_hops) in p1_tier2_best.items():
         if target_id not in results:
             results[target_id] = _build_kinship_path(ego, people_by_id[target_id], best_hops)
 
@@ -505,7 +539,7 @@ def solve_primary_paths_from_ego(
         p2_frontier: list[tuple[UUID, tuple[KinshipHop, ...], int, int, int]] = [
             (ego_id, (), 0, ego_bit, 0)
         ]
-        p2_tier3_best: dict[UUID, tuple[int, HopSignature, tuple[KinshipHop, ...]]] = {}
+        p2_tier3_best: dict[UUID, tuple[int, int, HopSignature, tuple[KinshipHop, ...]]] = {}
 
         for depth in range(max_hops):
             new_depth = depth + 1
@@ -535,9 +569,14 @@ def solve_primary_paths_from_ego(
                         and new_affinal >= 1
                         and new_depth >= 2
                     ):
+                        shape_rank = _hop_shape_rank(new_hops)
                         prev_best = p2_tier3_best.get(next_id)
-                        if prev_best is None or (new_depth, sig) < (prev_best[0], prev_best[1]):
-                            p2_tier3_best[next_id] = (new_depth, sig, new_hops)
+                        if prev_best is None or (new_depth, shape_rank, sig) < (
+                            prev_best[0],
+                            prev_best[1],
+                            prev_best[2],
+                        ):
+                            p2_tier3_best[next_id] = (new_depth, shape_rank, sig, new_hops)
 
                     if expand_next:
                         new_visited = visited_mask | next_bit
@@ -562,7 +601,7 @@ def solve_primary_paths_from_ego(
                 existing_states.append((new_visited, new_blocked))
                 p2_frontier.append((next_id, new_hops, new_affinal, new_visited, new_blocked))
 
-        for target_id, (_, _, best_hops) in p2_tier3_best.items():
+        for target_id, (_, _, _, best_hops) in p2_tier3_best.items():
             if target_id not in results:
                 results[target_id] = _build_kinship_path(ego, people_by_id[target_id], best_hops)
 
