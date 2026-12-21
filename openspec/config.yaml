@@ -3,7 +3,7 @@ schema: spec-driven
 context: |
   Authoritative Docs:
   - Project constitution, coaching roles, and privacy boundaries: AGENTS.md
-  - Frozen product scope and user stories (v0.6): docs/PRD.md
+  - Frozen product scope and user stories (v0.7): docs/PRD.md
   - Accepted Architecture Decision Records:
     - docs/adr/ADR-001-domain-invariants-storage-and-api.md (Schema, invariants, SQLite WAL snapshots, REST API, local security)
     - docs/adr/ADR-002-deterministic-layout-engine.md (d3-dag v2.0.0 with pedigree layering and birth-order-preserving decrossing)
@@ -17,5 +17,5 @@ context: |
   - Change-Control Gate: Every change requires a tracked GitHub Issue in the GitHub Project. Feature, behavior, schema/API, and AI/eval changes follow OpenSpec propose -> apply -> verify -> archive and keep affected openspec/specs/, openspec/config.yaml, and README.md synchronized. Edit AGENTS.md only when a lasting rule or core command changes.
 
   Current Baseline:
-  - Milestones 1, 2, and 2.1 Waves 1–3 shipped and archived under openspec/changes/archive/; canonical capability specs live in openspec/specs/; live milestone status and public-release audit details live in README.md.
-  - Next Up: Ollama 0.40.23 drift (#54), frontend Dependabot (#51), UX polish (#57–#59), v3 backlog.
+  - Milestones 1, 2, and 2.1 Waves 1–3 shipped, archived under openspec/changes/archive/, and tagged v2.1.0 on main; canonical capability specs live in openspec/specs/; live milestone status and public-release audit details live in README.md.
+  - Active Frozen Target: Release v2.2.0 (Milestone #6, Slices 0–7: #51, #54, #57–#59, #62–#69). Separate Next Project: v3.0.0 (Milestone #7, Epic #70). Deferred Future Backlog (v3.1+): Milestone #8 (includes UAT-06 wide-generation scaling #71).

@@ -11,7 +11,7 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 | Phase | Status | Artifact |
 |---|---|---|
 | **Project Constitution & Privacy Rules** | Complete | [`AGENTS.md`](AGENTS.md) |
-| **Product Requirements (`v0.6`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
+| **Product Requirements (`v0.7`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
 | **Architecture Decisions (`ADR-001`, `ADR-002`, `ADR-003`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
 | **OpenSpec Proposals & Milestone 1 App** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-08-m1-core-tree-mvp`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md))* |
 | **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-kinship-ingestion-evals`](openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/proposal.md))* + [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) + [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) |
@@ -20,7 +20,8 @@ Built with a strict **Deterministic Core, Probabilistic Edge** architecture: det
 | **Public-Release Security Audit & Hardening** | Complete (Public Repo) | [`LICENSE`](LICENSE) + GitHub Issue `#10` (`Protect main` ruleset, Secret scanning, Push protection, CodeQL, Dependabot) |
 | **CI Node 24 Actions Maintenance** | Complete (PR 1) | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) + GitHub Issue `#47` (`@v7` Node 24 actions) |
 | **Agent Context Standardization (`AGENTS.md` + Workspace Skills)** | Complete | [`AGENTS.md`](AGENTS.md) + `.agents/skills/` + GitHub Issue `#49` |
-| **Milestone 2.1 Wave 3 (Tamil Review Gate, Gender Inference, Scorecard & 50p Dogfooding)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-21-m2-1-wave3-metadata-and-dogfooding`](openspec/changes/archive/2026-12-21-m2-1-wave3-metadata-and-dogfooding/proposal.md))* + [`evals/reports/m2_1_wave3_test_scorecard.md`](evals/reports/m2_1_wave3_test_scorecard.md) *(GitHub Issues `#52`, `#53`, `#55`, `#56`; follow-ups: `#54`, `#57`–`#59`)* |
+| **Milestone 2.1 Wave 3 (Tamil Review Gate, Gender Inference, Scorecard & 50p Dogfooding)** | Complete (Merged, Archived & Tagged `v2.1.0`) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-21-m2-1-wave3-metadata-and-dogfooding`](openspec/changes/archive/2026-12-21-m2-1-wave3-metadata-and-dogfooding/proposal.md))* + [`evals/reports/m2_1_wave3_test_scorecard.md`](evals/reports/m2_1_wave3_test_scorecard.md) *(GitHub Issues `#52`, `#53`, `#55`, `#56`)* |
+| **Release `v2.2.0` (Active Frozen Scope)** | Planned (Slices 0–7) | GitHub Milestone `#6` (`#51`, `#54`, `#57`–`#59`, `#62`–`#69`) + [`docs/PRD.md`](docs/PRD.md) (`v0.7`) *(Next: `v3.0.0` `#70`; Deferred `v3.1+` incl. `UAT-06` `#71`)* |
 
 ---
 
