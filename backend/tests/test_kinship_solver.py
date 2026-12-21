@@ -776,3 +776,48 @@ def test_rule6_suppresses_sibling_up_detours_for_married_in_and_step_relatives()
     batch_ai = solve_primary_paths_from_ego(ai_graph, ai_ego.id)
     assert batch_ai[ai_periyamma.id] == ai_periyamma_paths[0]
     assert batch_ai[ai_step_mother.id] == step_mom_paths[0]
+
+
+def test_canonical_shape_beats_fallback_on_tied_hop_count_with_parity() -> None:
+    """Regression (#55): Maama Magan (up->sibling->down) beats stepped half-sibling detour."""
+    from familytree.kinship.tamil_pack import format_kinship_path_summaries
+
+    m_gp = _person("N. Venkatachalam", gender="male", birth_year=1929)
+    m_gm = _person("R. Gomathi", gender="female", birth_year=1936)
+    father = _person("D. Balasubramanian", gender="male", birth_year=1953)
+    mother = _person("V. Shanthi", gender="female", birth_year=1955)
+    maama = _person("V. Elangovan", gender="male", birth_year=1970)
+    first_wife = _person("C. Kalaivani", gender="female", birth_year=1972)
+    karthik = _person("B. Karthik", gender="male", birth_year=1979)
+    deepika = _person("B. Deepika", gender="female", birth_year=1984)
+    harish = _person("E. Harish", gender="male", birth_year=1997)
+    varsha = _person("E. Varsha", gender="female", birth_year=2013)
+
+    graph = FamilyGraph(
+        schemaVersion=1,
+        people=[m_gp, m_gm, father, mother, maama, first_wife, karthik, deepika, harish, varsha],
+        unions=[
+            _union([m_gp.id, m_gm.id], [mother.id, maama.id]),
+            _union([father.id, mother.id], [karthik.id, deepika.id]),
+            _union([maama.id, first_wife.id], [harish.id], union_status="widowed"),
+            _union([maama.id, deepika.id], [varsha.id], union_status="active"),
+        ],
+    )
+    validate_graph(graph)
+
+    paths = solve_kinship_paths(graph, karthik.id, harish.id)
+    summaries = format_kinship_path_summaries(paths, pack="ta-IN")
+    batch = solve_primary_paths_from_ego(graph, karthik.id)
+
+    assert len(summaries) >= 2
+    assert batch[harish.id] == paths[0]
+    assert summaries[0].primaryLabel == "Maama Magan / மாமா மகன்"
+    assert summaries[0].fallbackApplied is False
+    assert (
+        format_kinship_path(batch[harish.id], pack="ta-IN").primaryLabel
+        == "Maama Magan / மாமா மகன்"
+    )
+    assert any(
+        s.fallbackApplied is True and "Half-Elder Brother" in s.primaryLabel
+        for s in summaries[1:]
+    )

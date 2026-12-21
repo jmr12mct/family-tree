@@ -341,7 +341,40 @@ class Stage1Extraction(BaseModel):
 
         self._expand_possessive_chain_claims(temp_ids, claim_ids)
         self._deduplicate_redundant_claims()
+        self._infer_unambiguous_term_genders()
         return self
+
+    def _infer_unambiguous_term_genders(self) -> None:
+        """Deterministically infer gender when every lexicon candidate for a term agrees."""
+        inferred_by_tid: dict[str, set[Literal["male", "female"]]] = {}
+        for claim in self.claims:
+            if (
+                claim.claimKind != "kinship_term"
+                or not claim.relationTerm
+                or claim.subjectRef == "ANCHOR"
+            ):
+                continue
+            candidates = lookup_relation_term(claim.relationTerm)
+            if not candidates:
+                continue
+            genders = {c.targetGender for c in candidates}
+            if len(genders) != 1:
+                continue
+            sole_gender = next(iter(genders))
+            if sole_gender == "male" or sole_gender == "female":
+                inferred_by_tid.setdefault(claim.subjectRef, set()).add(sole_gender)
+
+        if not inferred_by_tid:
+            return
+
+        new_people: list[ExtractedPerson] = []
+        for person in self.people:
+            inferred = inferred_by_tid.get(person.tempId)
+            if person.gender == "unknown" and inferred is not None and len(inferred) == 1:
+                new_people.append(person.model_copy(update={"gender": next(iter(inferred))}))
+            else:
+                new_people.append(person)
+        self.people = new_people
 
     def _deduplicate_redundant_claims(self) -> None:
         """Deterministically collapse duplicate or symmetric redundant claims."""

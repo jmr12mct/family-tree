@@ -1394,6 +1394,23 @@ def _compile_internal(
         _attach_parent(curr_id, new_child.id)
         return new_child.id
 
+    # Identify unlinked placeholder nodes whose kinship_term claims were ALL explicitly skipped.
+    kinship_claims_by_placeholder: dict[str, list[str]] = {}
+    for c in extraction.claims:
+        if c.claimKind != "kinship_term":
+            continue
+        for ref in (c.subjectRef, c.objectRef):
+            if ref == "ANCHOR" or ref in resolutions.entityLinks:
+                continue
+            ext_ref = extracted_by_id.get(ref)
+            if ext_ref is not None and ext_ref.isPlaceholderHint:
+                kinship_claims_by_placeholder.setdefault(ref, []).append(c.claimId)
+    skipped_placeholder_ids: set[str] = {
+        tid
+        for tid, cids in kinship_claims_by_placeholder.items()
+        if all(cid in skipped_set for cid in cids)
+    }
+
     referenced_temp_ids: set[str] = set()
     for claim in extraction.claims:
         if claim.subjectRef != "ANCHOR":
@@ -1497,6 +1514,11 @@ def _compile_internal(
                 chosen_candidate = candidates[0]
         else:
             if claim.claimId in skipped_set:
+                continue
+            if (
+                claim.subjectRef in skipped_placeholder_ids
+                or claim.objectRef in skipped_placeholder_ids
+            ):
                 continue
 
         # Pre-claim snapshot boundary for lazy materialization + quarantine rollback

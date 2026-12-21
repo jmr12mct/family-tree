@@ -33,11 +33,15 @@ The system SHALL resolve per-hop sibling seniority and `egoVsTargetSeniority` de
 - **THEN** seniority MUST resolve deterministically as `"unknown"` rather than guessing from UUIDs
 
 ### Requirement: Three-Tier Precedence and Multi-Path Deduplication
-The system SHALL rank resolved paths by Tier 1 direct 1-hop links (`spouse`, `parent`, `child`, `sibling`), then Tier 2 shortest consanguineal paths (`affinalHopCount == 0`), then Tier 3 affinal paths (`affinalHopCount == 1`), deduplicating identical rendered labels to the lowest hop count.
+The system SHALL rank resolved paths by Tier 1 direct 1-hop links (`spouse`, `parent`, `child`, `sibling`), then Tier 2 shortest consanguineal paths (`affinalHopCount == 0`), then Tier 3 affinal paths (`affinalHopCount == 1`), breaking ties within identical `(tier, hopCount)` groups by canonical kinship hop shape before lexicographical signature so both `solve_kinship_paths` and `solve_primary_paths_from_ego` maintain exact parity, and deduplicating identical rendered labels to the lowest hop count.
 
 #### Scenario: Rank uncle-niece marriage paths consistently
 - **WHEN** maternal uncle and elder sister's daughter are partners in an active union
 - **THEN** the primary label MUST be the direct spouse label and secondary paths MUST include `"also Maama / மாமா (Mother's Brother)"`
+
+#### Scenario: Prefer canonical Maama Magan over stepped half-sibling detour at tied 3 hops
+- **WHEN** ego and a maternal cross-cousin (*Maama Magan*) are connected by both `up -> sibling -> down` (`Maama Magan / மாமா மகன்`) and a tied 3-hop `sibling -> down -> sibling` path through an uncle–niece remarriage
+- **THEN** both `solve_kinship_paths(ego, target)[0]` and `solve_primary_paths_from_ego(graph, ego)[target]` MUST rank `Maama Magan / மாமா மகன்` primary with `fallbackApplied=false`, keeping the stepped half-sibling label as a secondary path
 
 ### Requirement: Bilingual ta-IN Kinship Pack and Fallbacks
 The system SHALL support `en-generic` and `ta-IN` (`Romanized / தமிழ்` with English gloss) across the ~30-term Tamil core lexicon, locking primary `ta-IN` labels to `Maama / மாமா`, `Athai / அத்தை`, `Machan / மச்சான்`, and descriptive cross-cousins (`Maama Magan`, `Athai Magal`), resolving explicit English grandparent terms deterministically, and preserving parent seniority in dateless parallel-cousin glosses.
