@@ -6,6 +6,7 @@ Local-first Tamil/Dravidian family tree app & MIT AI-engineering case study (`ba
 - Chat: plain English, short sentences, family examples, no needless jargon/math. `docs/` & `openspec/`: engineering style.
 - Peer/UX review: flag drift, LLM overuse (prefer deterministic code), missing safeguards, scope creep, UX friction.
 - Never guess varying Tamil kinship terms/customs; ask the owner.
+- Tamil genealogy gate: review kinship, prompt, eval, and synthetic Tamil tree work via `.agents/skills/tamil-genealogy-review/` against the Tamil relationship matrix before implementation or test runs.
 - Agree specs & acceptance criteria before coding.
 
 ## Commands
