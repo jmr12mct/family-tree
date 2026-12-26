@@ -1,48 +1,101 @@
 # Family Tree AI Application
 
-A **local-first, privacy-preserving Family Tree web application** and **AI engineering case study**, designed and stress-tested around South Indian / Tamil (Dravidian) genealogy.
+[![CI](https://github.com/jmr12mct/family-tree/actions/workflows/ci.yml/badge.svg)](https://github.com/jmr12mct/family-tree/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/tag/jmr12mct/family-tree?label=release)](https://github.com/jmr12mct/family-tree/releases)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](backend/pyproject.toml)
+[![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178C6.svg)](frontend/package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Built with a strict **Deterministic Core, Probabilistic Edge** architecture: deterministic graph invariants, pedigree layout math, and local SQLite persistence guarantee zero corrupted links or overlapping cards, while a local-only LLM ingestion pipeline (Milestone 2) turns messy English and Romanized Tanglish notes into human-confirmed graph updates.
+A **local-first, privacy-preserving Family Tree web application** and **AI engineering case study**, stress-tested on South Indian / Tamil (Dravidian) genealogy.
+
+Built on a strict **Deterministic Core, Probabilistic Edge** architecture: deterministic graph invariants, pedigree layout math, Tamil kinship rules, and SQLite persistence prevent corrupted links or overlapping cards, while a loopback-only local Ollama pipeline turns unstructured English and Romanized Tanglish notes into validated, human-confirmed graph updates.
+
+> **For Recruiters & Engineers:** Read **[`docs/AI_ENGINEERING_CASE_STUDY.md`](docs/AI_ENGINEERING_CASE_STUDY.md)** for the full breakdown of AI engineering learnings, local vs. frontier model benchmarks, real ablation and runtime-drift lessons, spec-driven workflow, and a skills-to-code matrix.
 
 ---
 
-## Project Status
+## Table of Contents
 
-| Phase | Status | Artifact |
+- [Interactive Capabilities & Demo Mode](#interactive-capabilities--demo-mode)
+- [Headline Results & Benchmarks](#headline-results--benchmarks)
+- [System Architecture & Core Design Pillars](#system-architecture--core-design-pillars)
+- [Tech Stack & Key Choices](#tech-stack--key-choices)
+- [Quick Start & Local Runbook](#quick-start--local-runbook)
+- [Project Status & Roadmap](#project-status--roadmap)
+- [Documentation Map](#documentation-map)
+
+---
+
+## Interactive Capabilities & Demo Mode
+
+<!-- Drop a 60s demo GIF or app screenshots under docs/assets/ and embed here -->
+
+- **Deterministic Pedigree Canvas:** Pan/zoom tree rendering handles remarriages, concurrent unions, half-siblings, `isPlaceholder=true` unknown parents, cross-cousin diamonds, and inter-generational collateral (uncle–niece) unions with zero overlapping cards and preserved sibling birth order.
+- **Bilingual Kinship & Relationship Finder (`en-generic` ↔ `ta-IN`):** Toggle between generic English and Tamil (`Romanized / தமிழ்`) badges anchored to any selected person, and inspect ranked multi-path links (`primary` + `also ...`) up to 8 hops.
+- **Local AI Note Ingestion (English & Tanglish):** Paste messy family notes in Personal Mode to extract flat claims via local Ollama, review deterministic ambiguities/fuzzy matches/initial conflicts/overwrites/quarantines via stateless re-compile (0 extra LLM calls), and commit in **1 atomic undoable snapshot**.
+- **Zero-Backend Demo Mode:** Explore **Simple Family** and **Tamil Multi-Generation** presets purely in memory—including Canvas Anchor kinship badges and the Relationship Finder backed by precomputed zero-drift data (`frontend/src/demo/kinship.json`)—with zero backend calls and `personal.db` untouched.
+
+---
+
+## Headline Results & Benchmarks
+
+| Dimension | Verified Result | Reference |
 |---|---|---|
-| **Project Constitution & Privacy Rules** | Complete | [`AGENTS.md`](AGENTS.md) |
-| **Product Requirements (`v0.7`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
-| **Architecture Decisions (`ADR-001`, `ADR-002`, `ADR-003`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
-| **OpenSpec Proposals & Milestone 1 App** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-08-m1-core-tree-mvp`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md))* |
-| **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-kinship-ingestion-evals`](openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/proposal.md))* + [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) + [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) |
-| **Milestone 2.1 (Dogfooding Polish Wave 1)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-1-ingestion-kinship-polish`](openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/proposal.md))* + [`evals/reports/m2_1_test_scorecard.md`](evals/reports/m2_1_test_scorecard.md) *(GitHub Issues `#26`–`#30`, `#32`)* |
-| **Milestone 2.1 Wave 2 (QA Kinship, Eval Polish, Demo Kinship & Launcher)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-14-m2-1-wave2-kinship-evals-usability`](openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/proposal.md))* + [`evals/reports/m2_1_wave2_test_scorecard.md`](evals/reports/m2_1_wave2_test_scorecard.md) *(GitHub Issues `#38`–`#42`)* |
-| **Public-Release Security Audit & Hardening** | Complete (Public Repo) | [`LICENSE`](LICENSE) + GitHub Issue `#10` (`Protect main` ruleset, Secret scanning, Push protection, CodeQL, Dependabot) |
-| **CI Node 24 Actions Maintenance** | Complete (PR 1) | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) + GitHub Issue `#47` (`@v7` Node 24 actions) |
-| **Agent Context Standardization (`AGENTS.md` + Workspace Skills)** | Complete | [`AGENTS.md`](AGENTS.md) + `.agents/skills/` + GitHub Issue `#49` |
-| **Milestone 2.1 Wave 3 (Tamil Review Gate, Gender Inference, Scorecard & 50p Dogfooding)** | Complete (Merged, Archived & Tagged `v2.1.0`) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-21-m2-1-wave3-metadata-and-dogfooding`](openspec/changes/archive/2026-12-21-m2-1-wave3-metadata-and-dogfooding/proposal.md))* + [`evals/reports/m2_1_wave3_test_scorecard.md`](evals/reports/m2_1_wave3_test_scorecard.md) *(GitHub Issues `#52`, `#53`, `#55`, `#56`)* |
-| **Release `v2.2.0` (Active Frozen Scope)** | Planned (Slices 0–7) | GitHub Milestone `#6` (`#51`, `#54`, `#57`–`#59`, `#62`–`#69`) + [`docs/PRD.md`](docs/PRD.md) (`v0.7`) *(Next: `v3.0.0` `#70`; Deferred `v3.1+` incl. `UAT-06` `#71`)* |
+| **Pedigree Layout (`B180` graph, 8 topologies)** | **`d3_dag_pedigree`**: **0 overlaps**, **0 birth-order violations**, **10 crossings**, **100% same-row spouse alignment**, **69.85 ms warm p95** (vs. `elkjs`, `dagre`, stock `d3-dag`) | [`ADR-002`](docs/adr/ADR-002-deterministic-layout-engine.md) |
+| **M2 Local Model Selection (`28` EN/Tanglish cases)** | **`gemma4:e4b`** (8 GB VRAM): **100% valid JSON**, **0.992 Combined F1**, **1.6% halluc.**, 1.6 s median — vs. `qwen3.5:4b` (0.730 F1, 40.7% halluc.) & `granite4:3b` (0.757 F1, 32.7% halluc.) | [`m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) |
+| **M2.1 Expanded Eval (`38` cases, 10 slices)** | Wave 2 `gemma4:e4b`: **0.985 Combined F1, 2.0% halluc. (PASS)**; Wave 3 158-key deterministic gender rule lifted Gender `73.6% → 81.3%` at 0 tokens & caught Ollama `0.40.23` drift (`#54`) | [`m2_1_wave2`](evals/reports/m2_1_wave2_test_scorecard.md) · [`m2_1_wave3`](evals/reports/m2_1_wave3_test_scorecard.md) |
+| **Offline Cloud Frontier Baselines (synthetic only)** | `gemini-4-hydrogen` & `claude-sonnet-5-5` (Wave 2/3, 38 cases): **0.995 Combined F1**, **0.0% hallucinations**, **95.6% Gender** (zero cloud SDKs in `backend/`) | [`AI Case Study`](docs/AI_ENGINEERING_CASE_STUDY.md#4-evaluation-engineering--empirical-benchmarks) |
+| **CI, Privacy & Contract Guardrails** | Cross-OS CI (`ubuntu-latest` + `windows-latest`), 0-GPU fixture replay gate, AST cloud-SDK ban, canary-PII tests, zero OpenAPI/TS & Demo Kinship drift, CodeQL & Push protection | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) · [`check_hygiene.py`](scripts/check_hygiene.py) |
 
 ---
 
-## Local Setup & Runbook (Milestones 1 & 2)
+## System Architecture & Core Design Pillars
 
-All backend APIs, deterministic pedigree layout math, canonical multi-path Tamil (`ta-IN`) kinship resolution, local Ollama note ingestion, interactive UI, Demo Mode presets, OpenAPI-to-TypeScript codegen, offline deterministic evals, and repository hygiene checks run **100% locally** with zero external cloud services required.
+```mermaid
+flowchart LR
+    UI["React + Vite + TypeScript UI (d3-dag pedigree layout & Demo Mode)"]
+    API["FastAPI Loopback API (127.0.0.1 only)"]
+    CORE["Deterministic Core (Graph Engine, ta-IN Kinship, SQLite WAL + 1-click Undo)"]
+    S1["Stage 1: Local Ollama Adapter (flat JSON schema, max 1 retry)"]
+    S2["Stage 2: Deterministic Compiler (disambiguation, fuzzy guard, quarantine)"]
+    DIFF["Human Diff Preview (stateless re-compile, 0 LLM calls)"]
+    EVAL["Isolated Evals (evals/: deterministic scorer + optional offline cloud baselines)"]
 
-### 1. Repository Hygiene & Pre-Commit (Repo Root)
-
-Install the pre-commit hooks once so staged commits are automatically scanned for banned file extensions, secret patterns, and forbidden cloud AI imports in `backend/`:
-
-```bash
-# Install pre-commit (if not already installed globally): pip install pre-commit / uv tool install pre-commit
-pre-commit install
-
-# Run tracked-file hygiene guard & its unit tests (works on Windows PowerShell & macOS/Linux)
-python scripts/check_hygiene.py --tracked
-uv run --project backend pytest scripts/tests/test_check_hygiene.py
+    UI <--> API
+    API <--> CORE
+    API --> S1
+    S1 --> S2
+    S2 --> DIFF
+    DIFF --> CORE
+    EVAL -.-> S1
+    EVAL -.-> S2
 ```
 
-### 2. Install Dependencies
+### Core Design Pillars
+
+- **Deterministic Core, Probabilistic Edge:** Graph invariants, `mergePeople`, 1-click Undo, layout coordinates, and Tamil kinship rules are strictly deterministic code. LLMs extract raw claims only—never writing directly to storage or computing coordinates.
+- **Tamil / Dravidian Genealogy Rigor:** Models cross vs. parallel relatives, birth-order seniority without birth dates, `isPlaceholder` unknown parents, patronymic initials (`R. Senthil`), pet-name aliases, remarriages, concurrent unions, cross-cousin diamonds, and inter-generational collateral (uncle–niece) unions.
+- **Measured, Reproducible Quality:** Both the pedigree layout engine and local LLM selection are backed by committed benchmarks, frozen SHA-256 test splits, and a PR-blocking deterministic CI replay gate.
+- **100% Local-First Privacy:** Backend binds strictly to `127.0.0.1` with gitignored local SQLite (`data/personal/`), loopback-only Ollama, zero cloud SDKs in `backend/`, PII-safe counter-only telemetry (`logs/`), and zero real family data or secrets in Git.
+
+---
+
+## Tech Stack & Key Choices
+
+| Layer | Stack | Why Chosen |
+|---|---|---|
+| **Frontend** | React 19 · Vite · TypeScript (strict) · `d3-dag` · `openapi-typescript` · Vitest · ESLint | Pure TS pedigree pipeline benchmarked at 69.85 ms p95; build-time API contract safety via OpenAPI codegen |
+| **Backend** | Python 3.12 (`uv`) · FastAPI · Pydantic v2 · SQLite (WAL snapshots) · `httpx` · Pytest · Ruff · Pyright | Typed validation, atomic undoable snapshots, direct loopback HTTP control without extra SDK bloat |
+| **Local AI & Evals** | Local `Ollama` (`gemma4:e4b` default) · Isolated `evals/` deterministic scorer · Optional `google-genai` / `anthropic` (`--extra baselines` in `evals/` only) | Private local runtime on 8 GB VRAM paired with reproducible local-vs-frontier synthetic benchmarking |
+| **Quality, Security & Workflow** | GitHub Actions (`ubuntu-latest`, `windows-latest`) · pre-commit · CodeQL · Dependabot · OpenSpec · `AGENTS.md` + Agent Skills | Mechanical enforcement of privacy, contract drift, deterministic replay gates, and spec-driven development |
+
+---
+
+## Quick Start & Local Runbook
+
+### Prerequisites & Install
+
+Requires **Python 3.12 + [`uv`](https://docs.astral.sh/uv/)**, **Node 24 + `npm`**, and optionally local **[Ollama](https://ollama.com/)** for AI Note Import.
 
 ```bash
 # Backend (Python 3.12 + uv)
@@ -53,28 +106,29 @@ uv sync
 cd ../frontend
 npm install
 
-# Isolated Deterministic Evals (Python 3.12 + uv; zero cloud SDKs in base sync)
+# Isolated Deterministic Evals (zero cloud SDKs in base sync)
 cd ../evals
 uv sync
-# Optional: install offline cloud frontier SDKs (google-genai, anthropic) strictly inside evals/
+# Optional: offline frontier SDKs strictly inside evals/
 # uv sync --extra baselines
 ```
 
-### 3. Run the Application Locally
+### Run the App (1-Command Launcher)
 
-**Option A — 1-Command Local Launcher (Recommended for Everyday Use):**
-
-Build/serve the static UI directly from FastAPI (`127.0.0.1:8000`) and probe local Ollama status in one command from the **repo root** (never spawns `ollama serve` automatically):
+From the **repo root**, build/serve the static UI directly from FastAPI (`127.0.0.1:8000`) and probe local Ollama status (never spawns `ollama serve` automatically):
 
 ```bash
 python scripts/run_local.py --open
 ```
 
 - Useful flags: `--db <path>` (overrides `FAMILYTREE_DB_PATH`), `--port 8000`, `--host 127.0.0.1` (loopback-only), `--rebuild` (forces `npm run build`), `--no-build`.
+- **Personal Workspace (`data/personal/personal.db`):** Persists locally with **1-click Undo** (up to 100 snapshots), deletion-impact previews, **Export JSON**, and undoable **Import JSON** (up to 10 MiB, with schema/entity count preview and `422`/`413` validation feedback).
+- **Demo Mode:** Click **Demo Mode** (or **Try Demo Family** on an empty tree) to explore synthetic presets purely in memory with zero backend requests.
 
-**Option B — Two-Terminal Dev Mode (Vite Hot-Reload):**
+<details>
+<summary><strong>Two-Terminal Dev Mode (Vite Hot-Reload) &amp; Database Overrides</strong></summary>
 
-Start the local FastAPI backend and Vite frontend in two terminals from the **repo root**:
+Start FastAPI and Vite in two terminals from the **repo root**:
 
 **Terminal 1 — FastAPI Backend (`127.0.0.1:8000`):**
 
@@ -94,17 +148,14 @@ cd frontend
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173` in your browser (or `http://127.0.0.1:8000` when using Option A).
+Open `http://127.0.0.1:5173` in your browser.
 
-### 4. Demo Mode vs. Personal Workspace & JSON Backups
+</details>
 
-- **Personal Workspace (`data/personal/personal.db`):** The app boots in Personal Mode, persisting every change to local SQLite with **1-click Undo** (up to 100 snapshots) and automatic deletion-impact previews.
-- **In-Memory Demo Mode:** Click **Demo Mode** in the top toolbar (or **Try Demo Family** on an empty tree) to explore the **Simple Family** and **Tamil Multi-Generation** presets purely in memory—including read-only Canvas Anchor kinship badges (`en-generic` ↔ `ta-IN`) and the Relationship Finder backed by precomputed zero-drift demo kinship data (`frontend/src/demo/kinship.json`). Demo Mode issues zero backend requests, leaves `personal.db` untouched, keeps AI Note Import and all edits disabled, and lets you download sample JSON files client-side.
-- **JSON Backup Export & Undoable Import:**
-  - Click **Export JSON** to download a full snapshot (`family-tree-export.json`).
-  - Click **Import JSON** to upload a `.json` backup (up to 10 MiB), inspect the schema/entity count preview, and replace your Personal Tree in one atomic, undoable step (with structured `422`/`413` validation feedback if rejected).
+<details>
+<summary><strong>Local Ollama Setup, 8 GB VRAM Host Flags, Env Defaults &amp; PII-Safe Telemetry</strong></summary>
 
-### 5. Milestone 2: Local Ollama Setup, AI Note Ingestion & Telemetry
+#### Local Ollama Setup
 
 The live web backend connects strictly to **localhost Ollama** (`127.0.0.1` / `localhost` / `::1`) and never imports cloud SDKs or auto-spawns `ollama serve`. Starting Ollama is a manual local prerequisite; Ollama loads and unloads models on demand using `FAMILYTREE_OLLAMA_KEEP_ALIVE` (`5m` default).
 
@@ -134,10 +185,9 @@ ollama pull gemma4:e4b
    - `FAMILYTREE_OLLAMA_NUM_CTX=4096`, `FAMILYTREE_OLLAMA_NUM_PREDICT=1024`, `FAMILYTREE_OLLAMA_TIMEOUT_SECONDS=75`, `FAMILYTREE_OLLAMA_KEEP_ALIVE=5m`
    - `FAMILYTREE_LOG_DIR=logs`
 
-4. **Using M2 Features in Personal & Demo Modes:**
-   - **Kinship & Relationship Finder (`US-201`):** Toggle `en-generic` ↔ `ta-IN` in the top bar, click any person to set the Canvas Anchor and view bilingual relationship badges, or open **Find Relationship** to inspect ranked multi-path links (`primary` + `also ...`). Works both live in Personal Mode and offline in Demo Mode (via precomputed `frontend/src/demo/kinship.json`).
-   - **Import from Notes (AI) (`US-202`–`US-204`):** Click **Import from Notes (AI)** in Personal Mode. The modal checks `GET /api/ingestion/status` (`Ready`, `Ollama off` + Retry, or `Model missing` + `ollama pull` command), extracts flat `Stage1Extraction` claims with at most 1 same-model retry, compiles ambiguities/fuzzy matches/initial conflicts/overwrites/quarantines deterministically, lets you resolve choices via stateless re-compile (0 LLM calls), and commits in 1 undoable atomic snapshot.
-   - *(Note: Demo Mode keeps AI Note Import and all create/edit/delete/merge/import/undo actions disabled to preserve the zero-backend Demo Mode invariant.)*
+4. **Using AI Note Ingestion &amp; Kinship in the UI:**
+   - **Kinship &amp; Relationship Finder (`US-201`):** Toggle `en-generic` ↔ `ta-IN` in the top bar, click any person to set the Canvas Anchor and view bilingual relationship badges, or open **Find Relationship** to inspect ranked multi-path links (`primary` + `also ...`). Works live in Personal Mode and offline in Demo Mode.
+   - **Import from Notes (AI) (`US-202`–`US-204`):** Available in Personal Mode only. Checks `GET /api/ingestion/status` (`Ready`, `Ollama off` + Retry, or `Model missing` + `ollama pull` command), extracts flat `Stage1Extraction` claims with at most 1 same-model retry, compiles ambiguities/fuzzy matches/initial conflicts/overwrites/quarantines deterministically, resolves choices via stateless re-compile (0 LLM calls), and commits in 1 undoable atomic snapshot.
 
 5. **PII-Safe Local Telemetry (`US-206`):**
    - Structured JSONL counters are written strictly under gitignored `logs/` (overrideable via `FAMILYTREE_LOG_DIR`):
@@ -145,7 +195,10 @@ ollama pull gemma4:e4b
      - `logs/proposal_outcomes.jsonl` — proposal approval, rejection, and stale-snapshot counts.
    - Zero raw user notes, raw LLM responses, JSON parse snippets, names, places, or query-param PII are logged.
 
-### 6. Deterministic Golden Evals CLI (`evals/`, Synthetic Data Only)
+</details>
+
+<details>
+<summary><strong>Deterministic Golden Evals CLI (Synthetic Data Only)</strong></summary>
 
 All evaluation datasets live as synthetic `.json` files in `evals/datasets/` (`dev.json` for prompt tuning; frozen `test.json` for committed scorecards under `evals/reports/`). Cloud baseline modes strictly refuse any path outside `evals/datasets/`, and all modes refuse `data/personal/`.
 
@@ -166,7 +219,18 @@ uv run python runner.py --mode ollama --model gemma4:e4b,qwen3.5:4b,granite4:3b 
 # ANTHROPIC_API_KEY=... uv run python runner.py --mode claude --model claude-sonnet-5-5 --dataset datasets/test.json --json-out ../tmp/test_claude.json
 ```
 
-### 7. Verification, Codegen & Drift Checks
+</details>
+
+<details>
+<summary><strong>Repository Hygiene, Pre-Commit, Codegen &amp; Verification Commands</strong></summary>
+
+**Pre-commit &amp; Hygiene (Repo Root):**
+
+```bash
+pre-commit install
+python scripts/check_hygiene.py --tracked
+uv run --project backend pytest scripts/tests/test_check_hygiene.py scripts/tests/test_run_local.py
+```
 
 **Backend (`backend/`):**
 
@@ -179,7 +243,7 @@ uv run python scripts/export_openapi.py
 uv run python scripts/export_demo_kinship.py
 ```
 
-**Frontend & OpenAPI-to-TS / Demo Kinship Drift (`frontend/` and Repo Root):**
+**Frontend &amp; Drift Checks (`frontend/` and Repo Root):**
 
 ```bash
 cd frontend
@@ -194,39 +258,46 @@ cd ..
 git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/src/demo/kinship.json
 ```
 
----
-
-## Core Design Pillars
-
-- **Deterministic Core, Probabilistic Edge:** Graph invariants, `mergePeople`, 1-click Undo, layout coordinates, and Tamil kinship rules are strictly deterministic code. LLMs never write directly to storage or compute coordinates.
-- **Tamil / Dravidian Genealogy Rigor:** Models cross vs. parallel relatives, birth-order seniority without birth dates, `isPlaceholder` unknown parents, patronymic initials (`R. Senthil`), pet-name aliases, remarriages, concurrent unions, cross-cousin diamonds, and inter-generational collateral (uncle–niece) unions.
-- **Benchmarked Pedigree Layout:** Built on `d3-dag` with custom pedigree layering and birth-order-preserving decrossing—empirically verified in [`ADR-002`](docs/adr/ADR-002-deterministic-layout-engine.md) at **0 overlaps**, **0 birth-order violations**, and **69.85 ms warm p95** on a 180-person multi-generation graph.
-- **100% Local-First Privacy:** Backend binds strictly to `127.0.0.1` with gitignored local SQLite (`data/personal/`), zero cloud SDKs in the live web backend (local Ollama only in M2), PII-safe logging, and zero real family data or secrets in Git.
+</details>
 
 ---
 
-## Target Tech Stack
+## Project Status & Roadmap
 
-- **Frontend:** React + Vite + TypeScript (strict) · `d3-dag` · `openapi-typescript` · Vitest + ESLint
-- **Backend:** Python 3.12 (`uv`) · FastAPI · Pydantic v2 · Local SQLite (WAL snapshot storage) · Pytest + Ruff + Pyright
-- **Milestone 2 AI & Evals:** Local `Ollama` (loopback-only runtime) + deterministic golden eval harness (`evals/`, English & Tanglish `dev`/`test` splits with offline Gemini / optional Claude frontier baselines on synthetic data only)
+| Release | Status | Highlights |
+|---|---|---|
+| **`v1` (Milestone 1)** | Complete & Archived | Deterministic DAG core, SQLite WAL snapshots, 1-click Undo, `d3-dag` pedigree layout, Demo Mode, JSON backup/import |
+| **`v2` / `v2.1.0` (M2 + Waves 1–3)** | Complete & Tagged | Bilingual `ta-IN` kinship, loopback Ollama ingestion, deterministic evals + frontier baselines, public-release security audit, `AGENTS.md` + skills, gender inference & 50p dogfooding |
+| **`v2.2.0` (Milestone `#6`)** | Active Frozen Scope | Slices 0–7 (`#51`, `#54`, `#57`–`#59`, `#62`–`#69`): Ollama `0.40.23` drift fix, injection eval gate, grounded lexicon pre-scan, selective accept/reject, local OpenTelemetry `gen_ai` tracing, extended Tamil kinship, layout polish |
+| **`v3.0.0` & `v3.1+`** | Planned | `v3.0.0` (`#70`): local knowledge RAG, grounded graph Q&A, bounded clarification helper · `v3.1+` incl. `UAT-06` wide-generation scaling (`#71`) |
+
+<details>
+<summary><strong>Detailed Milestone &amp; Wave History</strong></summary>
+
+| Phase | Status | Artifact |
+|---|---|---|
+| **Project Constitution & Privacy Rules** | Complete | [`AGENTS.md`](AGENTS.md) |
+| **Product Requirements (`v0.7`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
+| **Architecture Decisions (`ADR-001`, `ADR-002`, `ADR-003`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
+| **OpenSpec Proposals & Milestone 1 App** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-08-m1-core-tree-mvp`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md))* |
+| **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-kinship-ingestion-evals`](openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/proposal.md))* + [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) + [`m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) |
+| **Milestone 2.1 Wave 1 (Dogfooding Polish)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-1-ingestion-kinship-polish`](openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/proposal.md))* + [`m2_1_test_scorecard.md`](evals/reports/m2_1_test_scorecard.md) *(Issues `#26`–`#30`, `#32`)* |
+| **Milestone 2.1 Wave 2 (QA Kinship, Eval Polish, Demo Kinship & Launcher)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-14-m2-1-wave2-kinship-evals-usability`](openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/proposal.md))* + [`m2_1_wave2_test_scorecard.md`](evals/reports/m2_1_wave2_test_scorecard.md) *(Issues `#38`–`#42`)* |
+| **Public-Release Security Audit & Hardening** | Complete (Public Repo) | [`LICENSE`](LICENSE) + Issue `#10` (`Protect main` ruleset, Secret scanning, Push protection, CodeQL, Dependabot) |
+| **CI Node 24 Actions Maintenance** | Complete (PR 1) | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) + Issue `#47` (`@v7` Node 24 actions) |
+| **Agent Context Standardization (`AGENTS.md` + Workspace Skills)** | Complete | [`AGENTS.md`](AGENTS.md) + [`.agents/skills/`](.agents/skills/) + Issue `#49` |
+| **Milestone 2.1 Wave 3 (Tamil Review Gate, Gender Inference & 50p Dogfooding)** | Complete (Tagged `v2.1.0`) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-21-m2-1-wave3-metadata-and-dogfooding`](openspec/changes/archive/2026-12-21-m2-1-wave3-metadata-and-dogfooding/proposal.md))* + [`m2_1_wave3_test_scorecard.md`](evals/reports/m2_1_wave3_test_scorecard.md) *(Issues `#52`, `#53`, `#55`, `#56`)* |
+
+</details>
 
 ---
 
 ## Documentation Map
 
+- **[`docs/AI_ENGINEERING_CASE_STUDY.md`](docs/AI_ENGINEERING_CASE_STUDY.md)** — Resume- and interview-ready AI engineering case study: architecture, local GPU inference, deterministic evals, ablations/drift lessons, and skills-to-code matrix
 - [`AGENTS.md`](AGENTS.md) — Open-standard (`https://agents.md/`) agent instructions: commands, invariants, privacy, change control, and context hygiene
 - [`.agents/skills/`](.agents/skills/) — On-demand workspace Agent Skills (`sdlc-change-control`, `tamil-genealogy-review`, `deterministic-evals-workflow`)
 - [`docs/PRD.md`](docs/PRD.md) — Product scope, personas, `US-101`–`US-206` user stories, and release gates
-- [`docs/adr/README.md`](docs/adr/README.md) — Architecture Decision Records index
-  - [`ADR-001`](docs/adr/ADR-001-domain-invariants-storage-and-api.md) — Universal DAG Schema, Graph Invariants, Local SQLite Snapshot Storage & API Security Boundary
-  - [`ADR-002`](docs/adr/ADR-002-deterministic-layout-engine.md) — Deterministic Layout Engine Selection & Benchmark Spike
-  - [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) — Kinship Path Engine, Local Ollama Adapter, Two-Stage Ingestion & Deterministic Evals
-- [`openspec/config.yaml`](openspec/config.yaml) — OpenSpec workflow configuration & milestone status
-  - [`openspec/specs/`](openspec/specs/) — Canonical v1 + v2 capability specifications (`family-graph-domain`, `local-snapshot-api`, `pedigree-layout-engine`, `tree-canvas-and-inspector`, `json-backup-and-repo-hygiene`, `synthetic-demo-mode`, `kinship-and-tamil-pack`, `local-ollama-adapter`, `two-stage-note-ingestion`, `deterministic-evals-and-observability`)
-  - [`openspec/changes/archive/2026-12-08-m1-core-tree-mvp/`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md) — Archived Milestone 1 blueprint (`proposal.md`, `design.md`, `tasks.md`)
-  - [`openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/`](openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/proposal.md) — Archived Milestone 2 blueprint (`proposal.md`, `design.md`, `tasks.md`)
-  - [`openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/`](openspec/changes/archive/2026-12-13-m2-1-ingestion-kinship-polish/proposal.md) — Archived Milestone 2.1 Dogfooding Polish Wave 1 blueprint (`proposal.md`, `design.md`, `tasks.md`)
-  - [`openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/`](openspec/changes/archive/2026-12-14-m2-1-wave2-kinship-evals-usability/proposal.md) — Archived Milestone 2.1 Wave 2 blueprint (`proposal.md`, `design.md`, `tasks.md`)
-  - [`openspec/changes/archive/2026-12-21-m2-1-wave3-metadata-and-dogfooding/`](openspec/changes/archive/2026-12-21-m2-1-wave3-metadata-and-dogfooding/proposal.md) — Archived Milestone 2.1 Wave 3 blueprint (`proposal.md`, `design.md`, `tasks.md`)
-- [`evals/`](evals/pyproject.toml) — Isolated 100% deterministic golden eval suite (`evals/datasets/{dev,test}.json`, `evals/scorer.py`, `evals/runner.py`, recorded CI replay fixtures, and committed scorecards [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md), [`evals/reports/m2_1_test_scorecard.md`](evals/reports/m2_1_test_scorecard.md), [`evals/reports/m2_1_wave2_test_scorecard.md`](evals/reports/m2_1_wave2_test_scorecard.md) & [`evals/reports/m2_1_wave3_test_scorecard.md`](evals/reports/m2_1_wave3_test_scorecard.md))
+- [`docs/adr/README.md`](docs/adr/README.md) — Architecture Decision Records (`ADR-001` invariants/storage/API · `ADR-002` layout spike · `ADR-003` kinship, Ollama, ingestion & evals)
+- [`openspec/config.yaml`](openspec/config.yaml) — OpenSpec workflow configuration & canonical capability specs under [`openspec/specs/`](openspec/specs/)
+- [`evals/`](evals/pyproject.toml) — Isolated deterministic golden eval suite & committed scorecards ([`m2`](evals/reports/m2_test_scorecard.md), [`m2_1`](evals/reports/m2_1_test_scorecard.md), [`m2_1_wave2`](evals/reports/m2_1_wave2_test_scorecard.md), [`m2_1_wave3`](evals/reports/m2_1_wave3_test_scorecard.md))

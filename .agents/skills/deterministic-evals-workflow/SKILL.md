@@ -33,11 +33,12 @@ uv run python runner.py --mode ollama --model gemma4:e4b,qwen3.5:4b,granite4:3b 
 # GEMINI_API_KEY=... uv run python runner.py --mode gemini --model gemini-4-hydrogen --dataset datasets/test.json --json-out ../tmp/test_gemini.json
 # ANTHROPIC_API_KEY=... uv run python runner.py --mode claude --model claude-sonnet-5-5 --dataset datasets/test.json --json-out ../tmp/test_claude.json
 ```
-For local Ollama 8 GB VRAM host flags (`OLLAMA_KV_CACHE_TYPE`, `OLLAMA_FLASH_ATTENTION`, `OLLAMA_MAX_LOADED_MODELS`), see `README.md` §5.
+For local Ollama 8 GB VRAM host flags (`OLLAMA_KV_CACHE_TYPE`, `OLLAMA_FLASH_ATTENTION`, `OLLAMA_MAX_LOADED_MODELS`), see `README.md` ("Local Ollama Setup" under Quick Start & Local Runbook).
 
 ## 4. When to Update Fixtures & Scorecards
 - **Replay fixtures (`evals/fixtures/recorded_stage1_responses.json`):** Re-record only when Stage 1 schema/prompt contracts intentionally change, and keep CI replay `--fail-on-gates` green.
 - **Scorecards (`evals/reports/`):** Write a new versioned scorecard after local Ollama or baseline runs on frozen `test.json`; do not overwrite historical milestone scorecards silently.
+- **Portfolio & Case Study sync:** When committing a new milestone/wave scorecard under `evals/reports/`, update headline metrics in `README.md` and benchmark tables/lessons in `docs/AI_ENGINEERING_CASE_STUDY.md` in the same PR.
 - **Context hygiene:** Never read `evals/fixtures/*` or `evals/datasets/*` in full unless editing a specific targeted record.
 
 ## 5. Authoritative References

@@ -40,7 +40,7 @@ Local-first Tamil/Dravidian family tree app & MIT AI-engineering case study (`ba
 - GitHub Flow: branch from `main` (`feat/` `fix/` `docs/` `chore/`), squash PR; never commit to `main`.
 - Pre-flight: require a GitHub Issue on the Project before editing; else stop and create/link.
 - Features, behavior, schema/API, layout, kinship, AI, or eval changes use OpenSpec `propose → apply → verify → archive` (`.agents/skills/sdlc-change-control/`).
-- Sync affected `openspec/specs/`, `openspec/config.yaml`, `README.md` in same PR. Edit `AGENTS.md` only for lasting rules/commands; no history here.
+- Sync affected `openspec/specs/`, `openspec/config.yaml`, `README.md`, and `docs/AI_ENGINEERING_CASE_STUDY.md` in same PR. Edit `AGENTS.md` only for lasting rules/commands; no history here.
 
 ## Context Hygiene
 - Contracts live in `openspec/specs/`; skip `openspec/changes/archive/` unless asked for history.
@@ -52,6 +52,7 @@ Local-first Tamil/Dravidian family tree app & MIT AI-engineering case study (`ba
 | Need | Path |
 |---|---|
 | Setup, Ollama flags, status | `README.md` |
+| AI engineering case study & skills | `docs/AI_ENGINEERING_CASE_STUDY.md` |
 | Scope, stories, release gates | `docs/PRD.md` |
 | ADRs, model/hardware config | `docs/adr/README.md` |
 | Canonical specs | `openspec/specs/` |
