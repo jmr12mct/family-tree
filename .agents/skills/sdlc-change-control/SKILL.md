@@ -19,14 +19,15 @@ description: FamilyTree change-control, branching, OpenSpec track selection, doc
 | Artifact | Owns | Do Not Duplicate |
 |---|---|---|
 | `AGENTS.md` | Lasting invariants, privacy, core commands, context hygiene | Milestone logs, PR lists, model IDs, hardware flags |
-| `README.md` | Setup runbook, Ollama flags, live milestone status, doc map | Detailed schemas or spec contracts |
+| `README.md` | Portfolio landing page, architecture overview, headline metrics, quick start/runbook, Ollama flags, live status, doc map | Detailed schemas or spec contracts |
+| `docs/AI_ENGINEERING_CASE_STUDY.md` | Living AI engineering portfolio case study: AI architecture, eval benchmarks, ablations/lessons, skills-to-code matrix | Detailed setup runbook or per-ticket task lists |
 | `docs/PRD.md` | Product scope, personas, stories, release gates | REST routes, HTTP status codes, SQL DDL |
 | `docs/adr/` | Architectural trade-offs, hardware/model configs, spike results | Per-change task lists |
 | `openspec/specs/` | Canonical capability contracts and scenarios | Historical milestone narratives |
 | `openspec/config.yaml` | OpenSpec workflow context, stack, concise baseline | Detailed PR-by-PR changelog |
 | GitHub Issues | Execution tracker linking to PRD stories & OpenSpec paths | Copies of spec text |
 
-**Doc-sync rule:** In the same PR, update affected `openspec/specs/`, `openspec/config.yaml`, and `README.md`. Edit `AGENTS.md` only when a lasting rule or core command changes.
+**Doc-sync rule:** In the same PR, update affected `openspec/specs/`, `openspec/config.yaml`, `README.md`, and `docs/AI_ENGINEERING_CASE_STUDY.md` (whenever architecture, AI/LLM behavior, eval scorecards, benchmarks, privacy/guardrails, stack, milestones, or engineering lessons change). Edit `AGENTS.md` only when a lasting rule or core command changes.
 
 ## 4. Pre-PR Verification Checklist (Mirrors `.github/workflows/ci.yml`)
 - [ ] Repo root: `python scripts/check_hygiene.py --tracked` (0 violations)
@@ -47,7 +48,7 @@ Closes #<N>
 
 ## Specs & Docs Updated
 - `openspec/specs/<capability>/spec.md` (or `N/A — no contract change`)
-- `openspec/config.yaml`, `README.md` (as applicable)
+- `openspec/config.yaml`, `README.md`, `docs/AI_ENGINEERING_CASE_STUDY.md` (as applicable)
 
 ## Verification Evidence
 - Hygiene / backend / evals replay / drift / frontend: <exact pass counts or output>
