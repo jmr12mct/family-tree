@@ -268,8 +268,8 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/
 |---|---|---|
 | **`v1` (Milestone 1)** | Complete & Archived | Deterministic DAG core, SQLite WAL snapshots, 1-click Undo, `d3-dag` pedigree layout, Demo Mode, JSON backup/import |
 | **`v2` / `v2.1.0` (M2 + Waves 1–3)** | Complete & Tagged | Bilingual `ta-IN` kinship, loopback Ollama ingestion, deterministic evals + frontier baselines, public-release security audit, `AGENTS.md` + skills, gender inference & 50p dogfooding |
-| **`v2.2.0` (Milestone `#6`)** | Active Frozen Scope | Slices 0–7 (`#51`, `#54`, `#57`–`#59`, `#62`–`#69`): Ollama `0.40.23` drift fix, injection eval gate, grounded lexicon pre-scan, selective accept/reject, local OpenTelemetry `gen_ai` tracing, extended Tamil kinship, layout polish |
-| **`v3.0.0` & `v3.1+`** | Planned | `v3.0.0` (`#70`): local knowledge RAG, grounded graph Q&A, bounded clarification helper · `v3.1+` incl. `UAT-06` wide-generation scaling (`#71`) |
+| **`v2.2.0` (Milestone `#6`)** | Active Frozen Scope | Slices 0–7 (`#51`, `#54`, `#57`–`#59`, `#62`–`#69`, `#75`): forward-only updated Ollama re-benchmark, injection eval gate, grounded lexicon pre-scan, selective accept/reject, local OpenTelemetry `gen_ai` tracing, mocked Playwright CI, extended Tamil kinship, layout polish |
+| **`v3.0.0` & `v3.1+`** | Planned | `v3.0.0` (`#70`, Slices `#76`–`#79`): local knowledge RAG, grounded graph Q&A, bounded clarification helper, ADR & case-study artifacts · `v3.1+` (`#71`, `#80`–`#84`): `UAT-06`, full Tamil audit, Tamil Unicode/`hi-IN`/`en-IN`, Schema v2, photos, GEDCOM |
 
 <details>
 <summary><strong>Detailed Milestone &amp; Wave History</strong></summary>
@@ -277,7 +277,7 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/
 | Phase | Status | Artifact |
 |---|---|---|
 | **Project Constitution & Privacy Rules** | Complete | [`AGENTS.md`](AGENTS.md) |
-| **Product Requirements (`v0.7`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
+| **Product Requirements (`v0.8`)** | Complete | [`docs/PRD.md`](docs/PRD.md) |
 | **Architecture Decisions (`ADR-001`, `ADR-002`, `ADR-003`)** | Accepted | [`docs/adr/`](docs/adr/README.md) |
 | **OpenSpec Proposals & Milestone 1 App** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-08-m1-core-tree-mvp`](openspec/changes/archive/2026-12-08-m1-core-tree-mvp/proposal.md))* |
 | **Milestone 2 (Kinship, `ta-IN` Pack, Local Ollama & Evals)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-13-m2-kinship-ingestion-evals`](openspec/changes/archive/2026-12-13-m2-kinship-ingestion-evals/proposal.md))* + [`ADR-003`](docs/adr/ADR-003-kinship-ollama-ingestion-and-evals.md) + [`m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) |
@@ -297,7 +297,8 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/
 - **[`docs/AI_ENGINEERING_CASE_STUDY.md`](docs/AI_ENGINEERING_CASE_STUDY.md)** — Resume- and interview-ready AI engineering case study: architecture, local GPU inference, deterministic evals, ablations/drift lessons, and skills-to-code matrix
 - [`AGENTS.md`](AGENTS.md) — Open-standard (`https://agents.md/`) agent instructions: commands, invariants, privacy, change control, and context hygiene
 - [`.agents/skills/`](.agents/skills/) — On-demand workspace Agent Skills (`sdlc-change-control`, `tamil-genealogy-review`, `deterministic-evals-workflow`)
-- [`docs/PRD.md`](docs/PRD.md) — Product scope, personas, `US-101`–`US-206` user stories, and release gates
+- [`docs/PRD.md`](docs/PRD.md) — Product scope (`v0.8`), personas, `US-101`–`US-206`, `v2.2.0` release gates, sanitized UAT matrix, public claims guardrails & intentional exclusions
+- [`docs/PLAYWRIGHT_UAT_RUNBOOK.md`](docs/PLAYWRIGHT_UAT_RUNBOOK.md) — Antigravity 2.0 Playwright CLI setup, two-layer UAT strategy, prompts, localhost browser rules & safety checklist
 - [`docs/adr/README.md`](docs/adr/README.md) — Architecture Decision Records (`ADR-001` invariants/storage/API · `ADR-002` layout spike · `ADR-003` kinship, Ollama, ingestion & evals)
 - [`openspec/config.yaml`](openspec/config.yaml) — OpenSpec workflow configuration & canonical capability specs under [`openspec/specs/`](openspec/specs/)
 - [`evals/`](evals/pyproject.toml) — Isolated deterministic golden eval suite & committed scorecards ([`m2`](evals/reports/m2_test_scorecard.md), [`m2_1`](evals/reports/m2_1_test_scorecard.md), [`m2_1_wave2`](evals/reports/m2_1_wave2_test_scorecard.md), [`m2_1_wave3`](evals/reports/m2_1_wave3_test_scorecard.md))
