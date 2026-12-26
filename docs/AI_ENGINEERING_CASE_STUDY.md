@@ -190,15 +190,16 @@ This project was built using disciplined **Spec-Driven Development** and automat
 
 ## 8. Next Engineering Horizons
 
-Scope tracked in [`docs/PRD.md`](PRD.md) (`v0.7`) and GitHub Milestones:
+Scope tracked in [`docs/PRD.md`](PRD.md) (`v0.8`), [`docs/PLAYWRIGHT_UAT_RUNBOOK.md`](PLAYWRIGHT_UAT_RUNBOOK.md), and GitHub Milestones (public claims guardrails & intentional exclusions are documented in `docs/PRD.md` §8 — RAG and clarification-agent capabilities are claimed publicly only after offline evals pass):
 
-- **`v2.2.0` (Active Frozen Scope — Milestone `#6`):**
-  - Root-cause and resolve Ollama `0.40.23` `llama-server` hallucination drift (`#54`).
-  - Prompt version hash guard, `requestId` audit trail, escaped graph error metric, and `security.json` prompt-injection eval gate (`#66`).
-  - Grounded lexicon `patternKey` pre-scan, 1-hop anchor context, Tamil ordinal birth-order hints, inline citations, and guardrails (`#67`).
+- **`v2.2.0` (Active Frozen Scope — Milestone `#6`, `#75` migration complete):**
+  - Re-benchmark and adapt to updated local Ollama (forward-only, never downgrade) to resolve hallucination drift (`#54`).
+  - Prompt version hash guard, `requestId` audit trail (incl. `ProposalOutcomeEvent`), escaped graph error metric, and `security.json` prompt-injection eval gate (`#66`).
+  - Grounded lexicon `patternKey` pre-scan, 1-hop anchor context, Tamil ordinal birth-order hints, inline citations, conditional sentence-splitting fallback, and guardrails (`#67`).
   - Selective accept/reject per AI proposal with dependency auto-uncheck and `sourceQuote` display (`#68`).
   - Local JSONL OpenTelemetry `gen_ai` tracing and mocked Playwright CI suite (`#69`).
   - Extended Tamil kinship: 2-hop in-laws (*Sagalai*/*Orappadi*), *Kollu* 3-gen labels, and 4-hop classificatory aunts/uncles (`#65`).
-  - Layout couple-unit grouping, deterministic male-left/female-right order, collapsible inspector (`#64`), and background Ollama warm-up (`#63`).
+  - Layout couple-unit grouping, deterministic male-left/female-right order with Gen-3 mutation-repro test, collapsible inspector (`#64`), and background Ollama warm-up (`#63`).
   - Resolve frontend Dependabot alerts (`#51`) and canvas/inspector UX polish (`#57`–`#59`).
-- **`v3.0.0` (Next Project — Milestone `#7`, `#70`):** Local knowledge RAG, grounded graph Q&A, bounded read-only clarification helper, and sanitized public case-study artifacts.
+- **`v3.0.0` (Next Project — Milestone `#7`, Epic `#70`):** Stage A Tamil Kinship Knowledge RAG + typed `GraphQuery` Q&A (`#76`), bounded read-only clarification helper (`#77`), Stages B–C Family Memories & Hybrid Graph + RAG Q&A (`#78`), and 3-note live Playwright check, ADR & 4 sanitized case-study artifacts (`#79`).
+- **`v3.1+` Deferred Backlog (Milestone `#8`):** `UAT-06` wide-generation scaling (`#71`), full Tamil kinship audit incl. *Sammandhi* & optional regional *maami* (`#80`), Tamil Unicode + `hi-IN`/`en-IN` packs (`#81`), Schema v2 (`#82`), local photos (`#83`), and GEDCOM 5.5.1/7.0 (`#84`).
