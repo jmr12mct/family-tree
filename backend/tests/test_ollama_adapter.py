@@ -515,7 +515,14 @@ def test_warmup_lifecycle_inflight_completion_idempotency_and_lock(tmp_path: Pat
         assert exc_busy.value.code == "ERR_INGESTION_BUSY"
         assert exc_busy.value.status_code == 429
 
-        assert chat_calls == [{"model": "gemma4:e4b", "messages": [], "keep_alive": "5m"}]
+        assert chat_calls == [
+            {
+                "model": "gemma4:e4b",
+                "messages": [],
+                "keep_alive": "5m",
+                "options": {"num_ctx": settings.ollama_num_ctx},
+            }
+        ]
 
         # Finish preload and confirm state clears cleanly.
         model_loaded = True

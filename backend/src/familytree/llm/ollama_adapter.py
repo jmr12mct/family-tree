@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
 import re
 import time
 from contextlib import suppress
@@ -29,6 +30,7 @@ _INNERMOST_THINK_RE = re.compile(
 _UNCLOSED_THINK_RE = re.compile(r"<think>.*$", re.IGNORECASE | re.DOTALL)
 _CODE_FENCE_START_RE = re.compile(r"^\s*```(?:json)?\s*\r?\n?", re.IGNORECASE)
 _CODE_FENCE_END_RE = re.compile(r"\r?\n?\s*```\s*$")
+_logger = logging.getLogger("familytree.llm")
 
 
 def _strip_reasoning_and_fences(raw_text: str) -> str:
@@ -229,14 +231,17 @@ class OllamaAdapter:
                     return
                 async with self._build_client(validated_url) as client:
                     try:
-                        await client.post(
+                        resp = await client.post(
                             "/api/chat",
                             json={
                                 "model": self._model,
                                 "messages": [],
                                 "keep_alive": self._keep_alive,
+                                "options": {"num_ctx": self._num_ctx},
                             },
                         )
+                        if resp.status_code >= 400:
+                            _logger.warning("ollama_warmup_failed status=%d", resp.status_code)
                     except (httpx.RequestError, httpx.TimeoutException):
                         return
         finally:
