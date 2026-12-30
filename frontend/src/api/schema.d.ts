@@ -689,6 +689,11 @@ export interface components {
             sizeVramBytes?: number | null;
             /** Vramfullyresident */
             vramFullyResident?: boolean | null;
+            /**
+             * Warmingup
+             * @default false
+             */
+            warmingUp: boolean;
             /** Warnings */
             warnings?: components["schemas"]["WarningItem"][];
         };
