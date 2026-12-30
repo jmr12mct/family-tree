@@ -213,6 +213,62 @@ describe("TopBar", () => {
     fireEvent.click(within(anchorPill).getByRole("button", { name: "Clear Anchor" }));
     expect(onClearAnchor).toHaveBeenCalledTimes(2);
   });
+
+  it("shows Warming up... badge while keeping Import from Notes (AI) enabled in Personal Mode, and hides badge in Demo Mode", () => {
+    const noopAsync = vi.fn().mockResolvedValue(undefined);
+    const noop = vi.fn();
+
+    const { rerender } = render(
+      <TopBar
+        isDemoMode={false}
+        canUndo={false}
+        isMutating={false}
+        isAiWarmingUp={true}
+        personCount={2}
+        warningCount={0}
+        onOpenNoteImport={noop}
+        onUndo={noopAsync}
+        onAddPerson={noop}
+        onExportJson={noopAsync}
+        onOpenImport={noop}
+        onToggleDemoMode={noop}
+      />,
+    );
+
+    const noteImportBtn = screen.getByRole("button", {
+      name: /Import from Notes \(AI\)/i,
+    });
+    expect(noteImportBtn).toBeEnabled();
+    expect(within(noteImportBtn).getByText("Warming up...")).toHaveClass(
+      "ft-btn-badge",
+      "is-warming",
+    );
+    fireEvent.click(noteImportBtn);
+    expect(noop).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TopBar
+        isDemoMode={true}
+        canUndo={false}
+        isMutating={false}
+        isAiWarmingUp={true}
+        personCount={2}
+        warningCount={0}
+        onOpenNoteImport={noop}
+        onUndo={noopAsync}
+        onAddPerson={noop}
+        onExportJson={noopAsync}
+        onOpenImport={noop}
+        onToggleDemoMode={noop}
+      />,
+    );
+
+    const demoNoteImportBtn = screen.getByRole("button", {
+      name: /Import from Notes \(AI\)/i,
+    });
+    expect(demoNoteImportBtn).toBeDisabled();
+    expect(screen.queryByText("Warming up...")).not.toBeInTheDocument();
+  });
 });
 
 describe("WarningsBar", () => {

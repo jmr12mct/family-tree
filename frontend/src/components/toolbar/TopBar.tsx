@@ -5,6 +5,7 @@ export interface TopBarProps {
   isDemoMode: boolean;
   canUndo: boolean;
   isMutating: boolean;
+  isAiWarmingUp?: boolean;
   personCount: number;
   warningCount: number;
   searchSlot?: ReactNode;
@@ -28,6 +29,7 @@ export function TopBar({
   isDemoMode,
   canUndo,
   isMutating,
+  isAiWarmingUp = false,
   personCount,
   warningCount,
   searchSlot,
@@ -132,6 +134,9 @@ export function TopBar({
           onClick={() => onOpenNoteImport?.()}
         >
           Import from Notes (AI)
+          {!isDemoMode && isAiWarmingUp ? (
+            <span className="ft-btn-badge is-warming">Warming up...</span>
+          ) : null}
         </button>
         <button
           type="button"

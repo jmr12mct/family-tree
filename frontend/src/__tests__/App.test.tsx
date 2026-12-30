@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import {
@@ -130,6 +130,7 @@ function createMockApiClient(
       modelConfigured: "gemma4:e4b",
       modelAvailable: true,
       modelLoaded: false,
+      warmingUp: false,
       vramFullyResident: null,
       sizeBytes: null,
       sizeVramBytes: null,
@@ -184,6 +185,7 @@ describe("App black-box integration", () => {
     expect(mockClient.getGraph).toHaveBeenCalledTimes(1);
 
     // Enter Demo Mode
+    vi.mocked(mockClient.getIngestionStatus).mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Demo Mode" }));
     expect(screen.getByTestId("demo-banner")).toBeInTheDocument();
     expect(screen.getByText("DEMO MODE")).toBeInTheDocument();
@@ -229,7 +231,8 @@ describe("App black-box integration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download Sample JSON" }));
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
 
-    // Exit Demo Mode back to Personal Mode
+    // Exit Demo Mode back to Personal Mode (verify 0 ingestion calls during Demo Mode)
+    expect(mockClient.getIngestionStatus).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByTestId("demo-banner")).getByRole("button", { name: "Exit Demo" }));
     expect(screen.queryByTestId("demo-banner")).not.toBeInTheDocument();
     expect(screen.getByTestId("tree-canvas-empty")).toBeInTheDocument();
@@ -248,7 +251,6 @@ describe("App black-box integration", () => {
     expect(mockClient.undoGraph).not.toHaveBeenCalled();
     expect(mockClient.getKinshipFrom).not.toHaveBeenCalled();
     expect(mockClient.getKinshipBetween).not.toHaveBeenCalled();
-    expect(mockClient.getIngestionStatus).not.toHaveBeenCalled();
     expect(mockClient.extractFromNotes).not.toHaveBeenCalled();
     expect(mockClient.applyIngestion).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -1060,5 +1062,57 @@ describe("App black-box integration", () => {
       expect(mockClient.getKinshipFrom).toHaveBeenCalledTimes(2);
     });
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows Warming up... badge on TopBar button while warming up and clears when ready", async () => {
+    vi.useFakeTimers();
+    try {
+      const mockClient = createMockApiClient(BASE_GRAPH);
+      vi.mocked(mockClient.getIngestionStatus)
+        .mockResolvedValueOnce({
+          ollamaReachable: true,
+          modelConfigured: "gemma4:e4b",
+          modelAvailable: true,
+          modelLoaded: false,
+          warmingUp: true,
+          vramFullyResident: null,
+          sizeBytes: null,
+          sizeVramBytes: null,
+          warnings: [],
+          guidance: "Warming up...",
+        })
+        .mockResolvedValueOnce({
+          ollamaReachable: true,
+          modelConfigured: "gemma4:e4b",
+          modelAvailable: true,
+          modelLoaded: true,
+          warmingUp: false,
+          vramFullyResident: true,
+          sizeBytes: 4000,
+          sizeVramBytes: 4000,
+          warnings: [],
+          guidance: "Ready",
+        });
+
+      render(<App client={mockClient} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      const noteImportBtn = screen.getByRole("button", {
+        name: /Import from Notes \(AI\)/i,
+      });
+      expect(noteImportBtn).toBeEnabled();
+      expect(within(noteImportBtn).getByText("Warming up...")).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+
+      expect(within(noteImportBtn).queryByText("Warming up...")).not.toBeInTheDocument();
+      expect(noteImportBtn).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
