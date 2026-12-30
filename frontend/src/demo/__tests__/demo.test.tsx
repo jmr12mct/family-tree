@@ -253,6 +253,142 @@ describe("Demo kinship lookup helpers", () => {
     fetchSpy.mockRestore();
   });
 
+  it("serves extended Tamil kinship (Kollu, Orappadi, co-spouse suppression, 4-hop parallel) offline with zero fetch calls", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const NILAN = "587b1d81-e31b-40f5-9b17-6df6f4d16628";
+    const SUNDARAM = "48772dec-beaa-47c3-8f21-c61adef638bc";
+    const KAVITHA = "8aa14e95-c343-4dd3-a072-2002a98f59c2";
+    const PONNI = "759fec09-a237-4ef1-b5e9-56b9e26256af";
+    const TAMILARASI = "9358dbb9-8d74-4434-98af-df85047f8bc0";
+    const ILAKKIYA = "4dd02eb8-8f5a-47a4-96a6-7dcaaaf2ea9e";
+    const ARAVIND = "2fd58f14-1757-435a-a7c2-1eb2db615517";
+    const VELMURUGAN = "a3dcb852-bc29-452c-8862-c4b0c3e3d790";
+
+    // 1. Kollu (UAT-10)
+    const kolluTa = getDemoKinshipBetween("tamil", NILAN, SUNDARAM, "ta-IN");
+    expect(kolluTa.primary?.primaryLabel).toBe("Kollu Thatha / கொள்ளுத் தாத்தா");
+    expect(kolluTa.primary?.englishGloss).toBe("Father's Father's Father");
+    expect(
+      getDemoKinshipBetween("tamil", NILAN, SUNDARAM, "en-generic").primary
+        ?.primaryLabel,
+    ).toBe("Great-Grandfather");
+    expect(
+      getDemoKinshipBetween("tamil", SUNDARAM, NILAN, "ta-IN").primary
+        ?.primaryLabel,
+    ).toBe("Kollu Peran / கொள்ளுப் பேரன்");
+    expect(
+      getDemoKinshipBetween("tamil", SUNDARAM, NILAN, "en-generic").primary
+        ?.primaryLabel,
+    ).toBe("Great-Grandson");
+    expect(
+      getDemoKinshipFrom("tamil", NILAN, "ta-IN").labels?.[SUNDARAM]
+        ?.primaryLabel,
+    ).toBe(kolluTa.primary?.primaryLabel);
+
+    // 2. Orappadi (UAT-08): secondary only; Tier 3 primary outranks it.
+    for (const ego of [KAVITHA, PONNI]) {
+      const ta = getDemoKinshipBetween("tamil", ego, MEENAKSHI_ID, "ta-IN");
+      expect(
+        (ta.secondary ?? []).some(
+          (path) => path.primaryLabel === "Orappadi / ஓரப்படி",
+        ),
+      ).toBe(true);
+      const en = getDemoKinshipBetween(
+        "tamil",
+        ego,
+        MEENAKSHI_ID,
+        "en-generic",
+      );
+      expect(
+        (en.secondary ?? []).some(
+          (path) => path.primaryLabel === "Husband's Brother's Wife",
+        ),
+      ).toBe(true);
+    }
+    const meenakshiToKavitha = getDemoKinshipBetween(
+      "tamil",
+      MEENAKSHI_ID,
+      KAVITHA,
+      "ta-IN",
+    );
+    expect(meenakshiToKavitha.primary?.primaryLabel).toBe("Athai / அத்தை");
+    expect(
+      (meenakshiToKavitha.secondary ?? []).some(
+        (path) => path.primaryLabel === "Orappadi / ஓரப்படி",
+      ),
+    ).toBe(true);
+
+    // 3. Co-spouse suppression
+    expect(
+      getDemoKinshipBetween("tamil", KAVITHA, TAMILARASI, "ta-IN"),
+    ).toMatchObject({
+      primary: null,
+      secondary: [],
+      message: "No relationship path within 8 hops.",
+    });
+
+    // 4. 4-hop parallel (UAT-09)
+    const nilanIlakkiyaTa = getDemoKinshipBetween(
+      "tamil",
+      NILAN,
+      ILAKKIYA,
+      "ta-IN",
+    );
+    expect(nilanIlakkiyaTa.primary?.primaryLabel).toBe("Athai / அத்தை");
+    expect(nilanIlakkiyaTa.primary?.englishGloss).toBe(
+      "Father's Father's Elder Brother's Daughter",
+    );
+    expect(
+      getDemoKinshipBetween("tamil", NILAN, ILAKKIYA, "en-generic").primary
+        ?.primaryLabel,
+    ).toBe("Father's Cousin (Aunt)");
+    const ilakkiyaNilanTa = getDemoKinshipBetween(
+      "tamil",
+      ILAKKIYA,
+      NILAN,
+      "ta-IN",
+    );
+    expect(ilakkiyaNilanTa.primary?.primaryLabel).toBe("Marumagan / மருமகன்");
+    expect(ilakkiyaNilanTa.primary?.fallbackApplied).toBe(false);
+    expect(
+      getDemoKinshipBetween("tamil", ILAKKIYA, NILAN, "en-generic").primary
+        ?.primaryLabel,
+    ).toBe("Cousin's Son");
+    expect(
+      getDemoKinshipBetween("tamil", NILAN, ARAVIND, "ta-IN").primary
+        ?.primaryLabel,
+    ).toBe("Periyappa / பெரியப்பா");
+    expect(
+      getDemoKinshipBetween("tamil", NILAN, ARAVIND, "en-generic").primary
+        ?.primaryLabel,
+    ).toBe("Father's Elder Cousin (Uncle)");
+    const aravindNilan = getDemoKinshipBetween(
+      "tamil",
+      ARAVIND,
+      NILAN,
+      "en-generic",
+    );
+    expect(aravindNilan.primary?.primaryLabel).toBe("Cousin's Son");
+    expect(aravindNilan.primary?.fallbackApplied).toBe(true);
+
+    // 5. Non-match guard
+    const velmuruganKavitha = getDemoKinshipBetween(
+      "tamil",
+      VELMURUGAN,
+      KAVITHA,
+      "en-generic",
+    );
+    expect(velmuruganKavitha.primary?.primaryLabel).toBe(
+      "Wife's Younger Brother's Wife",
+    );
+    expect(velmuruganKavitha.primary?.fallbackApplied).toBe(true);
+    expect(velmuruganKavitha.primary?.primaryLabel).not.toContain("Sagalai");
+    expect(velmuruganKavitha.primary?.primaryLabel).not.toContain("Orappadi");
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
   it("handles same-person and missing-pair edge cases cleanly", () => {
     const samePerson = getDemoKinshipBetween(
       "simple",
