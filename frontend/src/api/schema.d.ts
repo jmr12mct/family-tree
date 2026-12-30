@@ -1183,6 +1183,8 @@ export interface components {
             /** Childids */
             childIds?: string[] | null;
             endDate?: components["schemas"]["PartialDate"] | null;
+            /** Moveexistingchildren */
+            moveExistingChildren?: boolean | null;
             /** Notes */
             notes?: string | null;
             /** Partnerids */
