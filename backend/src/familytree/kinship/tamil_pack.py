@@ -239,6 +239,23 @@ def format_kinship_path(
 
     # Gender-neutral fallback whenever any hop target has non_binary/unknown gender
     if any(not _is_binary_gender(h.targetGender) for h in hops):
+        edge_sig = tuple(h.edgeType for h in hops)
+        if edge_sig == ("up", "up", "up"):
+            chain = "'s ".join(_hop_possessive_word(h) for h in hops)
+            return _make_fallback(
+                primary_label="Great-Grandparent",
+                english_gloss=chain,
+                hop_count=hop_count,
+                is_consanguineal=is_consang,
+            )
+        if edge_sig == ("down", "down", "down"):
+            chain = "'s ".join(_hop_possessive_word(h) for h in hops)
+            return _make_fallback(
+                primary_label="Great-Grandchild",
+                english_gloss=chain,
+                hop_count=hop_count,
+                is_consanguineal=is_consang,
+            )
         neutral = _format_gender_neutral_category(hops)
         return _make_fallback(
             primary_label=neutral,
@@ -930,6 +947,215 @@ def format_kinship_path(
                 is_consanguineal=is_consang,
             )
 
+        # 3-gen direct ancestors (Kollu Thatha / Kollu Paati): up -> up -> up
+        if (e0, e1, e2) == ("up", "up", "up"):
+            chain = "'s ".join(_hop_possessive_word(h) for h in hops)
+            if h2.targetGender == "male":
+                return _make_canonical(
+                    pack=pack,
+                    romanized="Kollu Thatha",
+                    tamil_script="கொள்ளுத் தாத்தா",
+                    en_primary="Great-Grandfather",
+                    english_gloss=chain,
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            return _make_canonical(
+                pack=pack,
+                romanized="Kollu Paati",
+                tamil_script="கொள்ளுப் பாட்டி",
+                en_primary="Great-Grandmother",
+                english_gloss=chain,
+                hop_count=hop_count,
+                is_consanguineal=is_consang,
+            )
+
+        # 3-gen direct descendants (Kollu Peran / Kollu Pethi): down -> down -> down
+        if (e0, e1, e2) == ("down", "down", "down"):
+            chain = "'s ".join(_hop_possessive_word(h) for h in hops)
+            if h2.targetGender == "male":
+                return _make_canonical(
+                    pack=pack,
+                    romanized="Kollu Peran",
+                    tamil_script="கொள்ளுப் பேரன்",
+                    en_primary="Great-Grandson",
+                    english_gloss=chain,
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            return _make_canonical(
+                pack=pack,
+                romanized="Kollu Pethi",
+                tamil_script="கொள்ளுப் பேத்தி",
+                en_primary="Great-Granddaughter",
+                english_gloss=chain,
+                hop_count=hop_count,
+                is_consanguineal=is_consang,
+            )
+
+        # Symmetric 2-affinal co-siblings-in-law (Sagalai / Orappadi)
+        if (e0, e1, e2) == ("spouse", "sibling", "spouse"):
+            if (
+                path.egoGender == "male"
+                and h0.targetGender == "female"
+                and h1.targetGender == "female"
+                and h2.targetGender == "male"
+            ):
+                return _make_canonical(
+                    pack=pack,
+                    romanized="Sagalai",
+                    tamil_script="சகலை",
+                    en_primary="Wife's Sister's Husband",
+                    english_gloss="Wife's Sister's Husband",
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            if (
+                path.egoGender == "female"
+                and h0.targetGender == "male"
+                and h1.targetGender == "male"
+                and h2.targetGender == "female"
+            ):
+                return _make_canonical(
+                    pack=pack,
+                    romanized="Orappadi",
+                    tamil_script="ஓரப்படி",
+                    en_primary="Husband's Brother's Wife",
+                    english_gloss="Husband's Brother's Wife",
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+
+    # 4-hop rules (parent's parallel cousins & reverse)
+    if n == 4:
+        h0, h1, h2, h3 = hops[0], hops[1], hops[2], hops[3]
+        e0, e1, e2, e3 = h0.edgeType, h1.edgeType, h2.edgeType, h3.edgeType
+
+        # Forward classificatory aunts/uncles: up -> up -> sibling -> down (parallel only)
+        if (e0, e1, e2, e3) == ("up", "up", "sibling", "down") and (
+            h1.targetGender == h2.targetGender
+        ):
+            chain = "'s ".join(_hop_possessive_word(h) for h in hops)
+            if h0.targetGender == "male" and h3.targetGender == "female":
+                return _make_canonical(
+                    pack=pack,
+                    romanized="Athai",
+                    tamil_script="அத்தை",
+                    en_primary="Father's Cousin (Aunt)",
+                    english_gloss=chain,
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            if h0.targetGender == "female" and h3.targetGender == "male":
+                return _make_canonical(
+                    pack=pack,
+                    romanized="Maama",
+                    tamil_script="மாமா",
+                    en_primary="Mother's Cousin (Uncle)",
+                    english_gloss=chain,
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            if h0.targetGender == "male" and h3.targetGender == "male":
+                if path.parentVsTargetSeniority == "elder":
+                    return _make_canonical(
+                        pack=pack,
+                        romanized="Periyappa",
+                        tamil_script="பெரியப்பா",
+                        en_primary="Father's Elder Cousin (Uncle)",
+                        english_gloss=chain,
+                        hop_count=hop_count,
+                        is_consanguineal=is_consang,
+                    )
+                if path.parentVsTargetSeniority == "younger":
+                    return _make_canonical(
+                        pack=pack,
+                        romanized="Chithappa",
+                        tamil_script="சித்தப்பா",
+                        en_primary="Father's Younger Cousin (Uncle)",
+                        english_gloss=chain,
+                        hop_count=hop_count,
+                        is_consanguineal=is_consang,
+                    )
+                return _make_fallback(
+                    primary_label=(
+                        "Periyappa / Chithappa"
+                        if pack == "ta-IN"
+                        else "Father's Cousin (Uncle)"
+                    ),
+                    english_gloss=chain,
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            # h0 female, h3 female
+            if path.parentVsTargetSeniority == "elder":
+                return _make_canonical(
+                    pack=pack,
+                    romanized="Periyamma",
+                    tamil_script="பெரியம்மா",
+                    en_primary="Mother's Elder Cousin (Aunt)",
+                    english_gloss=chain,
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            if path.parentVsTargetSeniority == "younger":
+                return _make_canonical(
+                    pack=pack,
+                    romanized="Chithi",
+                    tamil_script="சித்தி",
+                    en_primary="Mother's Younger Cousin (Aunt)",
+                    english_gloss=chain,
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            return _make_fallback(
+                primary_label=(
+                    "Periyamma / Chithi" if pack == "ta-IN" else "Mother's Cousin (Aunt)"
+                ),
+                english_gloss=chain,
+                hop_count=hop_count,
+                is_consanguineal=is_consang,
+            )
+
+        # Reverse of parent's parallel cousin: up -> sibling -> down -> down (parallel only)
+        if (e0, e1, e2, e3) == ("up", "sibling", "down", "down") and (
+            h0.targetGender == h1.targetGender
+        ):
+            chain = "'s ".join(_hop_possessive_word(h) for h in hops)
+            if not _is_binary_gender(path.egoGender):
+                return _make_fallback(
+                    primary_label="Cousin's Child",
+                    english_gloss=chain,
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            if path.egoGender != h2.targetGender:
+                if h3.targetGender == "male":
+                    return _make_canonical(
+                        pack=pack,
+                        romanized="Marumagan",
+                        tamil_script="மருமகன்",
+                        en_primary="Cousin's Son",
+                        english_gloss=chain,
+                        hop_count=hop_count,
+                        is_consanguineal=is_consang,
+                    )
+                return _make_canonical(
+                    pack=pack,
+                    romanized="Marumagal",
+                    tamil_script="மருமகள்",
+                    en_primary="Cousin's Daughter",
+                    english_gloss=chain,
+                    hop_count=hop_count,
+                    is_consanguineal=is_consang,
+                )
+            return _make_fallback(
+                primary_label="Cousin's Son" if h3.targetGender == "male" else "Cousin's Daughter",
+                english_gloss=chain,
+                hop_count=hop_count,
+                is_consanguineal=is_consang,
+            )
+
     # Out-of-vocabulary 2..8 hop deterministic fallback
     oov_label = _build_stepped_oov_label(hops)
     return _make_fallback(
@@ -1526,6 +1752,243 @@ _C_NIECE_BROTHERS_DAUGHTER = KinshipPatternCandidate(
     hops=(("sibling", "male", "unknown"), ("down", "female", "unknown")),
 )
 
+_C_WIFES_SISTERS_HUSBAND = KinshipPatternCandidate(
+    patternKey="wifes_sisters_husband",
+    englishLabel="Wife's Sister's Husband",
+    taLabel="Sagalai / சகலை",
+    side="affinal",
+    seniority="unknown",
+    targetGender="male",
+    hops=(
+        ("spouse", "female", "unknown"),
+        ("sibling", "female", "unknown"),
+        ("spouse", "male", "unknown"),
+    ),
+)
+_C_HUSBANDS_BROTHERS_WIFE = KinshipPatternCandidate(
+    patternKey="husbands_brothers_wife",
+    englishLabel="Husband's Brother's Wife",
+    taLabel="Orappadi / ஓரப்படி",
+    side="affinal",
+    seniority="unknown",
+    targetGender="female",
+    hops=(
+        ("spouse", "male", "unknown"),
+        ("sibling", "male", "unknown"),
+        ("spouse", "female", "unknown"),
+    ),
+)
+
+_C_FATHERS_FATHERS_FATHER = KinshipPatternCandidate(
+    patternKey="fathers_fathers_father",
+    englishLabel="Father's Father's Father",
+    taLabel="Kollu Thatha / கொள்ளுத் தாத்தா",
+    side="paternal",
+    seniority="unknown",
+    targetGender="male",
+    hops=(
+        ("up", "male", "unknown"),
+        ("up", "male", "unknown"),
+        ("up", "male", "unknown"),
+    ),
+)
+_C_FATHERS_FATHERS_MOTHER = KinshipPatternCandidate(
+    patternKey="fathers_fathers_mother",
+    englishLabel="Father's Father's Mother",
+    taLabel="Kollu Paati / கொள்ளுப் பாட்டி",
+    side="paternal",
+    seniority="unknown",
+    targetGender="female",
+    hops=(
+        ("up", "male", "unknown"),
+        ("up", "male", "unknown"),
+        ("up", "female", "unknown"),
+    ),
+)
+_C_FATHERS_MOTHERS_FATHER = KinshipPatternCandidate(
+    patternKey="fathers_mothers_father",
+    englishLabel="Father's Mother's Father",
+    taLabel="Kollu Thatha / கொள்ளுத் தாத்தா",
+    side="paternal",
+    seniority="unknown",
+    targetGender="male",
+    hops=(
+        ("up", "male", "unknown"),
+        ("up", "female", "unknown"),
+        ("up", "male", "unknown"),
+    ),
+)
+_C_FATHERS_MOTHERS_MOTHER = KinshipPatternCandidate(
+    patternKey="fathers_mothers_mother",
+    englishLabel="Father's Mother's Mother",
+    taLabel="Kollu Paati / கொள்ளுப் பாட்டி",
+    side="paternal",
+    seniority="unknown",
+    targetGender="female",
+    hops=(
+        ("up", "male", "unknown"),
+        ("up", "female", "unknown"),
+        ("up", "female", "unknown"),
+    ),
+)
+_C_MOTHERS_FATHERS_FATHER = KinshipPatternCandidate(
+    patternKey="mothers_fathers_father",
+    englishLabel="Mother's Father's Father",
+    taLabel="Kollu Thatha / கொள்ளுத் தாத்தா",
+    side="maternal",
+    seniority="unknown",
+    targetGender="male",
+    hops=(
+        ("up", "female", "unknown"),
+        ("up", "male", "unknown"),
+        ("up", "male", "unknown"),
+    ),
+)
+_C_MOTHERS_FATHERS_MOTHER = KinshipPatternCandidate(
+    patternKey="mothers_fathers_mother",
+    englishLabel="Mother's Father's Mother",
+    taLabel="Kollu Paati / கொள்ளுப் பாட்டி",
+    side="maternal",
+    seniority="unknown",
+    targetGender="female",
+    hops=(
+        ("up", "female", "unknown"),
+        ("up", "male", "unknown"),
+        ("up", "female", "unknown"),
+    ),
+)
+_C_MOTHERS_MOTHERS_FATHER = KinshipPatternCandidate(
+    patternKey="mothers_mothers_father",
+    englishLabel="Mother's Mother's Father",
+    taLabel="Kollu Thatha / கொள்ளுத் தாத்தா",
+    side="maternal",
+    seniority="unknown",
+    targetGender="male",
+    hops=(
+        ("up", "female", "unknown"),
+        ("up", "female", "unknown"),
+        ("up", "male", "unknown"),
+    ),
+)
+_C_MOTHERS_MOTHERS_MOTHER = KinshipPatternCandidate(
+    patternKey="mothers_mothers_mother",
+    englishLabel="Mother's Mother's Mother",
+    taLabel="Kollu Paati / கொள்ளுப் பாட்டி",
+    side="maternal",
+    seniority="unknown",
+    targetGender="female",
+    hops=(
+        ("up", "female", "unknown"),
+        ("up", "female", "unknown"),
+        ("up", "female", "unknown"),
+    ),
+)
+
+_C_SONS_SONS_SON = KinshipPatternCandidate(
+    patternKey="sons_sons_son",
+    englishLabel="Son's Son's Son",
+    taLabel="Kollu Peran / கொள்ளுப் பேரன்",
+    side="direct",
+    seniority="unknown",
+    targetGender="male",
+    hops=(
+        ("down", "male", "unknown"),
+        ("down", "male", "unknown"),
+        ("down", "male", "unknown"),
+    ),
+)
+_C_SONS_SONS_DAUGHTER = KinshipPatternCandidate(
+    patternKey="sons_sons_daughter",
+    englishLabel="Son's Son's Daughter",
+    taLabel="Kollu Pethi / கொள்ளுப் பேத்தி",
+    side="direct",
+    seniority="unknown",
+    targetGender="female",
+    hops=(
+        ("down", "male", "unknown"),
+        ("down", "male", "unknown"),
+        ("down", "female", "unknown"),
+    ),
+)
+_C_SONS_DAUGHTERS_SON = KinshipPatternCandidate(
+    patternKey="sons_daughters_son",
+    englishLabel="Son's Daughter's Son",
+    taLabel="Kollu Peran / கொள்ளுப் பேரன்",
+    side="direct",
+    seniority="unknown",
+    targetGender="male",
+    hops=(
+        ("down", "male", "unknown"),
+        ("down", "female", "unknown"),
+        ("down", "male", "unknown"),
+    ),
+)
+_C_SONS_DAUGHTERS_DAUGHTER = KinshipPatternCandidate(
+    patternKey="sons_daughters_daughter",
+    englishLabel="Son's Daughter's Daughter",
+    taLabel="Kollu Pethi / கொள்ளுப் பேத்தி",
+    side="direct",
+    seniority="unknown",
+    targetGender="female",
+    hops=(
+        ("down", "male", "unknown"),
+        ("down", "female", "unknown"),
+        ("down", "female", "unknown"),
+    ),
+)
+_C_DAUGHTERS_SONS_SON = KinshipPatternCandidate(
+    patternKey="daughters_sons_son",
+    englishLabel="Daughter's Son's Son",
+    taLabel="Kollu Peran / கொள்ளுப் பேரன்",
+    side="direct",
+    seniority="unknown",
+    targetGender="male",
+    hops=(
+        ("down", "female", "unknown"),
+        ("down", "male", "unknown"),
+        ("down", "male", "unknown"),
+    ),
+)
+_C_DAUGHTERS_SONS_DAUGHTER = KinshipPatternCandidate(
+    patternKey="daughters_sons_daughter",
+    englishLabel="Daughter's Son's Daughter",
+    taLabel="Kollu Pethi / கொள்ளுப் பேத்தி",
+    side="direct",
+    seniority="unknown",
+    targetGender="female",
+    hops=(
+        ("down", "female", "unknown"),
+        ("down", "male", "unknown"),
+        ("down", "female", "unknown"),
+    ),
+)
+_C_DAUGHTERS_DAUGHTERS_SON = KinshipPatternCandidate(
+    patternKey="daughters_daughters_son",
+    englishLabel="Daughter's Daughter's Son",
+    taLabel="Kollu Peran / கொள்ளுப் பேரன்",
+    side="direct",
+    seniority="unknown",
+    targetGender="male",
+    hops=(
+        ("down", "female", "unknown"),
+        ("down", "female", "unknown"),
+        ("down", "male", "unknown"),
+    ),
+)
+_C_DAUGHTERS_DAUGHTERS_DAUGHTER = KinshipPatternCandidate(
+    patternKey="daughters_daughters_daughter",
+    englishLabel="Daughter's Daughter's Daughter",
+    taLabel="Kollu Pethi / கொள்ளுப் பேத்தி",
+    side="direct",
+    seniority="unknown",
+    targetGender="female",
+    hops=(
+        ("down", "female", "unknown"),
+        ("down", "female", "unknown"),
+        ("down", "female", "unknown"),
+    ),
+)
+
 _RAW_REVERSE_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {
     "appa": (_C_FATHER,),
     "apa": (_C_FATHER,),
@@ -1720,6 +2183,116 @@ _RAW_REVERSE_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {
     "father's brother's daughter": (_C_PATERNAL_PARALLEL_DAUGHTER,),
     "mother's sister's son": (_C_MATERNAL_PARALLEL_SON,),
     "mother's sister's daughter": (_C_MATERNAL_PARALLEL_DAUGHTER,),
+    # Symmetric 2-affinal co-siblings-in-law (Sagalai / Orappadi)
+    "sagalai": (_C_WIFES_SISTERS_HUSBAND,),
+    "sakalai": (_C_WIFES_SISTERS_HUSBAND,),
+    "co brother": (_C_WIFES_SISTERS_HUSBAND,),
+    "wife's sister's husband": (_C_WIFES_SISTERS_HUSBAND,),
+    "orappadi": (_C_HUSBANDS_BROTHERS_WIFE,),
+    "orakathi": (_C_HUSBANDS_BROTHERS_WIFE,),
+    "orapadi": (_C_HUSBANDS_BROTHERS_WIFE,),
+    "oragathi": (_C_HUSBANDS_BROTHERS_WIFE,),
+    "co sister": (_C_HUSBANDS_BROTHERS_WIFE,),
+    "husband's brother's wife": (_C_HUSBANDS_BROTHERS_WIFE,),
+    # 3-gen direct Kollu ancestors / descendants
+    "kollu thatha": (
+        _C_FATHERS_FATHERS_FATHER,
+        _C_FATHERS_MOTHERS_FATHER,
+        _C_MOTHERS_FATHERS_FATHER,
+        _C_MOTHERS_MOTHERS_FATHER,
+    ),
+    "kollu thaatha": (
+        _C_FATHERS_FATHERS_FATHER,
+        _C_FATHERS_MOTHERS_FATHER,
+        _C_MOTHERS_FATHERS_FATHER,
+        _C_MOTHERS_MOTHERS_FATHER,
+    ),
+    "great grandfather": (
+        _C_FATHERS_FATHERS_FATHER,
+        _C_FATHERS_MOTHERS_FATHER,
+        _C_MOTHERS_FATHERS_FATHER,
+        _C_MOTHERS_MOTHERS_FATHER,
+    ),
+    "paternal great grandfather": (
+        _C_FATHERS_FATHERS_FATHER,
+        _C_FATHERS_MOTHERS_FATHER,
+    ),
+    "maternal great grandfather": (
+        _C_MOTHERS_FATHERS_FATHER,
+        _C_MOTHERS_MOTHERS_FATHER,
+    ),
+    "kollu paati": (
+        _C_FATHERS_FATHERS_MOTHER,
+        _C_FATHERS_MOTHERS_MOTHER,
+        _C_MOTHERS_FATHERS_MOTHER,
+        _C_MOTHERS_MOTHERS_MOTHER,
+    ),
+    "kollu paatti": (
+        _C_FATHERS_FATHERS_MOTHER,
+        _C_FATHERS_MOTHERS_MOTHER,
+        _C_MOTHERS_FATHERS_MOTHER,
+        _C_MOTHERS_MOTHERS_MOTHER,
+    ),
+    "great grandmother": (
+        _C_FATHERS_FATHERS_MOTHER,
+        _C_FATHERS_MOTHERS_MOTHER,
+        _C_MOTHERS_FATHERS_MOTHER,
+        _C_MOTHERS_MOTHERS_MOTHER,
+    ),
+    "paternal great grandmother": (
+        _C_FATHERS_FATHERS_MOTHER,
+        _C_FATHERS_MOTHERS_MOTHER,
+    ),
+    "maternal great grandmother": (
+        _C_MOTHERS_FATHERS_MOTHER,
+        _C_MOTHERS_MOTHERS_MOTHER,
+    ),
+    "kollu peran": (
+        _C_SONS_SONS_SON,
+        _C_SONS_DAUGHTERS_SON,
+        _C_DAUGHTERS_SONS_SON,
+        _C_DAUGHTERS_DAUGHTERS_SON,
+    ),
+    "great grandson": (
+        _C_SONS_SONS_SON,
+        _C_SONS_DAUGHTERS_SON,
+        _C_DAUGHTERS_SONS_SON,
+        _C_DAUGHTERS_DAUGHTERS_SON,
+    ),
+    "kollu pethi": (
+        _C_SONS_SONS_DAUGHTER,
+        _C_SONS_DAUGHTERS_DAUGHTER,
+        _C_DAUGHTERS_SONS_DAUGHTER,
+        _C_DAUGHTERS_DAUGHTERS_DAUGHTER,
+    ),
+    "kollu peththi": (
+        _C_SONS_SONS_DAUGHTER,
+        _C_SONS_DAUGHTERS_DAUGHTER,
+        _C_DAUGHTERS_SONS_DAUGHTER,
+        _C_DAUGHTERS_DAUGHTERS_DAUGHTER,
+    ),
+    "great granddaughter": (
+        _C_SONS_SONS_DAUGHTER,
+        _C_SONS_DAUGHTERS_DAUGHTER,
+        _C_DAUGHTERS_SONS_DAUGHTER,
+        _C_DAUGHTERS_DAUGHTERS_DAUGHTER,
+    ),
+    "father's father's father": (_C_FATHERS_FATHERS_FATHER,),
+    "father's father's mother": (_C_FATHERS_FATHERS_MOTHER,),
+    "father's mother's father": (_C_FATHERS_MOTHERS_FATHER,),
+    "father's mother's mother": (_C_FATHERS_MOTHERS_MOTHER,),
+    "mother's father's father": (_C_MOTHERS_FATHERS_FATHER,),
+    "mother's father's mother": (_C_MOTHERS_FATHERS_MOTHER,),
+    "mother's mother's father": (_C_MOTHERS_MOTHERS_FATHER,),
+    "mother's mother's mother": (_C_MOTHERS_MOTHERS_MOTHER,),
+    "son's son's son": (_C_SONS_SONS_SON,),
+    "son's son's daughter": (_C_SONS_SONS_DAUGHTER,),
+    "son's daughter's son": (_C_SONS_DAUGHTERS_SON,),
+    "son's daughter's daughter": (_C_SONS_DAUGHTERS_DAUGHTER,),
+    "daughter's son's son": (_C_DAUGHTERS_SONS_SON,),
+    "daughter's son's daughter": (_C_DAUGHTERS_SONS_DAUGHTER,),
+    "daughter's daughter's son": (_C_DAUGHTERS_DAUGHTERS_SON,),
+    "daughter's daughter's daughter": (_C_DAUGHTERS_DAUGHTERS_DAUGHTER,),
 }
 
 REVERSE_KINSHIP_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {

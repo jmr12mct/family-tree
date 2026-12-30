@@ -187,10 +187,12 @@ def test_kinship_between_same_person_and_disconnected_or_beyond_bounds(tmp_path:
         b_id = _create_person(client, "SpouseB", "male")
         c_id = _create_person(client, "SibC", "female")
         d_id = _create_person(client, "SpouseD", "male")
+        d_child_id = _create_person(client, "ChildD", "male")
         p1_id = _create_person(client, "ParentBC", "male")
         _create_union(client, [p1_id], [b_id, c_id])
         _create_union(client, [a_id, b_id], [])
         _create_union(client, [c_id, d_id], [])
+        _create_union(client, [d_id], [d_child_id])
 
         count_before, head_before = _snapshot_stats(db_path)
 
@@ -231,13 +233,25 @@ def test_kinship_between_same_person_and_disconnected_or_beyond_bounds(tmp_path:
         assert r_far.json()["secondary"] == []
         assert r_far.json()["message"] == "No relationship path within 8 hops."
 
-        # 2-affinal-hop path excluded -> beyond bounds
+        # 3-hop 2-affinal path (Husband's Sister's Husband) returns fallback (NOT Sagalai/Orappadi)
         r_two_affinal = client.get(
-            f"/api/kinship/between?egoId={a_id}&targetId={d_id}"
+            f"/api/kinship/between?egoId={a_id}&targetId={d_id}&pack=ta-IN"
         )
         assert r_two_affinal.status_code == 200
-        assert r_two_affinal.json()["primary"] is None
-        assert r_two_affinal.json()["message"] == "No relationship path within 8 hops."
+        assert (
+            r_two_affinal.json()["primary"]["primaryLabel"] == "Husband's Younger Sister's Husband"
+        )
+        assert r_two_affinal.json()["primary"]["fallbackApplied"] is True
+        assert r_two_affinal.json()["primary"]["affinalHopCount"] == 2
+        assert r_two_affinal.json()["primary"]["hopCount"] == 3
+
+        # 4-hop 2-affinal path (d_id's child) exceeds 3-hop Tier-4 cap -> primary=None
+        r_four_hop_two_affinal = client.get(
+            f"/api/kinship/between?egoId={a_id}&targetId={d_child_id}"
+        )
+        assert r_four_hop_two_affinal.status_code == 200
+        assert r_four_hop_two_affinal.json()["primary"] is None
+        assert r_four_hop_two_affinal.json()["message"] == "No relationship path within 8 hops."
 
         # /from/{egoId} includes 8-hop descendant, omits 9-hop descendant and self
         r_from = client.get(f"/api/kinship/from/{chain_ids[0]}")
@@ -498,3 +512,87 @@ def test_kinship_api_parallel_cousin_parent_seniority_and_dateless_fallbacks(
             r_dated_older.json()["primary"]["englishGloss"]
             == "Father's Younger Brother's Daughter (Elder)"
         )
+
+
+def test_kinship_api_sagalai_orappadi_kollu_and_four_hop_parallel(tmp_path: Path) -> None:
+    client, _ = _make_client(tmp_path)
+    with client:
+        ggf = _create_person(client, "GGF", "male", birth_year=1905)
+        ggm = _create_person(client, "GGM", "female", birth_year=1910)
+        gf = _create_person(client, "GF", "male", birth_year=1932)
+        gf_ebro = _create_person(client, "GF_EBro", "male", birth_year=1928)
+        gm_m = _create_person(client, "GM_M", "female", birth_year=1935)
+        gm_m_ysis = _create_person(client, "GM_M_YSis", "female", birth_year=1938)
+        father = _create_person(client, "Father", "male", birth_year=1960)
+        mother = _create_person(client, "Mother", "female", birth_year=1963)
+        f_elder_m = _create_person(client, "FElderM", "male", birth_year=1956)
+        f_younger_m = _create_person(client, "FYoungerM", "male", birth_year=1965)
+        f_f = _create_person(client, "FF", "female", birth_year=1962)
+        m_elder_f = _create_person(client, "MElderF", "female", birth_year=1959)
+        m_younger_f = _create_person(client, "MYoungerF", "female", birth_year=1967)
+        m_m = _create_person(client, "MM", "male", birth_year=1964)
+        ego_m = _create_person(client, "EgoM", "male", birth_year=1990)
+        ego_f = _create_person(client, "EgoF", "female", birth_year=1992)
+        rev_son = _create_person(client, "RevSon", "male", birth_year=1993)
+
+        # Sagalai / Orappadi branch
+        s_parent = _create_person(client, "SParent", "male", birth_year=1960)
+        sis1 = _create_person(client, "Sis1", "female", birth_year=1991)
+        sis2 = _create_person(client, "Sis2", "female", birth_year=1994)
+        sagalai = _create_person(client, "Sagalai", "male", birth_year=1989)
+
+        _create_union(client, [ggf, ggm], [gf_ebro, gf])
+        _create_union(client, [gm_m], [mother])
+        gg_m_p = _create_person(client, "GGMP", "male", birth_year=1908)
+        _create_union(client, [gg_m_p], [gm_m, gm_m_ysis])
+        _create_union(client, [gf], [father])
+        _create_union(client, [father, mother], [ego_m, ego_f])
+        _create_union(client, [gf_ebro], [f_elder_m, f_younger_m, f_f])
+        _create_union(client, [gm_m_ysis], [m_elder_f, m_younger_f, m_m])
+        _create_union(client, [f_f], [rev_son])
+        _create_union(client, [s_parent], [sis1, sis2])
+        _create_union(client, [ego_m, sis1], [])
+        _create_union(client, [sagalai, sis2], [])
+        assert gg_m_p  # keep lint clean
+
+        expectations = [
+            (ego_m, ggf, "Kollu Thatha / கொள்ளுத் தாத்தா"),
+            (ggf, ego_m, "Kollu Peran / கொள்ளுப் பேரன்"),
+            (ego_m, sagalai, "Sagalai / சகலை"),
+            (ego_m, f_f, "Athai / அத்தை"),
+            (ego_m, f_elder_m, "Periyappa / பெரியப்பா"),
+            (ego_m, f_younger_m, "Chithappa / சித்தப்பா"),
+            (ego_m, m_m, "Maama / மாமா"),
+            (ego_m, m_elder_f, "Periyamma / பெரியம்மா"),
+            (ego_m, m_younger_f, "Chithi / சித்தி"),
+            (f_elder_m, rev_son, "Marumagan / மருமகன்"),
+            (father, rev_son, "Marumagan / மருமகன்"),
+        ]
+        r_from_cache: dict[str, dict[str, dict[str, object]]] = {}
+        for ego_id, target_id, expected in expectations:
+            r_b = client.get(
+                f"/api/kinship/between?egoId={ego_id}&targetId={target_id}&pack=ta-IN"
+            )
+            assert r_b.status_code == 200
+            assert r_b.json()["primary"]["primaryLabel"] == expected
+            if ego_id not in r_from_cache:
+                r_f = client.get(f"/api/kinship/from/{ego_id}?pack=ta-IN")
+                assert r_f.status_code == 200
+                r_from_cache[ego_id] = r_f.json()["labels"]
+            assert r_from_cache[ego_id][target_id]["primaryLabel"] == expected
+
+        # Verify Orappadi API
+        b_parent = _create_person(client, "BParent", "male", birth_year=1958)
+        bro1 = _create_person(client, "Bro1", "male", birth_year=1986)
+        bro2 = _create_person(client, "Bro2", "male", birth_year=1989)
+        w1 = _create_person(client, "W1", "female", birth_year=1988)
+        w2 = _create_person(client, "W2", "female", birth_year=1991)
+        _create_union(client, [b_parent], [bro1, bro2])
+        _create_union(client, [bro1, w1], [])
+        _create_union(client, [bro2, w2], [])
+        r_ora = client.get(f"/api/kinship/between?egoId={w1}&targetId={w2}&pack=ta-IN")
+        assert r_ora.status_code == 200
+        assert r_ora.json()["primary"]["primaryLabel"] == "Orappadi / ஓரப்படி"
+        r_ora_from = client.get(f"/api/kinship/from/{w1}?pack=ta-IN")
+        assert r_ora_from.status_code == 200
+        assert r_ora_from.json()["labels"][w2]["primaryLabel"] == "Orappadi / ஓரப்படி"
