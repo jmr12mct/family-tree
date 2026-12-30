@@ -550,4 +550,202 @@ describe("InspectorPanel", () => {
     expect(screen.getByRole("button", { name: "Merge Duplicate" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Delete Person" })).toBeDisabled();
   });
+
+  it("removes child row, warns before pruning empty solo union, and renders Hide Inspector button (#58, #64)", async () => {
+    const onCollapse = vi.fn();
+    const onUpdateUnion = vi.fn().mockResolvedValue(undefined);
+    const soloUnion: Union = {
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      partnerIds: [P1.id],
+      childIds: [C1.id],
+      birthOrderKnown: false,
+      unionType: "unknown",
+      unionStatus: "unknown",
+      startDate: null,
+      endDate: null,
+      notes: null,
+    };
+    const soloGraph: FamilyGraph = {
+      schemaVersion: 1,
+      people: [P1, C1],
+      unions: [soloUnion],
+    };
+
+    render(
+      <InspectorPanel
+        {...makeProps({
+          graph: soloGraph,
+          selectedUnionId: soloUnion.id,
+          onCollapse,
+          onUpdateUnion,
+        })}
+      />,
+    );
+
+    const collapseBtn = screen.getByTestId("inspector-collapse-btn");
+    expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(collapseBtn);
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove S. Anbu" }));
+    expect(
+      screen.getByText(
+        "Saving with 0 children will automatically remove this single-parent union.",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Union" }));
+    await waitFor(() => {
+      expect(onUpdateUnion).toHaveBeenCalledWith(
+        soloUnion.id,
+        expect.objectContaining({ childIds: [] }),
+      );
+    });
+  });
+
+  it("supports Link Existing Child for parentless, 2-parent move, and solo-union move with inline confirmation (#58)", async () => {
+    const onUpdateUnion = vi.fn().mockResolvedValue(undefined);
+    const orphan: Person = {
+      id: "77777777-7777-4777-8777-777777777777",
+      displayName: "Orphan Kid",
+      aliases: ["Kanna"],
+      isPlaceholder: false,
+      gender: "male",
+      birthDate: { year: 2005, month: null, day: null, circa: false, dateNote: null },
+      deathDate: null,
+      isLiving: true,
+      nativePlace: "Trichy",
+      notes: null,
+    };
+    const soloParent: Person = {
+      id: "88888888-8888-4888-8888-888888888888",
+      displayName: "Solo Mother",
+      aliases: [],
+      isPlaceholder: false,
+      gender: "female",
+      birthDate: null,
+      deathDate: null,
+      isLiving: true,
+      nativePlace: null,
+      notes: null,
+    };
+    const soloKid: Person = {
+      id: "99999999-9999-4999-8999-999999999999",
+      displayName: "Solo Kid",
+      aliases: [],
+      isPlaceholder: false,
+      gender: "female",
+      birthDate: null,
+      deathDate: null,
+      isLiving: true,
+      nativePlace: null,
+      notes: null,
+    };
+    const targetUnion: Union = {
+      id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      partnerIds: [P1.id, P2.id],
+      childIds: [],
+      birthOrderKnown: false,
+      unionType: "marriage",
+      unionStatus: "active",
+      startDate: null,
+      endDate: null,
+      notes: null,
+    };
+    const soloUnion: Union = {
+      id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      partnerIds: [soloParent.id],
+      childIds: [soloKid.id],
+      birthOrderKnown: false,
+      unionType: "unknown",
+      unionStatus: "unknown",
+      startDate: null,
+      endDate: null,
+      notes: null,
+    };
+    const linkGraph: FamilyGraph = {
+      schemaVersion: 1,
+      people: [P1, P2, C1, orphan, soloParent, soloKid],
+      unions: [targetUnion, soloUnion, { ...U1, id: "ffffffff-ffff-4fff-8fff-ffffffffffff", partnerIds: [soloParent.id, orphan.id], childIds: [C1.id] }],
+    };
+
+    const { rerender } = render(
+      <InspectorPanel
+        {...makeProps({
+          graph: linkGraph,
+          selectedUnionId: targetUnion.id,
+          onUpdateUnion,
+        })}
+      />,
+    );
+
+    const candidateList = screen.getByRole("list", {
+      name: "Existing child candidates",
+    });
+    // Partners excluded
+    expect(within(candidateList).queryByText("R. Senthil")).not.toBeInTheDocument();
+    expect(within(candidateList).queryByText("S. Kavitha")).not.toBeInTheDocument();
+
+    // 1. Parentless candidate -> Link Child immediately without moveExistingChildren
+    fireEvent.change(
+      screen.getByLabelText("Search existing child to link"),
+      { target: { value: "Kanna" } },
+    );
+    fireEvent.click(within(candidateList).getByRole("button", { name: /Orphan Kid/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Link Child" }));
+    await waitFor(() => {
+      expect(onUpdateUnion).toHaveBeenCalledWith(targetUnion.id, {
+        childIds: [orphan.id],
+      });
+    });
+
+    // 2. Solo-union sole child -> warns about solo union removal & sends moveExistingChildren: true
+    fireEvent.change(
+      screen.getByLabelText("Search existing child to link"),
+      { target: { value: "Solo Kid" } },
+    );
+    const soloOption = within(candidateList).getByRole("button", {
+      name: /Solo Kid/i,
+    });
+    expect(soloOption).toHaveTextContent("Solo parent: Solo Mother");
+    fireEvent.click(soloOption);
+
+    const confirmRegion = screen.getByRole("region", {
+      name: "Move child confirmation",
+    });
+    expect(confirmRegion).toHaveTextContent(
+      "Solo Kid is currently a child of Solo Mother. Moving them here will detach them from that union and remove that solo union because it has no other children.",
+    );
+
+    // Cancel clears confirmation
+    fireEvent.click(within(confirmRegion).getByRole("button", { name: "Cancel" }));
+    expect(
+      screen.queryByRole("region", { name: "Move child confirmation" }),
+    ).not.toBeInTheDocument();
+
+    // Select again and confirm Move Child Here
+    fireEvent.click(soloOption);
+    fireEvent.click(screen.getByRole("button", { name: "Move Child Here" }));
+    await waitFor(() => {
+      expect(onUpdateUnion).toHaveBeenLastCalledWith(targetUnion.id, {
+        childIds: [soloKid.id],
+        moveExistingChildren: true,
+      });
+    });
+
+    // 3. Hidden in Demo Mode
+    rerender(
+      <InspectorPanel
+        {...makeProps({
+          graph: linkGraph,
+          selectedUnionId: targetUnion.id,
+          isDemoMode: true,
+          onUpdateUnion,
+        })}
+      />,
+    );
+    expect(
+      screen.queryByLabelText("Search existing child to link"),
+    ).not.toBeInTheDocument();
+  });
 });

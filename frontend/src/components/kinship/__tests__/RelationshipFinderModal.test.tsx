@@ -88,9 +88,10 @@ describe("RelationshipFinderModal", () => {
     const dialog = screen.getByRole("dialog", { name: "Relationship Finder" });
     expect(dialog).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText("Person B (Target)"), {
-      target: { value: BOB_ID },
+    const targetListbox = within(dialog).getByRole("listbox", {
+      name: "Person B (Target)",
     });
+    fireEvent.click(within(targetListbox).getByRole("option", { name: /K\. Murugan/i }));
 
     await waitFor(() => {
       expect(onFindRelationship).toHaveBeenCalledWith(
@@ -113,7 +114,7 @@ describe("RelationshipFinderModal", () => {
     expect(onChangeLanguagePack).toHaveBeenCalledWith("ta-IN");
   });
 
-  it("supports searchable pickers, primary and 'also ...' paths, Swap, language pack switch, and Escape close", async () => {
+  it("supports searchable listbox pickers, keyboard nav, primary and 'also ...' paths, Swap, language pack switch, and Escape close", async () => {
     const onChangeLanguagePack = vi.fn();
     const onClose = vi.fn();
     const onFindRelationship = vi
@@ -182,19 +183,20 @@ describe("RelationshipFinderModal", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Relationship Finder" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(screen.getByLabelText("Person A (Ego)")).toHaveValue(ALICE_ID);
-    expect(screen.getByLabelText("Person B (Target)")).toHaveValue("");
+    expect(screen.getByTestId("rf-ego-selected")).toHaveTextContent("R. Senthil");
+    expect(screen.getByTestId("rf-target-selected")).toHaveTextContent("None selected");
     expect(onFindRelationship).not.toHaveBeenCalled();
 
-    // Filter Person B by alias "Kutty"
-    fireEvent.change(screen.getByLabelText("Search Person B (Target)"), {
-      target: { value: "Kutty" },
+    // Filter Person B by alias "Kutty" and select with Enter
+    const targetSearch = screen.getByLabelText("Search Person B (Target)");
+    fireEvent.change(targetSearch, { target: { value: "Kutty" } });
+    const targetListbox = screen.getByRole("listbox", {
+      name: "Person B (Target)",
     });
-    const targetSelect = screen.getByLabelText("Person B (Target)");
-    expect(within(targetSelect).getByText(/K\. Murugan/)).toBeInTheDocument();
-    expect(within(targetSelect).queryByText(/S\. Meena/)).not.toBeInTheDocument();
+    expect(within(targetListbox).getByRole("option", { name: /K\. Murugan/i })).toBeInTheDocument();
+    expect(within(targetListbox).queryByRole("option", { name: /S\. Meena/i })).not.toBeInTheDocument();
 
-    fireEvent.change(targetSelect, { target: { value: BOB_ID } });
+    fireEvent.keyDown(targetSearch, { key: "Enter" });
 
     await waitFor(() => {
       expect(onFindRelationship).toHaveBeenCalledWith(ALICE_ID, BOB_ID, "ta-IN");
@@ -271,16 +273,16 @@ describe("RelationshipFinderModal", () => {
       />,
     );
 
-    // Start slow call (ALICE -> BOB)
-    fireEvent.change(screen.getByLabelText("Person B (Target)"), {
-      target: { value: BOB_ID },
+    const targetListbox = screen.getByRole("listbox", {
+      name: "Person B (Target)",
     });
+
+    // Start slow call (ALICE -> BOB)
+    fireEvent.click(within(targetListbox).getByRole("option", { name: /K\. Murugan/i }));
     expect(screen.getByRole("status")).toHaveTextContent("Finding relationship...");
 
     // Immediately switch target to ALICE (same-person) before slow call resolves
-    fireEvent.change(screen.getByLabelText("Person B (Target)"), {
-      target: { value: ALICE_ID },
-    });
+    fireEvent.click(within(targetListbox).getByRole("option", { name: /R\. Senthil/i }));
 
     await waitFor(() => {
       expect(screen.getByTestId("relationship-finder-results")).toHaveTextContent(
@@ -314,9 +316,7 @@ describe("RelationshipFinderModal", () => {
     });
 
     // Trigger API error
-    fireEvent.change(screen.getByLabelText("Person B (Target)"), {
-      target: { value: CAROL_ID },
-    });
+    fireEvent.click(within(targetListbox).getByRole("option", { name: /S\. Meena/i }));
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("Person not found.");
     });
@@ -347,12 +347,85 @@ describe("RelationshipFinderModal", () => {
       />,
     );
 
-    expect(screen.getByLabelText("Person A (Ego)")).toHaveValue(BOB_ID);
-    expect(screen.getByLabelText("Person B (Target)")).toHaveValue("");
+    expect(screen.getByTestId("rf-ego-selected")).toHaveTextContent("K. Murugan");
+    expect(screen.getByTestId("rf-target-selected")).toHaveTextContent("None selected");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("relationship-finder-results"),
     ).not.toBeInTheDocument();
     expect(onFindRelationship).toHaveBeenCalledTimes(3);
+  });
+
+  it("renders 60 people with zero blank options and disambiguates duplicate names (#59)", async () => {
+    const sixtyPeople: Person[] = [
+      makePerson("dup-1", "K. Lakshmi", {
+        birthDate: { year: 1952, month: null, day: null, circa: false, dateNote: null },
+        nativePlace: "Madurai",
+        aliases: ["Paatti"],
+      }),
+      makePerson("dup-2", "K. Lakshmi", {
+        birthDate: { year: 1994, month: null, day: null, circa: false, dateNote: null },
+        nativePlace: "Chennai",
+        aliases: ["Lachu"],
+      }),
+      makePerson("ph-1", "Unknown Grandfather", { isPlaceholder: true }),
+      ...Array.from({ length: 57 }, (_, i) =>
+        makePerson(`p-${String(i).padStart(2, "0")}`, `Relative ${String(i + 1).padStart(2, "0")}`, {
+          nativePlace: i % 2 === 0 ? "Coimbatore" : "Salem",
+        }),
+      ),
+    ];
+
+    const onFindRelationship = vi.fn().mockResolvedValue({
+      egoId: "dup-1",
+      targetId: "dup-2",
+      pack: "en-generic",
+      primary: null,
+      secondary: [],
+      message: "No path",
+    } satisfies KinshipBetweenResponse);
+
+    render(
+      <RelationshipFinderModal
+        isOpen={true}
+        graph={{ schemaVersion: 1, people: sixtyPeople, unions: [] }}
+        languagePack="en-generic"
+        initialEgoId=""
+        isDemoMode={false}
+        onChangeLanguagePack={vi.fn()}
+        onFindRelationship={onFindRelationship}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const egoListbox = screen.getByRole("listbox", { name: "Person A (Ego)" });
+    const egoOptions = within(egoListbox).getAllByRole("option");
+    expect(egoOptions).toHaveLength(60);
+    for (const option of egoOptions) {
+      expect(option.textContent?.trim().length ?? 0).toBeGreaterThan(0);
+    }
+
+    // Placeholder badge visible
+    expect(within(egoListbox).getByRole("option", { name: /Unknown Grandfather/i })).toHaveTextContent("Placeholder");
+
+    // Duplicate names clearly disambiguated by birth year, place, alias
+    const dupOptions = within(egoListbox).getAllByRole("option", { name: /K\. Lakshmi/i });
+    expect(dupOptions).toHaveLength(2);
+    expect(dupOptions[0]).toHaveTextContent("b. 1952 · Madurai · aka Paatti");
+    expect(dupOptions[1]).toHaveTextContent("b. 1994 · Chennai · aka Lachu");
+
+    // Select both via keyboard & click
+    fireEvent.click(dupOptions[0]);
+    const targetListbox = screen.getByRole("listbox", { name: "Person B (Target)" });
+    const targetSearch = screen.getByLabelText("Search Person B (Target)");
+    fireEvent.change(targetSearch, { target: { value: "Chennai" } });
+    fireEvent.keyDown(targetSearch, { key: "ArrowDown" });
+    fireEvent.keyDown(targetSearch, { key: "ArrowUp" });
+    fireEvent.keyDown(targetSearch, { key: "Enter" });
+
+    expect(within(targetListbox).getAllByRole("option")).toHaveLength(1);
+    await waitFor(() => {
+      expect(onFindRelationship).toHaveBeenCalledWith("dup-1", "dup-2", "en-generic");
+    });
   });
 });

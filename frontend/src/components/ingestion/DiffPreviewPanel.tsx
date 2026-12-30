@@ -12,6 +12,10 @@ import type {
   UnionType,
   UserResolutions,
 } from "../../api/client";
+import {
+  formatPersonDisambiguator,
+  formatPersonOptionText,
+} from "../../utils/personDisplay";
 
 export interface DiffPreviewPanelProps {
   proposal: ProposalResponse;
@@ -106,6 +110,102 @@ function formatExtractedHint(person: ExtractedPerson): string {
   return parts.join(" · ");
 }
 
+interface FormattedMemberList {
+  labels: string[];
+  hasExistingVsNewCollision: boolean;
+}
+
+function formatProposedExtraHint(
+  personId: string,
+  proposedPersonById: Map<string, ProposalResponse["diff"]["people"][number]>,
+  extractedByTempId: Map<string, ExtractedPerson>,
+): string {
+  const proposed = proposedPersonById.get(personId);
+  if (!proposed) {
+    return "";
+  }
+  if (proposed.tempId) {
+    const ext = extractedByTempId.get(proposed.tempId);
+    if (ext) {
+      const hint = formatExtractedHint(ext);
+      if (hint) {
+        return hint;
+      }
+    }
+  }
+  const parts: string[] = [];
+  if (proposed.gender !== "unknown") {
+    parts.push(proposed.gender);
+  }
+  if (proposed.isLiving === true) {
+    parts.push("Living");
+  } else if (proposed.isLiving === false) {
+    parts.push("Deceased");
+  }
+  return parts.join(" · ");
+}
+
+function formatUnionMemberList(
+  ids: readonly string[],
+  names: readonly string[],
+  existingById: Map<string, Person>,
+  proposedPersonById: Map<string, ProposalResponse["diff"]["people"][number]>,
+  extractedByTempId: Map<string, ExtractedPerson>,
+): FormattedMemberList {
+  const countsByName = new Map<
+    string,
+    { total: number; existing: number; created: number }
+  >();
+
+  for (let i = 0; i < names.length; i++) {
+    const norm = names[i].trim().toLowerCase();
+    const id = ids[i] ?? "";
+    const isExisting = existingById.has(id);
+    const entry = countsByName.get(norm) ?? {
+      total: 0,
+      existing: 0,
+      created: 0,
+    };
+    entry.total += 1;
+    if (isExisting) {
+      entry.existing += 1;
+    } else {
+      entry.created += 1;
+    }
+    countsByName.set(norm, entry);
+  }
+
+  let hasExistingVsNewCollision = false;
+  for (const entry of countsByName.values()) {
+    if (entry.existing > 0 && entry.created > 0) {
+      hasExistingVsNewCollision = true;
+      break;
+    }
+  }
+
+  const labels = names.map((rawName, i) => {
+    const norm = rawName.trim().toLowerCase();
+    const entry = countsByName.get(norm);
+    if (!entry || entry.total <= 1) {
+      return rawName;
+    }
+    const id = ids[i] ?? "";
+    const existingPerson = existingById.get(id);
+    if (existingPerson) {
+      const extra =
+        entry.existing > 1 ? formatPersonDisambiguator(existingPerson) : "";
+      return extra ? `${rawName} (existing; ${extra})` : `${rawName} (existing)`;
+    }
+    const extra =
+      entry.created > 1
+        ? formatProposedExtraHint(id, proposedPersonById, extractedByTempId)
+        : "";
+    return extra ? `${rawName} (new; ${extra})` : `${rawName} (new)`;
+  });
+
+  return { labels, hasExistingVsNewCollision };
+}
+
 export function DiffPreviewPanel({
   proposal,
   existingPeople,
@@ -125,6 +225,26 @@ export function DiffPreviewPanel({
   const linkableExistingPeople = existingPeople.filter(
     (person) => !person.isPlaceholder,
   );
+  const existingById = new Map<string, Person>();
+  for (const person of existingPeople) {
+    existingById.set(person.id, person);
+  }
+  const existingNameCounts = new Map<string, number>();
+  for (const person of linkableExistingPeople) {
+    const norm = person.displayName.trim().toLowerCase();
+    existingNameCounts.set(norm, (existingNameCounts.get(norm) ?? 0) + 1);
+  }
+  const proposedPersonById = new Map<
+    string,
+    ProposalResponse["diff"]["people"][number]
+  >();
+  for (const p of proposal.diff.people) {
+    proposedPersonById.set(p.personId, p);
+  }
+  const extractedByTempId = new Map<string, ExtractedPerson>();
+  for (const ext of proposal.extraction.people ?? []) {
+    extractedByTempId.set(ext.tempId, ext);
+  }
 
   const fuzzyByTempId = new Map<string, FuzzyMatchCandidate[]>();
   for (const match of proposal.fuzzyMatches) {
@@ -337,9 +457,12 @@ export function DiffPreviewPanel({
                         const matchSuffix = match
                           ? ` — Suggested match (${Math.round(match.similarity * 100)}%)`
                           : "";
+                        const dupCount = existingNameCounts.get(
+                          existing.displayName.trim().toLowerCase(),
+                        );
                         return (
                           <option key={existing.id} value={existing.id}>
-                            {existing.displayName}
+                            {formatPersonOptionText(existing, dupCount)}
                             {matchSuffix}
                           </option>
                         );
@@ -512,9 +635,26 @@ export function DiffPreviewPanel({
             {proposal.diff.unions.length > 0 ? (
               <ul className="ft-ingestion-list">
                 {proposal.diff.unions.map((u) => {
-                  const unionLabel = `${u.partnerNames.join(" + ") || "Partners"}${
-                    u.childNames.length > 0
-                      ? ` → ${u.childNames.join(", ")}`
+                  const partnersFormatted = formatUnionMemberList(
+                    u.partnerIds,
+                    u.partnerNames,
+                    existingById,
+                    proposedPersonById,
+                    extractedByTempId,
+                  );
+                  const childrenFormatted = formatUnionMemberList(
+                    u.childIds,
+                    u.childNames,
+                    existingById,
+                    proposedPersonById,
+                    extractedByTempId,
+                  );
+                  const hasExistingVsNewCollision =
+                    partnersFormatted.hasExistingVsNewCollision ||
+                    childrenFormatted.hasExistingVsNewCollision;
+                  const unionLabel = `${partnersFormatted.labels.join(" + ") || "Partners"}${
+                    childrenFormatted.labels.length > 0
+                      ? ` → ${childrenFormatted.labels.join(", ")}`
                       : ""
                   }`;
                   const currentType =
@@ -542,6 +682,13 @@ export function DiffPreviewPanel({
                           </span>
                         ) : null}
                       </div>
+                      {hasExistingVsNewCollision ? (
+                        <p className="ft-diff-collision-hint" role="note">
+                          Same name appears as both existing and new — link
+                          matching people in &apos;Link to Existing Person&apos;
+                          above to avoid duplicates.
+                        </p>
+                      ) : null}
                       <div className="ft-inline-controls">
                         <label className="ft-inline-control-label">
                           <span>Type</span>

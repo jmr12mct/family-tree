@@ -1,7 +1,7 @@
 import type { PartialDate, Person, Union } from "../../api/client";
 import type { LayoutBounds } from "../../layout/types";
 
-export const MIN_CANVAS_SCALE = 0.2;
+export const MIN_CANVAS_SCALE = 0.05;
 export const MAX_CANVAS_SCALE = 2.5;
 export const MIN_FOCUS_SCALE = 0.85;
 export const DRAG_THRESHOLD_PX = 4;

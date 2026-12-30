@@ -1054,4 +1054,124 @@ describe("NoteImportModal", () => {
       vi.useRealTimers();
     }
   });
+
+  it("annotates duplicate existing vs new names in union rows, shows link hint, and formats Link to Existing Person with disambiguators (#59)", async () => {
+    const EXISTING_ARUN_1 = "aaaa1111-1111-4111-8111-111111111111";
+    const EXISTING_ARUN_2 = "aaaa2222-2222-4222-8222-222222222222";
+    const NEW_ARUN_ID = "bbbb3333-3333-4333-8333-333333333333";
+
+    const dupGraph: FamilyGraph = {
+      schemaVersion: 1,
+      people: [
+        makePerson(ALICE_ID, "Alice", { gender: "female" }),
+        makePerson(EXISTING_ARUN_1, "Arun", {
+          gender: "male",
+          birthDate: { year: 1990, month: null, day: null, circa: false, dateNote: null },
+          nativePlace: "Madurai",
+        }),
+        makePerson(EXISTING_ARUN_2, "Arun", {
+          gender: "male",
+          birthDate: { year: 2015, month: null, day: null, circa: false, dateNote: null },
+          nativePlace: "Salem",
+        }),
+      ],
+      unions: [],
+    };
+
+    const client = makeMockIngestionClient();
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(
+      makeProposal({
+        ambiguities: [],
+        unresolvedAmbiguityCount: 0,
+        fuzzyMatches: [],
+        initialConflicts: [],
+        fieldOverwrites: [],
+        quarantinedClaims: [],
+        extraction: {
+          people: [
+            {
+              tempId: "p_new_arun",
+              displayName: "Arun",
+              aliases: [],
+              gender: "male",
+              isPlaceholderHint: false,
+              birthCirca: false,
+              deathCirca: false,
+            },
+          ],
+          claims: [],
+          ambiguityNotes: [],
+        },
+        diff: {
+          newPeopleCount: 1,
+          updatedPeopleCount: 0,
+          reusedPlaceholderCount: 0,
+          newUnionsCount: 0,
+          updatedUnionsCount: 1,
+          people: [
+            {
+              tempId: "p_new_arun",
+              personId: NEW_ARUN_ID,
+              displayName: "Arun",
+              gender: "male",
+              isLiving: true,
+              isPlaceholder: false,
+              action: "create",
+            },
+          ],
+          unions: [
+            {
+              unionId: "cccc4444-4444-4444-8444-444444444444",
+              unionKey: `upd:${ALICE_ID}`,
+              partnerIds: [ALICE_ID],
+              partnerNames: ["Alice"],
+              childIds: [EXISTING_ARUN_1, EXISTING_ARUN_2, NEW_ARUN_ID],
+              childNames: ["Arun", "Arun", "Arun"],
+              unionType: "marriage",
+              unionStatus: "active",
+              birthOrderKnown: false,
+              action: "update",
+            },
+          ],
+        },
+      }),
+    );
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={dupGraph}
+        isApplying={false}
+        client={client}
+        onApplyProposal={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "Arun is Alice's son" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    const diffPanel = screen.getByTestId("diff-preview-panel");
+    expect(diffPanel).toHaveTextContent("Arun (existing; b. 1990 · Madurai)");
+    expect(diffPanel).toHaveTextContent("Arun (existing; b. 2015 · Salem)");
+    expect(diffPanel).toHaveTextContent("Arun (new)");
+    expect(diffPanel).toHaveTextContent(
+      "Same name appears as both existing and new — link matching people in 'Link to Existing Person' above to avoid duplicates.",
+    );
+
+    const linkSelect = screen.getByLabelText("Link to Existing Person for Arun");
+    expect(within(linkSelect).getByText("Arun (b. 1990 · Madurai)")).toBeInTheDocument();
+    expect(within(linkSelect).getByText("Arun (b. 2015 · Salem)")).toBeInTheDocument();
+  });
 });

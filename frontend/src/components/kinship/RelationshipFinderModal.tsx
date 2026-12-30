@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import type {
   FamilyGraph,
   KinshipBetweenResponse,
@@ -6,6 +12,11 @@ import type {
   Person,
 } from "../../api/client";
 import { formatApiErrorMessage } from "../../state/workspaceHelpers";
+import {
+  comparePeopleForPicker,
+  formatPersonDisambiguator,
+  matchesPersonQuery,
+} from "../../utils/personDisplay";
 
 export interface RelationshipFinderModalProps {
   isOpen: boolean;
@@ -22,27 +33,178 @@ export interface RelationshipFinderModalProps {
   onClose: () => void;
 }
 
-function filterPeopleByQuery(people: Person[], query: string): Person[] {
-  const q = query.trim().toLowerCase();
-  if (!q) {
-    return people;
-  }
-  return people.filter((person) => {
-    if (person.displayName.toLowerCase().includes(q)) {
-      return true;
-    }
-    return (person.aliases ?? []).some((alias) =>
-      alias.toLowerCase().includes(q),
-    );
-  });
+interface SearchablePersonPickerProps {
+  idPrefix: string;
+  label: string;
+  searchLabel: string;
+  people: Person[];
+  peopleById: Map<string, Person>;
+  selectedId: string;
+  searchQuery: string;
+  onSearchChange: (query: string) => void;
+  onSelect: (personId: string) => void;
 }
 
-function formatPersonOptionLabel(person: Person): string {
-  const aliases = person.aliases ?? [];
-  if (aliases.length === 0) {
-    return person.displayName;
-  }
-  return `${person.displayName} (aka ${aliases.join(", ")})`;
+function SearchablePersonPicker({
+  idPrefix,
+  label,
+  searchLabel,
+  people,
+  peopleById,
+  selectedId,
+  searchQuery,
+  onSearchChange,
+  onSelect,
+}: SearchablePersonPickerProps) {
+  const [activeIndex, setActiveIndex] = useState<number>(0);
+
+  const filteredPeople = useMemo(
+    () =>
+      people
+        .filter((person) => matchesPersonQuery(person, searchQuery))
+        .sort(comparePeopleForPicker),
+    [people, searchQuery],
+  );
+
+  const clampedActiveIndex =
+    filteredPeople.length === 0
+      ? -1
+      : Math.min(activeIndex, filteredPeople.length - 1);
+
+  const selectedPerson = selectedId ? peopleById.get(selectedId) ?? null : null;
+  const selectedDisambiguator = selectedPerson
+    ? formatPersonDisambiguator(selectedPerson)
+    : "";
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (filteredPeople.length === 0) {
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((prev) =>
+        Math.min(filteredPeople.length - 1, prev + 1),
+      );
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((prev) => Math.max(0, prev - 1));
+      return;
+    }
+    if (event.key === "Enter" && clampedActiveIndex >= 0) {
+      const target = filteredPeople[clampedActiveIndex];
+      if (target) {
+        event.preventDefault();
+        onSelect(target.id);
+      }
+    }
+  };
+
+  const listboxId = `${idPrefix}-listbox`;
+  const activeOptionId =
+    clampedActiveIndex >= 0
+      ? `${idPrefix}-option-${filteredPeople[clampedActiveIndex]?.id}`
+      : undefined;
+
+  return (
+    <div className="ft-rf-picker-col">
+      <div className="ft-field">
+        <label htmlFor={`${idPrefix}-search`}>{searchLabel}</label>
+        <input
+          id={`${idPrefix}-search`}
+          type="text"
+          placeholder="Filter by name, alias, or place..."
+          aria-controls={listboxId}
+          aria-activedescendant={activeOptionId}
+          value={searchQuery}
+          onChange={(event) => {
+            onSearchChange(event.target.value);
+            setActiveIndex(0);
+          }}
+          onKeyDown={handleKeyDown}
+        />
+      </div>
+
+      <div
+        className="ft-rf-selected-indicator"
+        data-testid={`${idPrefix}-selected`}
+      >
+        <span className="ft-rf-selected-text">
+          {selectedPerson ? (
+            <>
+              <strong>{selectedPerson.displayName}</strong>
+              {selectedPerson.isPlaceholder ? (
+                <span className="ft-candidate-meta"> (Placeholder)</span>
+              ) : null}
+              {selectedDisambiguator ? (
+                <span className="ft-candidate-meta">
+                  {" "}
+                  · {selectedDisambiguator}
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <span className="ft-rf-selected-empty">None selected</span>
+          )}
+        </span>
+        {selectedPerson ? (
+          <button
+            type="button"
+            className="ft-rf-clear-btn"
+            aria-label={`Clear ${label}`}
+            onClick={() => onSelect("")}
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
+
+      <ul
+        id={listboxId}
+        role="listbox"
+        aria-label={label}
+        tabIndex={0}
+        className="ft-rf-listbox"
+        onKeyDown={handleKeyDown}
+      >
+        {filteredPeople.length === 0 ? (
+          <li className="ft-rf-option-empty" role="presentation">
+            No matching people found.
+          </li>
+        ) : (
+          filteredPeople.map((person, idx) => {
+            const isSelected = person.id === selectedId;
+            const isActive = idx === clampedActiveIndex;
+            const disambiguator = formatPersonDisambiguator(person);
+            return (
+              <li
+                key={person.id}
+                id={`${idPrefix}-option-${person.id}`}
+                role="option"
+                aria-selected={isSelected}
+                className={`ft-rf-option${isActive ? " is-active" : ""}`}
+                onClick={() => {
+                  setActiveIndex(idx);
+                  onSelect(person.id);
+                }}
+              >
+                <div className="ft-rf-option-primary">
+                  <span>{person.displayName}</span>
+                  {person.isPlaceholder ? (
+                    <span className="ft-badge">Placeholder</span>
+                  ) : null}
+                </div>
+                {disambiguator ? (
+                  <div className="ft-rf-option-meta">{disambiguator}</div>
+                ) : null}
+              </li>
+            );
+          })
+        )}
+      </ul>
+    </div>
+  );
 }
 
 function formatHopCount(hopCount: number): string {
@@ -59,6 +221,13 @@ export function RelationshipFinderModal({
   onClose,
 }: RelationshipFinderModalProps) {
   const people = useMemo(() => graph.people ?? [], [graph.people]);
+  const peopleById = useMemo(() => {
+    const map = new Map<string, Person>();
+    for (const person of people) {
+      map.set(person.id, person);
+    }
+    return map;
+  }, [people]);
 
   const [egoId, setEgoId] = useState<string>(initialEgoId ?? "");
   const [targetId, setTargetId] = useState<string>("");
@@ -101,7 +270,7 @@ export function RelationshipFinderModal({
     if (!isOpen) {
       return;
     }
-    const handleKeyDown = (event: KeyboardEvent) => {
+    const handleKeyDown = (event: KeyboardEvent | globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         onClose();
       }
@@ -157,16 +326,6 @@ export function RelationshipFinderModal({
     };
   }, [isOpen, egoId, targetId, languagePack, onFindRelationship]);
 
-  const filteredEgoPeople = useMemo(
-    () => filterPeopleByQuery(people, egoSearch),
-    [people, egoSearch],
-  );
-
-  const filteredTargetPeople = useMemo(
-    () => filterPeopleByQuery(people, targetSearch),
-    [people, targetSearch],
-  );
-
   if (!isOpen) {
     return null;
   }
@@ -221,33 +380,17 @@ export function RelationshipFinderModal({
         </p>
 
         <div className="ft-rf-pickers">
-          <div className="ft-rf-picker-col">
-            <div className="ft-field">
-              <label htmlFor="rf-ego-search">Search Person A (Ego)</label>
-              <input
-                id="rf-ego-search"
-                type="text"
-                placeholder="Filter by name or alias..."
-                value={egoSearch}
-                onChange={(event) => setEgoSearch(event.target.value)}
-              />
-            </div>
-            <div className="ft-field">
-              <label htmlFor="rf-ego-select">Person A (Ego)</label>
-              <select
-                id="rf-ego-select"
-                value={egoId}
-                onChange={(event) => setEgoId(event.target.value)}
-              >
-                <option value="">Select Person A...</option>
-                {filteredEgoPeople.map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {formatPersonOptionLabel(person)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          <SearchablePersonPicker
+            idPrefix="rf-ego"
+            label="Person A (Ego)"
+            searchLabel="Search Person A (Ego)"
+            people={people}
+            peopleById={peopleById}
+            selectedId={egoId}
+            searchQuery={egoSearch}
+            onSearchChange={setEgoSearch}
+            onSelect={setEgoId}
+          />
 
           <div className="ft-rf-swap-col">
             <button
@@ -259,33 +402,17 @@ export function RelationshipFinderModal({
             </button>
           </div>
 
-          <div className="ft-rf-picker-col">
-            <div className="ft-field">
-              <label htmlFor="rf-target-search">Search Person B (Target)</label>
-              <input
-                id="rf-target-search"
-                type="text"
-                placeholder="Filter by name or alias..."
-                value={targetSearch}
-                onChange={(event) => setTargetSearch(event.target.value)}
-              />
-            </div>
-            <div className="ft-field">
-              <label htmlFor="rf-target-select">Person B (Target)</label>
-              <select
-                id="rf-target-select"
-                value={targetId}
-                onChange={(event) => setTargetId(event.target.value)}
-              >
-                <option value="">Select Person B...</option>
-                {filteredTargetPeople.map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {formatPersonOptionLabel(person)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          <SearchablePersonPicker
+            idPrefix="rf-target"
+            label="Person B (Target)"
+            searchLabel="Search Person B (Target)"
+            people={people}
+            peopleById={peopleById}
+            selectedId={targetId}
+            searchQuery={targetSearch}
+            onSearchChange={setTargetSearch}
+            onSelect={setTargetId}
+          />
         </div>
 
         {isLoading ? (
