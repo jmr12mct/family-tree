@@ -57,6 +57,7 @@ export default function App({ client = apiClient }: AppProps = {}) {
         isDemoMode={workspace.isDemoMode}
         canUndo={workspace.canUndo}
         isMutating={workspace.isMutating}
+        isAiWarmingUp={workspace.isAiWarmingUp}
         personCount={people.length}
         warningCount={workspace.warnings.length}
         searchSlot={

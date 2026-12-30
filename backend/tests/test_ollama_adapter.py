@@ -425,3 +425,270 @@ def test_extract_structured_strips_grammar_breaking_max_bounds_for_stage1(
         assert '"maxItems"' not in sent_schema_text
 
     asyncio.run(_run())
+
+
+def test_settings_warmup_on_startup_env_parsing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s_default = Settings(db_path=tmp_path / "warmup_default.db")
+    assert s_default.ollama_warmup_on_startup is True
+
+    monkeypatch.delenv("FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP", raising=False)
+    assert Settings.from_env().ollama_warmup_on_startup is True
+
+    for raw in ("1", "true", "TRUE", " yes ", "On"):
+        monkeypatch.setenv("FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP", raw)
+        assert Settings.from_env().ollama_warmup_on_startup is True
+
+    for raw in ("0", "false", "FALSE", " no ", "Off"):
+        monkeypatch.setenv("FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP", raw)
+        assert Settings.from_env().ollama_warmup_on_startup is False
+
+    for invalid in ("maybe", "2", "y", "n"):
+        monkeypatch.setenv("FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP", invalid)
+        with pytest.raises(ValueError, match="FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP"):
+            Settings.from_env()
+
+    with pytest.raises(ValueError, match="ollama_warmup_on_startup"):
+        Settings(db_path=tmp_path / "bad_bool.db", ollama_warmup_on_startup=1)  # type: ignore[arg-type]
+
+
+def test_warmup_lifecycle_inflight_completion_idempotency_and_lock(tmp_path: Path) -> None:
+    async def _run() -> None:
+        settings = Settings(
+            db_path=tmp_path / "warmup.db",
+            ollama_model="gemma4:e4b",
+            ollama_keep_alive="5m",
+            ollama_timeout_seconds=60,
+        )
+        preload_started = asyncio.Event()
+        preload_release = asyncio.Event()
+        model_loaded = False
+        chat_calls: list[dict[str, Any]] = []
+        probe_timeouts: list[tuple[str, float]] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            timeout_ext = request.extensions.get("timeout", {})
+            if isinstance(timeout_ext, dict) and isinstance(timeout_ext.get("read"), (int, float)):
+                probe_timeouts.append((request.url.path, float(timeout_ext["read"])))
+
+            if request.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            if request.url.path == "/api/ps":
+                models = (
+                    [{"name": "gemma4:e4b", "size": 5_000, "size_vram": 5_000}]
+                    if model_loaded
+                    else []
+                )
+                return httpx.Response(200, json={"models": models})
+            if request.url.path == "/api/chat":
+                chat_calls.append(json.loads(request.content.decode("utf-8")))
+                preload_started.set()
+                await preload_release.wait()
+                return httpx.Response(200, json={"done": True})
+            return httpx.Response(404)
+
+        adapter = OllamaAdapter(settings, transport=httpx.MockTransport(handler))
+        adapter.start_warmup()
+        first_task = adapter._warmup_task  # noqa: SLF001
+        assert first_task is not None
+
+        # Calling start_warmup again while active must be a no-op.
+        adapter.start_warmup()
+        assert adapter._warmup_task is first_task  # noqa: SLF001
+
+        await asyncio.wait_for(preload_started.wait(), timeout=2.0)
+
+        # While preload is in flight, check_status reports warmingUp=True without blocking.
+        status_warming = await adapter.check_status()
+        assert status_warming.ollamaReachable is True
+        assert status_warming.modelAvailable is True
+        assert status_warming.modelLoaded is False
+        assert status_warming.warmingUp is True
+        assert "Warming up local AI model" in status_warming.guidance
+
+        # Preload holds single-flight lock so extraction fails fast with 429 busy.
+        with pytest.raises(AdapterCallFailedError) as exc_busy:
+            await adapter.extract_structured(
+                system_prompt="sys", user_prompt="usr", response_model=_SimpleSchema
+            )
+        assert exc_busy.value.code == "ERR_INGESTION_BUSY"
+        assert exc_busy.value.status_code == 429
+
+        assert chat_calls == [
+            {
+                "model": "gemma4:e4b",
+                "messages": [],
+                "keep_alive": "5m",
+                "options": {"num_ctx": settings.ollama_num_ctx},
+            }
+        ]
+
+        # Finish preload and confirm state clears cleanly.
+        model_loaded = True
+        preload_release.set()
+        await asyncio.wait_for(first_task, timeout=2.0)
+
+        status_ready = await adapter.check_status()
+        assert status_ready.warmingUp is False
+        assert status_ready.modelLoaded is True
+        assert status_ready.vramFullyResident is True
+        assert adapter._warming_up is False  # noqa: SLF001
+
+        # Verify probe timeouts are bounded (3s for warm-up probes, 5s for check_status).
+        warmup_tag_timeout = next(t for p, t in probe_timeouts if p == "/api/tags")
+        assert warmup_tag_timeout == 3.0
+        assert all(t <= 5.0 for p, t in probe_timeouts if p in {"/api/tags", "/api/ps"})
+        assert next(t for p, t in probe_timeouts if p == "/api/chat") == 60.0
+
+    asyncio.run(_run())
+
+
+def test_warmup_skips_when_offline_missing_loaded_or_locked(tmp_path: Path) -> None:
+    async def _run() -> None:
+        settings = Settings(db_path=tmp_path / "skip.db", ollama_model="gemma4:e4b")
+
+        async def _check_skipped(handler: Any, *, hold_lock: bool = False) -> None:
+            chat_count = 0
+
+            def wrapped(request: httpx.Request) -> httpx.Response:
+                nonlocal chat_count
+                if request.url.path == "/api/chat":
+                    chat_count += 1
+                return handler(request)
+
+            adapter = OllamaAdapter(settings, transport=httpx.MockTransport(wrapped))
+            if hold_lock:
+                await adapter._lock.acquire()  # noqa: SLF001
+            try:
+                adapter.start_warmup()
+                assert adapter._warmup_task is not None  # noqa: SLF001
+                await asyncio.wait_for(adapter._warmup_task, timeout=2.0)  # noqa: SLF001
+                assert chat_count == 0
+                assert adapter._warming_up is False  # noqa: SLF001
+            finally:
+                if hold_lock:
+                    adapter._lock.release()  # noqa: SLF001
+
+        # 1. Offline
+        def offline(req: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("refused", request=req)
+
+        await _check_skipped(offline)
+
+        # 2. Missing model
+        def missing(req: httpx.Request) -> httpx.Response:
+            if req.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": [{"name": "other:latest"}]})
+            return httpx.Response(200, json={"models": []})
+
+        await _check_skipped(missing)
+
+        # 3. Already loaded
+        def loaded(req: httpx.Request) -> httpx.Response:
+            if req.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            return httpx.Response(
+                200,
+                json={"models": [{"name": "gemma4:e4b", "size": 4_000, "size_vram": 4_000}]},
+            )
+
+        await _check_skipped(loaded)
+
+        # 4. Lock already held by extraction
+        def ready_unloaded(req: httpx.Request) -> httpx.Response:
+            if req.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            return httpx.Response(200, json={"models": []})
+
+        await _check_skipped(ready_unloaded, hold_lock=True)
+
+        # 5. Non-loopback URL makes zero outbound requests
+        outbound = 0
+
+        def should_not_call(req: httpx.Request) -> httpx.Response:
+            nonlocal outbound
+            outbound += 1
+            return httpx.Response(200)
+
+        mutated = OllamaAdapter(settings, transport=httpx.MockTransport(should_not_call))
+        mutated._base_url = "https://remote.example:11434"  # noqa: SLF001
+        mutated.start_warmup()
+        assert mutated._warmup_task is not None  # noqa: SLF001
+        await asyncio.wait_for(mutated._warmup_task, timeout=2.0)  # noqa: SLF001
+        assert outbound == 0
+        assert mutated._warming_up is False  # noqa: SLF001
+
+    asyncio.run(_run())
+
+
+def test_warmup_errors_clear_state_without_retry_and_cancel_cleans_up(
+    tmp_path: Path,
+) -> None:
+    async def _run() -> None:
+        settings = Settings(db_path=tmp_path / "err.db", ollama_model="gemma4:e4b")
+
+        # 1. HTTP 500 -> single /api/chat attempt, clears warmingUp cleanly
+        calls_500 = 0
+
+        def error_500_handler(req: httpx.Request) -> httpx.Response:
+            nonlocal calls_500
+            if req.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            if req.url.path == "/api/ps":
+                return httpx.Response(200, json={"models": []})
+            calls_500 += 1
+            return httpx.Response(500, json={"error": "boom"})
+
+        adapter_500 = OllamaAdapter(settings, transport=httpx.MockTransport(error_500_handler))
+        adapter_500.start_warmup()
+        assert adapter_500._warmup_task is not None  # noqa: SLF001
+        await asyncio.wait_for(adapter_500._warmup_task, timeout=2.0)  # noqa: SLF001
+        assert calls_500 == 1
+        assert adapter_500._warming_up is False  # noqa: SLF001
+
+        # 2. Timeout -> single /api/chat attempt, clears warmingUp cleanly
+        calls_timeout = 0
+
+        def timeout_handler(req: httpx.Request) -> httpx.Response:
+            nonlocal calls_timeout
+            if req.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            if req.url.path == "/api/ps":
+                return httpx.Response(200, json={"models": []})
+            calls_timeout += 1
+            raise httpx.ReadTimeout("preload timed out", request=req)
+
+        adapter_timeout = OllamaAdapter(
+            settings, transport=httpx.MockTransport(timeout_handler)
+        )
+        adapter_timeout.start_warmup()
+        assert adapter_timeout._warmup_task is not None  # noqa: SLF001
+        await asyncio.wait_for(adapter_timeout._warmup_task, timeout=2.0)  # noqa: SLF001
+        assert calls_timeout == 1
+        assert adapter_timeout._warming_up is False  # noqa: SLF001
+
+        # 3. cancel_warmup mid-flight cancels task and resets warmingUp
+        started = asyncio.Event()
+        never_set = asyncio.Event()
+
+        async def hang_handler(req: httpx.Request) -> httpx.Response:
+            if req.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            if req.url.path == "/api/ps":
+                return httpx.Response(200, json={"models": []})
+            started.set()
+            await never_set.wait()
+            return httpx.Response(200, json={"done": True})
+
+        adapter_cancel = OllamaAdapter(settings, transport=httpx.MockTransport(hang_handler))
+        adapter_cancel.start_warmup()
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        assert adapter_cancel._warming_up is True  # noqa: SLF001
+
+        await adapter_cancel.cancel_warmup()
+        assert adapter_cancel._warmup_task is None  # noqa: SLF001
+        assert adapter_cancel._warming_up is False  # noqa: SLF001
+        assert adapter_cancel._lock.locked() is False  # noqa: SLF001
+
+    asyncio.run(_run())

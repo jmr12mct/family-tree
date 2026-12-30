@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
 import re
 import time
+from contextlib import suppress
 from typing import Any, TypeGuard
 from uuid import uuid4
 
@@ -28,6 +30,7 @@ _INNERMOST_THINK_RE = re.compile(
 _UNCLOSED_THINK_RE = re.compile(r"<think>.*$", re.IGNORECASE | re.DOTALL)
 _CODE_FENCE_START_RE = re.compile(r"^\s*```(?:json)?\s*\r?\n?", re.IGNORECASE)
 _CODE_FENCE_END_RE = re.compile(r"\r?\n?\s*```\s*$")
+_logger = logging.getLogger("familytree.llm")
 
 
 def _strip_reasoning_and_fences(raw_text: str) -> str:
@@ -69,6 +72,8 @@ def _entry_matches_model(entry: Any, configured_model: str) -> bool:
 
 
 _OLLAMA_GRAMMAR_UNSUPPORTED_KEYS: frozenset[str] = frozenset({"maxLength", "maxItems"})
+_WARMUP_PROBE_TIMEOUT_SECONDS: float = 3.0
+_STATUS_PROBE_TIMEOUT_SECONDS: float = 5.0
 
 
 def _sanitize_ollama_format_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -118,15 +123,129 @@ class OllamaAdapter:
         self._keep_alive: str = settings.ollama_keep_alive
         self._transport: httpx.AsyncBaseTransport | None = transport
         self._lock: asyncio.Lock = asyncio.Lock()
+        self._warmup_task: asyncio.Task[None] | None = None
+        self._warming_up: bool = False
 
-    def _build_client(self, base_url: str) -> httpx.AsyncClient:
+    def _build_client(
+        self, base_url: str, *, timeout_seconds: float | None = None
+    ) -> httpx.AsyncClient:
+        effective_timeout = (
+            self._timeout_seconds if timeout_seconds is None else timeout_seconds
+        )
         return httpx.AsyncClient(
             base_url=base_url,
-            timeout=httpx.Timeout(self._timeout_seconds),
+            timeout=httpx.Timeout(effective_timeout),
             follow_redirects=False,
             trust_env=False,
             transport=self._transport,
         )
+
+    def start_warmup(self) -> None:
+        if self._warmup_task is not None and not self._warmup_task.done():
+            return
+        self._warmup_task = asyncio.create_task(self._run_warmup())
+
+    async def cancel_warmup(self) -> None:
+        task = self._warmup_task
+        self._warmup_task = None
+        if task is not None:
+            if not task.done():
+                task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        self._warming_up = False
+
+    async def _probe_tags_model_available(self, client: httpx.AsyncClient) -> bool | None:
+        """Return True/False if /api/tags responded validly, or None if unreachable/invalid."""
+        try:
+            tags_resp = await client.get("/api/tags")
+        except (httpx.RequestError, httpx.TimeoutException):
+            return None
+
+        if tags_resp.status_code != 200:
+            return None
+
+        try:
+            tags_payload = tags_resp.json()
+        except ValueError:
+            return None
+
+        if not isinstance(tags_payload, dict) or not isinstance(
+            tags_payload.get("models"), list
+        ):
+            return None
+
+        return any(
+            _entry_matches_model(entry, self._model) for entry in tags_payload["models"]
+        )
+
+    async def _probe_ps_entry(
+        self, client: httpx.AsyncClient
+    ) -> tuple[bool, dict[str, Any] | None]:
+        """Return (ps_ok, matched_entry_or_none) from /api/ps."""
+        try:
+            ps_resp = await client.get("/api/ps")
+            if ps_resp.status_code != 200:
+                return False, None
+            ps_payload = ps_resp.json()
+            if not isinstance(ps_payload, dict) or not isinstance(
+                ps_payload.get("models"), list
+            ):
+                return False, None
+            matched_ps = next(
+                (
+                    entry
+                    for entry in ps_payload["models"]
+                    if isinstance(entry, dict) and _entry_matches_model(entry, self._model)
+                ),
+                None,
+            )
+            return True, matched_ps
+        except (httpx.RequestError, httpx.TimeoutException, ValueError, TypeError):
+            return False, None
+
+    async def _run_warmup(self) -> None:
+        try:
+            validated_url = validate_ollama_base_url(self._base_url)
+        except AppError:
+            return
+
+        async with self._build_client(
+            validated_url, timeout_seconds=_WARMUP_PROBE_TIMEOUT_SECONDS
+        ) as probe_client:
+            model_available = await self._probe_tags_model_available(probe_client)
+            if not model_available:
+                return
+            ps_ok, matched_ps = await self._probe_ps_entry(probe_client)
+            if not ps_ok or matched_ps is not None:
+                return
+
+        if self._lock.locked():
+            return
+
+        self._warming_up = True
+        try:
+            async with self._lock:
+                current_task = asyncio.current_task()
+                if current_task is not None and current_task.cancelled():
+                    return
+                async with self._build_client(validated_url) as client:
+                    try:
+                        resp = await client.post(
+                            "/api/chat",
+                            json={
+                                "model": self._model,
+                                "messages": [],
+                                "keep_alive": self._keep_alive,
+                                "options": {"num_ctx": self._num_ctx},
+                            },
+                        )
+                        if resp.status_code >= 400:
+                            _logger.warning("ollama_warmup_failed status=%d", resp.status_code)
+                    except (httpx.RequestError, httpx.TimeoutException):
+                        return
+        finally:
+            self._warming_up = False
 
     async def check_status(self) -> OllamaStatusInfo:
         validated_url = validate_ollama_base_url(self._base_url)
@@ -135,6 +254,7 @@ class OllamaAdapter:
             modelConfigured=self._model,
             modelAvailable=False,
             modelLoaded=False,
+            warmingUp=False,
             vramFullyResident=None,
             sizeBytes=None,
             sizeVramBytes=None,
@@ -142,29 +262,12 @@ class OllamaAdapter:
             guidance="Local Ollama is not running. Start Ollama and click Retry.",
         )
 
-        async with self._build_client(validated_url) as client:
-            try:
-                tags_resp = await client.get("/api/tags")
-            except (httpx.RequestError, httpx.TimeoutException):
+        async with self._build_client(
+            validated_url, timeout_seconds=_STATUS_PROBE_TIMEOUT_SECONDS
+        ) as client:
+            model_available = await self._probe_tags_model_available(client)
+            if model_available is None:
                 return offline_status
-
-            if tags_resp.status_code != 200:
-                return offline_status
-
-            try:
-                tags_payload = tags_resp.json()
-            except ValueError:
-                return offline_status
-
-            if not isinstance(tags_payload, dict) or not isinstance(
-                tags_payload.get("models"), list
-            ):
-                return offline_status
-
-            models_list = tags_payload["models"]
-            model_available = any(
-                _entry_matches_model(entry, self._model) for entry in models_list
-            )
 
             model_loaded = False
             vram_fully_resident: bool | None = None
@@ -172,54 +275,41 @@ class OllamaAdapter:
             size_vram_bytes: int | None = None
             warnings: list[WarningItem] = []
 
-            try:
-                ps_resp = await client.get("/api/ps")
-                if ps_resp.status_code == 200:
-                    ps_payload = ps_resp.json()
-                    if isinstance(ps_payload, dict) and isinstance(
-                        ps_payload.get("models"), list
-                    ):
-                        matched_ps = next(
-                            (
-                                entry
-                                for entry in ps_payload["models"]
-                                if _entry_matches_model(entry, self._model)
-                            ),
-                            None,
+            ps_ok, matched_ps = await self._probe_ps_entry(client)
+            if ps_ok and matched_ps is not None:
+                raw_size = matched_ps.get("size")
+                raw_vram = matched_ps.get("size_vram")
+                if (
+                    _is_valid_non_bool_int(raw_size)
+                    and _is_valid_non_bool_int(raw_vram)
+                    and raw_size > 0
+                ):
+                    model_loaded = True
+                    size_bytes = raw_size
+                    size_vram_bytes = raw_vram
+                    if raw_vram < raw_size:
+                        vram_fully_resident = False
+                        warnings.append(
+                            WarningItem(
+                                code="WARN_VRAM_OFFLOAD",
+                                message=(
+                                    "Configured model is partially offloaded to "
+                                    "system RAM; extraction may run slower."
+                                ),
+                            )
                         )
-                        if isinstance(matched_ps, dict):
-                            raw_size = matched_ps.get("size")
-                            raw_vram = matched_ps.get("size_vram")
-                            if (
-                                _is_valid_non_bool_int(raw_size)
-                                and _is_valid_non_bool_int(raw_vram)
-                                and raw_size > 0
-                            ):
-                                model_loaded = True
-                                size_bytes = raw_size
-                                size_vram_bytes = raw_vram
-                                if raw_vram < raw_size:
-                                    vram_fully_resident = False
-                                    warnings.append(
-                                        WarningItem(
-                                            code="WARN_VRAM_OFFLOAD",
-                                            message=(
-                                                "Configured model is partially offloaded to "
-                                                "system RAM; extraction may run slower."
-                                            ),
-                                        )
-                                    )
-                                else:
-                                    vram_fully_resident = True
-            except (httpx.RequestError, httpx.TimeoutException, ValueError, TypeError):
-                model_loaded = False
-                vram_fully_resident = None
-                size_bytes = None
-                size_vram_bytes = None
-                warnings = []
+                    else:
+                        vram_fully_resident = True
+
+        is_warming_up = self._warming_up and model_available and not model_loaded
 
         if not model_available:
             guidance = f"Model not found locally. Run: ollama pull {self._model}"
+        elif is_warming_up:
+            guidance = (
+                "Warming up local AI model in the background. "
+                "You can start typing your note now."
+            )
         elif vram_fully_resident is False:
             guidance = "Local AI ready (partial system RAM offload detected)."
         else:
@@ -230,6 +320,7 @@ class OllamaAdapter:
             modelConfigured=self._model,
             modelAvailable=model_available,
             modelLoaded=model_loaded,
+            warmingUp=is_warming_up,
             vramFullyResident=vram_fully_resident,
             sizeBytes=size_bytes,
             sizeVramBytes=size_vram_bytes,
