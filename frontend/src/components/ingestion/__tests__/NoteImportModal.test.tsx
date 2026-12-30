@@ -1,4 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   ApiClientError,
@@ -45,6 +52,7 @@ function makeStatus(overrides: Partial<IngestionStatusResponse> = {}): Ingestion
     modelConfigured: "gemma4:e4b",
     modelAvailable: true,
     modelLoaded: true,
+    warmingUp: false,
     vramFullyResident: true,
     sizeBytes: 4000,
     sizeVramBytes: 4000,
@@ -858,5 +866,192 @@ describe("NoteImportModal", () => {
         }),
       );
     });
+  });
+
+  it("shows Warming up... pill and guidance, keeps textarea enabled while disabling Extract, and auto-polls to Ready without flashing Checking local AI...", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = makeMockIngestionClient();
+      vi.mocked(client.getIngestionStatus)
+        .mockResolvedValueOnce(
+          makeStatus({
+            ollamaReachable: true,
+            modelAvailable: true,
+            modelLoaded: false,
+            warmingUp: true,
+            vramFullyResident: null,
+            guidance:
+              "Warming up gemma4:e4b in the background. You can start typing your note now.",
+          }),
+        )
+        .mockResolvedValueOnce(
+          makeStatus({
+            ollamaReachable: true,
+            modelAvailable: true,
+            modelLoaded: false,
+            warmingUp: true,
+            vramFullyResident: null,
+            guidance: "",
+          }),
+        )
+        .mockResolvedValueOnce(
+          makeStatus({
+            ollamaReachable: true,
+            modelAvailable: true,
+            modelLoaded: true,
+            warmingUp: false,
+            vramFullyResident: true,
+            guidance: "Ready",
+          }),
+        );
+
+      render(
+        <NoteImportModal
+          isOpen={true}
+          isDemoMode={false}
+          graph={SAMPLE_GRAPH}
+          isApplying={false}
+          client={client}
+          onApplyProposal={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      const banner = screen.getByTestId("ollama-status-banner");
+      expect(banner).toHaveTextContent("Warming up...");
+      expect(screen.getByTestId("ollama-warming-notice")).toHaveTextContent(
+        "Warming up gemma4:e4b in the background. You can start typing your note now.",
+      );
+
+      const textarea = screen.getByLabelText("Family Notes");
+      expect(textarea).toBeEnabled();
+      fireEvent.change(textarea, {
+        target: { value: "My periyappa Muthu lives in Madurai." },
+      });
+      expect(
+        screen.getByLabelText("Who is speaking in this note? (Optional Anchor)"),
+      ).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: "Extract Proposal" }),
+      ).toBeDisabled();
+
+      // First background poll tick: still warming up, empty guidance falls back cleanly, no Checking flash
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(client.getIngestionStatus).toHaveBeenCalledTimes(2);
+      expect(
+        within(banner).queryByText("Checking local AI..."),
+      ).not.toBeInTheDocument();
+      expect(banner).toHaveTextContent("Warming up...");
+      expect(screen.getByTestId("ollama-warming-notice")).toHaveTextContent(
+        "Warming up local AI model in the background. You can start typing your note now.",
+      );
+      expect(
+        screen.getByRole("button", { name: "Extract Proposal" }),
+      ).toBeDisabled();
+
+      // Second background poll tick: flips to ready automatically without Retry click
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(client.getIngestionStatus).toHaveBeenCalledTimes(3);
+      expect(banner).toHaveTextContent("Ready (gemma4:e4b)");
+      expect(
+        screen.queryByTestId("ollama-warming-notice"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Extract Proposal" }),
+      ).toBeEnabled();
+
+      // Polling stops once ready
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4500);
+      });
+      expect(client.getIngestionStatus).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows error state with Retry if a background warm-up poll fails", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = {
+        getIngestionStatus: vi
+          .fn()
+          .mockResolvedValueOnce(
+            makeStatus({
+              modelLoaded: false,
+              warmingUp: true,
+              guidance: "Warming up gemma4:e4b in the background.",
+            }),
+          )
+          .mockRejectedValueOnce(
+            new ApiClientError("Network down", {
+              status: 0,
+              code: "ERR_NETWORK",
+            }),
+          )
+          .mockResolvedValueOnce(
+            makeStatus({
+              modelLoaded: true,
+              warmingUp: false,
+              guidance: "Local AI ready.",
+            }),
+          ),
+        extractFromNotes: vi.fn(),
+        recompileIngestion: vi.fn(),
+        rejectIngestion: vi.fn().mockResolvedValue({ recorded: true }),
+      };
+
+      render(
+        <NoteImportModal
+          isOpen={true}
+          isDemoMode={false}
+          graph={SAMPLE_GRAPH}
+          isApplying={false}
+          client={client}
+          onApplyProposal={vi.fn().mockResolvedValue(undefined)}
+          onClose={vi.fn()}
+        />,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByTestId("ollama-status-banner")).toHaveTextContent(
+        "Warming up...",
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(screen.getByTestId("ollama-status-banner")).toHaveTextContent(
+        "AI check failed",
+      );
+      expect(screen.queryByTestId("ollama-warming-notice")).not.toBeInTheDocument();
+
+      const retryBtn = screen.getByRole("button", { name: "Retry" });
+      await act(async () => {
+        fireEvent.click(retryBtn);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByTestId("ollama-status-banner")).toHaveTextContent(
+        "Ready (gemma4:e4b)",
+      );
+      fireEvent.change(screen.getByLabelText("Family Notes"), {
+        target: { value: "My periyappa Muthu lives in Madurai." },
+      });
+      expect(
+        screen.getByRole("button", { name: "Extract Proposal" }),
+      ).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

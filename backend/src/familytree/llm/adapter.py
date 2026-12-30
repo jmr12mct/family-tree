@@ -28,6 +28,7 @@ class OllamaStatusInfo(BaseModel):
     modelConfigured: str
     modelAvailable: bool
     modelLoaded: bool
+    warmingUp: bool = False
     vramFullyResident: bool | None = None
     sizeBytes: int | None = None
     sizeVramBytes: int | None = None

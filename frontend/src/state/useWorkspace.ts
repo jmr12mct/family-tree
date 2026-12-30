@@ -80,6 +80,7 @@ export interface WorkspaceState {
   isKinshipLoading: boolean;
   isRelationshipFinderOpen: boolean;
   isNoteImportOpen: boolean;
+  isAiWarmingUp: boolean;
 }
 
 export interface WorkspaceActions {
@@ -130,6 +131,7 @@ export interface WorkspaceActions {
 export type UseWorkspaceReturn = WorkspaceState & WorkspaceActions;
 
 const EMPTY_KINSHIP_LABELS: Record<string, KinshipAnchorLabel> = {};
+const WARM_UP_POLL_INTERVAL_MS = 1500;
 
 export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn {
   const [mode, setMode] = useState<WorkspaceMode>("personal");
@@ -182,7 +184,19 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   const [isRelationshipFinderOpen, setIsRelationshipFinderOpen] =
     useState<boolean>(false);
   const [isNoteImportOpen, setIsNoteImportOpen] = useState<boolean>(false);
+  const [isAiWarmingUp, setIsAiWarmingUp] = useState<boolean>(false);
+  const warmUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const warmUpSeqRef = useRef<number>(0);
   const kinshipSeqRef = useRef<number>(0);
+
+  const clearWarmUpPolling = useCallback(() => {
+    warmUpSeqRef.current += 1;
+    if (warmUpTimerRef.current !== null) {
+      clearTimeout(warmUpTimerRef.current);
+      warmUpTimerRef.current = null;
+    }
+    setIsAiWarmingUp(false);
+  }, []);
 
   const isDemoMode = mode === "demo";
 
@@ -345,6 +359,86 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       cancelled = true;
     };
   }, [client, applyPersonalResponse]);
+
+  useEffect(() => {
+    if (mode !== "personal") {
+      clearWarmUpPolling();
+      return;
+    }
+
+    let cancelled = false;
+    const requestEpoch = modeEpochRef.current;
+
+    const pollStatus = () => {
+      if (
+        cancelled ||
+        modeEpochRef.current !== requestEpoch ||
+        modeRef.current !== "personal"
+      ) {
+        return;
+      }
+
+      const seq = warmUpSeqRef.current + 1;
+      warmUpSeqRef.current = seq;
+
+      let statusPromise: Promise<Awaited<ReturnType<ApiClient["getIngestionStatus"]>>>;
+      try {
+        statusPromise = client.getIngestionStatus();
+      } catch {
+        warmUpTimerRef.current = null;
+        setIsAiWarmingUp(false);
+        return;
+      }
+
+      statusPromise
+        .then((status) => {
+          if (
+            cancelled ||
+            warmUpSeqRef.current !== seq ||
+            modeEpochRef.current !== requestEpoch ||
+            modeRef.current !== "personal"
+          ) {
+            return;
+          }
+          const warming = Boolean(
+            status &&
+              status.ollamaReachable &&
+              status.modelAvailable &&
+              status.warmingUp === true,
+          );
+          if (warming) {
+            setIsAiWarmingUp(true);
+            warmUpTimerRef.current = setTimeout(
+              pollStatus,
+              WARM_UP_POLL_INTERVAL_MS,
+            );
+          } else {
+            warmUpTimerRef.current = null;
+            setIsAiWarmingUp(false);
+          }
+        })
+        .catch(() => {
+          if (
+            cancelled ||
+            warmUpSeqRef.current !== seq ||
+            modeEpochRef.current !== requestEpoch ||
+            modeRef.current !== "personal"
+          ) {
+            return;
+          }
+          // Swallow background probe failures silently; never set workspace.errorMessage.
+          warmUpTimerRef.current = null;
+          setIsAiWarmingUp(false);
+        });
+    };
+
+    pollStatus();
+
+    return () => {
+      cancelled = true;
+      clearWarmUpPolling();
+    };
+  }, [client, mode, clearWarmUpPolling]);
 
   const rollbackCreatedPeople = useCallback(
     async (createdCount: number, requestEpoch?: number) => {
@@ -1221,10 +1315,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       setFocusRequest(null);
       setErrorMessage(null);
       setNoticeMessage(null);
+      clearWarmUpPolling();
       resetAnchorState();
       closeAllModals();
     },
-    [closeAllModals, resetAnchorState],
+    [clearWarmUpPolling, closeAllModals, resetAnchorState],
   );
 
   const exitDemoMode = useCallback(() => {
@@ -1268,10 +1363,11 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       setFocusRequest(null);
       setErrorMessage(null);
       setNoticeMessage(null);
+      clearWarmUpPolling();
       resetAnchorState();
       closeAllModals();
     },
-    [closeAllModals, resetAnchorState],
+    [clearWarmUpPolling, closeAllModals, resetAnchorState],
   );
 
   const downloadDemoSampleJson = useCallback(() => {
@@ -1516,6 +1612,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     isKinshipLoading,
     isRelationshipFinderOpen,
     isNoteImportOpen,
+    isAiWarmingUp,
     refreshPersonalGraph,
     dismissError,
     dismissNotice,

@@ -43,7 +43,7 @@ Built on a strict **Deterministic Core, Probabilistic Edge** architecture: deter
 |---|---|---|
 | **Pedigree Layout (`B180` graph, 8 topologies)** | **`d3_dag_pedigree`**: **0 overlaps**, **0 birth-order violations**, **10 crossings**, **100% same-row spouse alignment**, **69.85 ms warm p95** (vs. `elkjs`, `dagre`, stock `d3-dag`) | [`ADR-002`](docs/adr/ADR-002-deterministic-layout-engine.md) |
 | **M2 Local Model Selection (`28` EN/Tanglish cases)** | **`gemma4:e4b`** (8 GB VRAM): **100% valid JSON**, **0.992 Combined F1**, **1.6% halluc.**, 1.6 s median — vs. `qwen3.5:4b` (0.730 F1, 40.7% halluc.) & `granite4:3b` (0.757 F1, 32.7% halluc.) | [`m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md) |
-| **M2.1 Expanded Eval (`38` cases, 10 slices)** | Wave 2 `gemma4:e4b`: **0.985 Combined F1, 2.0% halluc. (PASS)**; Wave 3 158-key deterministic gender rule lifted Gender `73.6% → 81.3%` at 0 tokens & caught Ollama `0.40.23` drift (`#54`) | [`m2_1_wave2`](evals/reports/m2_1_wave2_test_scorecard.md) · [`m2_1_wave3`](evals/reports/m2_1_wave3_test_scorecard.md) |
+| **M2.1 Expanded Eval (`38` cases, 10 slices)** | Wave 2 `gemma4:e4b`: **0.985 Combined F1, 2.0% halluc. (PASS)**; Wave 3 158-key deterministic gender rule lifted Gender `73.6% → 81.3%` at 0 tokens & caught Ollama `0.40.23` drift (`#54`); Slice 1 `0.40.25` reproduced `0.955` F1 / `8.4%` halluc. and isolated `FA=1` `launch_fattn` crashes vs. crash-free `FA=0` | [`m2_1_wave2`](evals/reports/m2_1_wave2_test_scorecard.md) · [`m2_1_wave3`](evals/reports/m2_1_wave3_test_scorecard.md) · [`v2_2_slice1`](evals/reports/v2_2_slice1_ollama_0_40_25_scorecard.md) |
 | **Offline Cloud Frontier Baselines (synthetic only)** | `gemini-4-hydrogen` & `claude-sonnet-5-5` (Wave 2/3, 38 cases): **0.995 Combined F1**, **0.0% hallucinations**, **95.6% Gender** (zero cloud SDKs in `backend/`) | [`AI Case Study`](docs/AI_ENGINEERING_CASE_STUDY.md#4-evaluation-engineering--empirical-benchmarks) |
 | **CI, Privacy & Contract Guardrails** | Cross-OS CI (`ubuntu-latest` + `windows-latest`), 0-GPU fixture replay gate, AST cloud-SDK ban, canary-PII tests, zero OpenAPI/TS & Demo Kinship drift, CodeQL & Push protection | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) · [`check_hygiene.py`](scripts/check_hygiene.py) |
 
@@ -169,10 +169,16 @@ ollama pull gemma4:e4b
 
 - **Windows PowerShell:**
   ```powershell
+  # Fast 8 GB VRAM profile (may hit intermittent launch_fattn 0xc0000409 on cold reload in Ollama 0.40.25 / RTX 5050):
+  $env:OLLAMA_LLM_LIBRARY = "cuda_v12"
   $env:OLLAMA_KV_CACHE_TYPE = "q8_0"
   $env:OLLAMA_FLASH_ATTENTION = "1"
   $env:OLLAMA_MAX_LOADED_MODELS = "1"
   ollama serve
+
+  # Crash-free fallback on Ollama 0.40.25 / RTX 5050 (80.6 s cold load, 0.61 GiB VRAM; set FAMILYTREE_OLLAMA_TIMEOUT_SECONDS=120):
+  # Remove-Item Env:OLLAMA_KV_CACHE_TYPE, Env:OLLAMA_LLM_LIBRARY -ErrorAction SilentlyContinue
+  # $env:OLLAMA_FLASH_ATTENTION = "0"; $env:OLLAMA_MAX_LOADED_MODELS = "1"; ollama serve
   ```
 - **macOS / Linux:**
   ```bash
@@ -183,11 +189,12 @@ ollama pull gemma4:e4b
    - `FAMILYTREE_OLLAMA_BASE_URL=http://127.0.0.1:11434` (loopback-only; non-loopback rejected with `ERR_LOOPBACK_VIOLATION`)
    - `FAMILYTREE_OLLAMA_MODEL=gemma4:e4b` (locked empirically in [`evals/reports/m2_test_scorecard.md`](evals/reports/m2_test_scorecard.md))
    - `FAMILYTREE_OLLAMA_NUM_CTX=4096`, `FAMILYTREE_OLLAMA_NUM_PREDICT=1024`, `FAMILYTREE_OLLAMA_TIMEOUT_SECONDS=75`, `FAMILYTREE_OLLAMA_KEEP_ALIVE=5m`
+   - `FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP=true` (non-blocking background preload on server startup; shows `"Warming up..."` badge & auto-polls in Personal Mode while keeping typing enabled; `create_app()` defaults to `false` for isolated tests)
    - `FAMILYTREE_LOG_DIR=logs`
 
 4. **Using AI Note Ingestion &amp; Kinship in the UI:**
    - **Kinship &amp; Relationship Finder (`US-201`):** Toggle `en-generic` ↔ `ta-IN` in the top bar, click any person to set the Canvas Anchor and view bilingual relationship badges, or open **Find Relationship** to inspect ranked multi-path links (`primary` + `also ...`). Works live in Personal Mode and offline in Demo Mode.
-   - **Import from Notes (AI) (`US-202`–`US-204`):** Available in Personal Mode only. Checks `GET /api/ingestion/status` (`Ready`, `Ollama off` + Retry, or `Model missing` + `ollama pull` command), extracts flat `Stage1Extraction` claims with at most 1 same-model retry, compiles ambiguities/fuzzy matches/initial conflicts/overwrites/quarantines deterministically, resolves choices via stateless re-compile (0 LLM calls), and commits in 1 undoable atomic snapshot.
+   - **Import from Notes (AI) (`US-202`–`US-204`):** Available in Personal Mode only. Checks `GET /api/ingestion/status` (`Warming up...` with auto-poll, `Ready`, `Ollama off` + Retry, or `Model missing` + `ollama pull` command), extracts flat `Stage1Extraction` claims with at most 1 same-model retry, compiles ambiguities/fuzzy matches/initial conflicts/overwrites/quarantines deterministically, resolves choices via stateless re-compile (0 LLM calls), and commits in 1 undoable atomic snapshot.
 
 5. **PII-Safe Local Telemetry (`US-206`):**
    - Structured JSONL counters are written strictly under gitignored `logs/` (overrideable via `FAMILYTREE_LOG_DIR`):

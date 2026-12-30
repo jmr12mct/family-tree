@@ -1031,6 +1031,11 @@
             ],
             "title": "Vramfullyresident"
           },
+          "warmingUp": {
+            "default": false,
+            "title": "Warmingup",
+            "type": "boolean"
+          },
           "warnings": {
             "items": {
               "$ref": "#/components/schemas/WarningItem"

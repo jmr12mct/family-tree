@@ -130,6 +130,7 @@ function createMockApiClient(initialGraph: FamilyGraph = BASE_GRAPH) {
       modelConfigured: "gemma4:e4b",
       modelAvailable: true,
       modelLoaded: false,
+      warmingUp: false,
       vramFullyResident: null,
       sizeBytes: null,
       sizeVramBytes: null,
@@ -1409,5 +1410,139 @@ describe("useWorkspace", () => {
       });
     });
     expect(result.current.anchorPersonId).toBe(CAROL_ID);
+  });
+
+  it("polls AI warm-up status only in Personal Mode, stops when ready, swallows errors silently, and never polls in Demo Mode", async () => {
+    vi.useFakeTimers();
+    try {
+      const mockClient = createMockApiClient(BASE_GRAPH);
+      vi.mocked(mockClient.getIngestionStatus)
+        .mockResolvedValueOnce({
+          ollamaReachable: true,
+          modelConfigured: "gemma4:e4b",
+          modelAvailable: true,
+          modelLoaded: false,
+          warmingUp: true,
+          vramFullyResident: null,
+          sizeBytes: null,
+          sizeVramBytes: null,
+          warnings: [],
+          guidance: "Warming up...",
+        })
+        .mockResolvedValueOnce({
+          ollamaReachable: true,
+          modelConfigured: "gemma4:e4b",
+          modelAvailable: true,
+          modelLoaded: false,
+          warmingUp: true,
+          vramFullyResident: null,
+          sizeBytes: null,
+          sizeVramBytes: null,
+          warnings: [],
+          guidance: "Warming up...",
+        })
+        .mockResolvedValueOnce({
+          ollamaReachable: true,
+          modelConfigured: "gemma4:e4b",
+          modelAvailable: true,
+          modelLoaded: true,
+          warmingUp: false,
+          vramFullyResident: true,
+          sizeBytes: 4000,
+          sizeVramBytes: 4000,
+          warnings: [],
+          guidance: "Ready",
+        });
+
+      const { result } = renderHook(() => useWorkspace(mockClient));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(result.current.isAiWarmingUp).toBe(true);
+      expect(mockClient.getIngestionStatus).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(result.current.isAiWarmingUp).toBe(true);
+      expect(mockClient.getIngestionStatus).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(result.current.isAiWarmingUp).toBe(false);
+      expect(mockClient.getIngestionStatus).toHaveBeenCalledTimes(3);
+
+      // No more polling once ready
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4500);
+      });
+      expect(mockClient.getIngestionStatus).toHaveBeenCalledTimes(3);
+
+      // Enter Demo Mode -> zero calls while in Demo Mode
+      vi.mocked(mockClient.getIngestionStatus).mockClear();
+      act(() => {
+        result.current.enterDemoMode("simple");
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4500);
+      });
+      expect(mockClient.getIngestionStatus).not.toHaveBeenCalled();
+      expect(result.current.isAiWarmingUp).toBe(false);
+
+      // Exit Demo Mode -> resumes best-effort probe; if warming up and then entering Demo Mode, clears immediately
+      vi.mocked(mockClient.getIngestionStatus).mockResolvedValueOnce({
+        ollamaReachable: true,
+        modelConfigured: "gemma4:e4b",
+        modelAvailable: true,
+        modelLoaded: false,
+        warmingUp: true,
+        vramFullyResident: null,
+        sizeBytes: null,
+        sizeVramBytes: null,
+        warnings: [],
+        guidance: "Warming up...",
+      });
+      act(() => {
+        result.current.exitDemoMode();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.isAiWarmingUp).toBe(true);
+      expect(mockClient.getIngestionStatus).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        result.current.enterDemoMode("tamil");
+      });
+      expect(result.current.isAiWarmingUp).toBe(false);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4500);
+      });
+      expect(mockClient.getIngestionStatus).toHaveBeenCalledTimes(1);
+
+      // Background probe failure is swallowed silently without setting errorMessage
+      vi.mocked(mockClient.getIngestionStatus).mockRejectedValueOnce(
+        new ApiClientError("Offline", {
+          status: 0,
+          code: "ERR_NETWORK",
+        }),
+      );
+      act(() => {
+        result.current.exitDemoMode();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.isAiWarmingUp).toBe(false);
+      expect(result.current.errorMessage).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4500);
+      });
+      expect(mockClient.getIngestionStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

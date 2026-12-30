@@ -33,6 +33,7 @@ export interface NoteImportModalProps {
 
 const MAX_NOTE_BYTES = 8000;
 const SKIP_CLAIM_VALUE = "__SKIP__";
+const WARM_UP_POLL_INTERVAL_MS = 1500;
 
 function emptyResolutions(anchorPersonId: string | null = null): UserResolutions {
   return {
@@ -222,6 +223,84 @@ export function NoteImportModal({
     onClose,
   ]);
 
+  const isOllamaReady = Boolean(
+    status && status.ollamaReachable && status.modelAvailable,
+  );
+  const isWarmingUp = Boolean(isOllamaReady && status?.warmingUp === true);
+
+  useEffect(() => {
+    if (!isOpen || isDemoMode || !isWarmingUp) {
+      return;
+    }
+
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const tick = () => {
+      if (cancelled) {
+        return;
+      }
+      const seq = statusSeqRef.current + 1;
+      statusSeqRef.current = seq;
+      let statusPromise: Promise<IngestionStatusResponse>;
+      try {
+        statusPromise = client.getIngestionStatus();
+      } catch (error) {
+        timerId = null;
+        setStatus(null);
+        setStatusError(
+          formatApiErrorMessage(
+            error,
+            "Could not check local Ollama status. Make sure the local server is running.",
+          ),
+        );
+        return;
+      }
+
+      statusPromise
+        .then((nextStatus) => {
+          if (cancelled || statusSeqRef.current !== seq) {
+            return;
+          }
+          setStatus(nextStatus);
+          setStatusError(null);
+          const stillWarming = Boolean(
+            nextStatus &&
+              nextStatus.ollamaReachable &&
+              nextStatus.modelAvailable &&
+              nextStatus.warmingUp === true,
+          );
+          if (stillWarming) {
+            timerId = setTimeout(tick, WARM_UP_POLL_INTERVAL_MS);
+          } else {
+            timerId = null;
+          }
+        })
+        .catch((error: unknown) => {
+          if (cancelled || statusSeqRef.current !== seq) {
+            return;
+          }
+          timerId = null;
+          setStatus(null);
+          setStatusError(
+            formatApiErrorMessage(
+              error,
+              "Could not check local Ollama status. Make sure the local server is running.",
+            ),
+          );
+        });
+    };
+
+    timerId = setTimeout(tick, WARM_UP_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+    };
+  }, [isOpen, isDemoMode, isWarmingUp, client]);
+
   if (!isOpen || isDemoMode) {
     return null;
   }
@@ -229,9 +308,6 @@ export function NoteImportModal({
   const trimmedBytes = getUtf8ByteLength(noteText.trim());
   const noteTooLong = trimmedBytes > MAX_NOTE_BYTES;
   const noteEmpty = trimmedBytes === 0;
-  const isOllamaReady = Boolean(
-    status && status.ollamaReachable && status.modelAvailable,
-  );
   const vramWarning = status?.warnings?.find(
     (item) => item.code === "WARN_VRAM_OFFLOAD",
   );
@@ -454,6 +530,8 @@ export function NoteImportModal({
               <span className="ft-status-pill is-error">Ollama off</span>
             ) : !status.modelAvailable ? (
               <span className="ft-status-pill is-warning">Model missing</span>
+            ) : isWarmingUp ? (
+              <span className="ft-status-pill is-warming">Warming up...</span>
             ) : (
               <span className="ft-status-pill is-ready">
                 Ready ({status.modelConfigured})
@@ -501,6 +579,17 @@ export function NoteImportModal({
             <button type="button" onClick={() => void probeStatus()}>
               Retry
             </button>
+          </div>
+        ) : null}
+
+        {!statusLoading && !statusError && isWarmingUp ? (
+          <div
+            className="ft-info-callout"
+            data-testid="ollama-warming-notice"
+            role="status"
+          >
+            {status?.guidance ||
+              "Warming up local AI model in the background. You can start typing your note now."}
           </div>
         ) : null}
 
@@ -556,6 +645,7 @@ export function NoteImportModal({
               type="button"
               disabled={
                 !isOllamaReady ||
+                isWarmingUp ||
                 statusLoading ||
                 noteEmpty ||
                 noteTooLong ||
