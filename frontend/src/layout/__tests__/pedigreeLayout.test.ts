@@ -14,6 +14,8 @@ import {
   T2_couple,
   T3_three_gen,
   T4_large_siblings,
+  T5_remarriage_concurrent,
+  T6_cross_cousin_diamond,
   T7a_uncle_niece,
   T7b_consecutive_collateral,
   T7c_reciprocal_collateral,
@@ -438,5 +440,311 @@ describe("computeFamilyLayout (ADR-002)", () => {
 
     const result = computeFamilyLayout(graph);
     assertLayoutInvariants(graph, result);
+  });
+
+  it("keeps Gen-3 male strictly left of and adjacent to female across multi-step graph mutations (UAT-05)", () => {
+    const maleId = "z_gen3_husband";
+    const femaleId = "a_gen3_wife";
+    expect(maleId > femaleId).toBe(true);
+
+    const assertAdjacentMaleLeft = (graph: FamilyGraph) => {
+      const result = computeFamilyLayout(graph);
+      assertLayoutInvariants(graph, result);
+      const maleNode = result.nodes.find((n) => n.entityId === maleId);
+      const femaleNode = result.nodes.find((n) => n.entityId === femaleId);
+      expect(maleNode).toBeDefined();
+      expect(femaleNode).toBeDefined();
+      if (!maleNode || !femaleNode) return;
+
+      // Same row
+      expect(Math.abs(maleNode.centerY - femaleNode.centerY)).toBeLessThan(0.01);
+      // Strictly male left of female
+      expect(maleNode.centerX).toBeLessThan(femaleNode.centerX);
+      // Adjacent (no other person card horizontally between them on the same row)
+      const sameRowPeople = result.nodes
+        .filter(
+          (n) =>
+            n.kind !== "union" &&
+            Math.abs(n.centerY - maleNode.centerY) < 0.01,
+        )
+        .sort((a, b) => a.centerX - b.centerX);
+      const mIdx = sameRowPeople.findIndex((n) => n.entityId === maleId);
+      const fIdx = sameRowPeople.findIndex((n) => n.entityId === femaleId);
+      expect(fIdx - mIdx).toBe(1);
+    };
+
+    // Base 3-gen tree: Gen 1 -> Gen 2 -> Gen 3 wife, married-in Gen 3 husband (male ID > female ID)
+    const basePeople = [
+      { id: "g1_m", displayName: "G1 Father", gender: "male" as const },
+      { id: "g1_f", displayName: "G1 Mother", gender: "female" as const },
+      { id: "g2_a", displayName: "G2 Parent", gender: "male" as const },
+      { id: "g2_a_sp", displayName: "G2 Spouse", gender: "female" as const },
+      { id: femaleId, displayName: "Gen3 Wife", gender: "female" as const },
+      { id: maleId, displayName: "Gen3 Husband", gender: "male" as const },
+    ];
+    const baseUnions = [
+      { id: "u_g1", partnerIds: ["g1_m", "g1_f"], childIds: ["g2_a"], birthOrderKnown: true },
+      { id: "u_g2a", partnerIds: ["g2_a", "g2_a_sp"], childIds: [femaleId], birthOrderKnown: true },
+      { id: "u_g3", partnerIds: [femaleId, maleId], childIds: [] as string[], birthOrderKnown: true },
+    ];
+    assertAdjacentMaleLeft({ schemaVersion: 1, people: basePeople, unions: baseUnions });
+
+    // Step 1: Add Gen-2 sibling + spouse + children
+    const step1People = [
+      ...basePeople,
+      { id: "g2_b", displayName: "G2 Sibling", gender: "female" as const },
+      { id: "g2_b_sp", displayName: "G2 Sibling Spouse", gender: "male" as const },
+      { id: "g3_c1", displayName: "Cousin 1", gender: "male" as const },
+      { id: "g3_c2", displayName: "Cousin 2", gender: "female" as const },
+    ];
+    const step1Unions = [
+      { ...baseUnions[0], childIds: ["g2_a", "g2_b"] },
+      baseUnions[1],
+      baseUnions[2],
+      { id: "u_g2b", partnerIds: ["g2_b", "g2_b_sp"], childIds: ["g3_c1", "g3_c2"], birthOrderKnown: true },
+    ];
+    assertAdjacentMaleLeft({ schemaVersion: 1, people: step1People, unions: step1Unions });
+
+    // Step 2: Add Gen-3 sibling with spouse & child
+    const step2People = [
+      ...step1People,
+      { id: "g3_sib", displayName: "Wife Brother", gender: "male" as const },
+      { id: "g3_sib_sp", displayName: "Brother Wife", gender: "female" as const },
+      { id: "g4_nephew", displayName: "Nephew", gender: "male" as const },
+    ];
+    const step2Unions = [
+      step1Unions[0],
+      { ...step1Unions[1], childIds: [femaleId, "g3_sib"] },
+      step1Unions[2],
+      step1Unions[3],
+      { id: "u_g3sib", partnerIds: ["g3_sib", "g3_sib_sp"], childIds: ["g4_nephew"], birthOrderKnown: true },
+    ];
+    assertAdjacentMaleLeft({ schemaVersion: 1, people: step2People, unions: step2Unions });
+
+    // Step 3: Add Gen-4 child to the target Gen-3 couple
+    const step3People = [
+      ...step2People,
+      { id: "g4_child", displayName: "Gen4 Child", gender: "female" as const },
+    ];
+    const step3Unions = step2Unions.map((u) =>
+      u.id === "u_g3" ? { ...u, childIds: ["g4_child"] } : u,
+    );
+    assertAdjacentMaleLeft({ schemaVersion: 1, people: step3People, unions: step3Unions });
+  });
+
+  it("keeps married sibling-couple units adjacent and preserves birthOrderKnown order (UAT-04)", () => {
+    for (const fixture of [T3_three_gen, T4_large_siblings]) {
+      const result = computeFamilyLayout(fixture);
+      assertLayoutInvariants(fixture, result);
+      const personById = new Map(
+        result.nodes
+          .filter((n) => n.kind !== "union")
+          .map((n) => [n.entityId, n]),
+      );
+
+      for (const union of fixture.unions) {
+        if (union.partnerIds.length !== 2) continue;
+        const p1 = personById.get(union.partnerIds[0]);
+        const p2 = personById.get(union.partnerIds[1]);
+        if (!p1 || !p2 || Math.abs(p1.centerY - p2.centerY) >= 0.01) continue;
+
+        const row = result.nodes
+          .filter(
+            (n) => n.kind !== "union" && Math.abs(n.centerY - p1.centerY) < 0.01,
+          )
+          .sort((a, b) => a.centerX - b.centerX);
+        const i1 = row.findIndex((n) => n.entityId === p1.entityId);
+        const i2 = row.findIndex((n) => n.entityId === p2.entityId);
+        expect(Math.abs(i1 - i2)).toBe(1);
+
+        // Opposite-gender 1-to-1 same-row couple -> male left of female
+        if (p1.person?.gender === "male" && p2.person?.gender === "female") {
+          expect(p1.centerX).toBeLessThan(p2.centerX);
+        } else if (p1.person?.gender === "female" && p2.person?.gender === "male") {
+          expect(p2.centerX).toBeLessThan(p1.centerX);
+        }
+      }
+    }
+  });
+
+  it("orders layer 0 opposite-gender root couple male-left / female-right even when female ID < male ID", () => {
+    const graph: FamilyGraph = {
+      schemaVersion: 1,
+      people: [
+        { id: "a_mother", displayName: "Mother", gender: "female" },
+        { id: "z_father", displayName: "Father", gender: "male" },
+        { id: "c1", displayName: "Child", gender: "unknown" },
+      ],
+      unions: [
+        { id: "u_root", partnerIds: ["a_mother", "z_father"], childIds: ["c1"], birthOrderKnown: true },
+      ],
+    };
+    const result = computeFamilyLayout(graph);
+    assertLayoutInvariants(graph, result);
+    const father = result.nodes.find((n) => n.entityId === "z_father");
+    const mother = result.nodes.find((n) => n.entityId === "a_mother");
+    expect(father).toBeDefined();
+    expect(mother).toBeDefined();
+    expect(father!.layer).toBe(0);
+    expect(mother!.layer).toBe(0);
+    expect(father!.centerX).toBeLessThan(mother!.centerX);
+  });
+
+  it("centers shared partner in multi-spouse same-row clusters ordered by earliest startDate then union id", () => {
+    // Canonical T5 fixture
+    const t5Result = computeFamilyLayout(T5_remarriage_concurrent);
+    assertLayoutInvariants(T5_remarriage_concurrent, t5Result);
+    const t5Anchor = t5Result.nodes.find((n) => n.entityId === "anchor");
+    const t5SpA = t5Result.nodes.find((n) => n.entityId === "spouse_a");
+    const t5SpB = t5Result.nodes.find((n) => n.entityId === "spouse_b");
+    expect(t5Anchor).toBeDefined();
+    expect(t5SpA).toBeDefined();
+    expect(t5SpB).toBeDefined();
+    // Shared anchor centered between both spouses
+    expect(
+      (t5SpA!.centerX < t5Anchor!.centerX && t5Anchor!.centerX < t5SpB!.centerX) ||
+        (t5SpB!.centerX < t5Anchor!.centerX && t5Anchor!.centerX < t5SpA!.centerX),
+    ).toBe(true);
+
+    // Dated remarriages: earliest startDate spouse on left, later startDate spouse on right
+    const datedGraph: FamilyGraph = {
+      schemaVersion: 1,
+      people: T5_remarriage_concurrent.people,
+      unions: [
+        {
+          id: "u_first_1990",
+          partnerIds: ["anchor", "spouse_a"],
+          childIds: ["c_div"],
+          unionStatus: "divorced",
+          startDate: { year: 1990 },
+          birthOrderKnown: true,
+        },
+        {
+          id: "u_remarry_2002",
+          partnerIds: ["anchor", "spouse_a"],
+          childIds: ["c_rem"],
+          unionStatus: "active",
+          startDate: { year: 2002 },
+          birthOrderKnown: true,
+        },
+        {
+          id: "u_second_1998",
+          partnerIds: ["anchor", "spouse_b"],
+          childIds: ["c_con1", "c_con2"],
+          unionStatus: "active",
+          startDate: { year: 1998 },
+          birthOrderKnown: true,
+        },
+      ],
+    };
+    const datedResult = computeFamilyLayout(datedGraph);
+    assertLayoutInvariants(datedGraph, datedResult);
+    const spA = datedResult.nodes.find((n) => n.entityId === "spouse_a")!;
+    const anc = datedResult.nodes.find((n) => n.entityId === "anchor")!;
+    const spB = datedResult.nodes.find((n) => n.entityId === "spouse_b")!;
+    expect(spA.centerX).toBeLessThan(anc.centerX);
+    expect(anc.centerX).toBeLessThan(spB.centerX);
+  });
+
+  it("enforces male-left / female-right on cross-cousin diamond T6 even with inverted parent branches", () => {
+    const t6Result = computeFamilyLayout(T6_cross_cousin_diamond);
+    assertLayoutInvariants(T6_cross_cousin_diamond, t6Result);
+    expect(
+      t6Result.nodes.find((n) => n.entityId === "cousin_son")!.centerX,
+    ).toBeLessThan(
+      t6Result.nodes.find((n) => n.entityId === "cousin_dau")!.centerX,
+    );
+
+    const invertedT6: FamilyGraph = {
+      ...T6_cross_cousin_diamond,
+      unions: T6_cross_cousin_diamond.unions.map((u) =>
+        u.id === "u_gp" ? { ...u, childIds: ["aunt", "father"] } : u,
+      ),
+    };
+    const invResult = computeFamilyLayout(invertedT6);
+    assertLayoutInvariants(invertedT6, invResult);
+    const son = invResult.nodes.find((n) => n.entityId === "cousin_son")!;
+    const dau = invResult.nodes.find((n) => n.entityId === "cousin_dau")!;
+    expect(Math.abs(son.centerY - dau.centerY)).toBeLessThan(0.01);
+    expect(son.centerX).toBeLessThan(dau.centerX);
+  });
+
+  it("enforces male-left / female-right on same-row uncle-niece (T7a/T7b) while skipping cross-row T7c", () => {
+    const r7a = computeFamilyLayout(T7a_uncle_niece);
+    assertLayoutInvariants(T7a_uncle_niece, r7a);
+    expect(r7a.nodes.find((n) => n.entityId === "uncle")!.centerX).toBeLessThan(
+      r7a.nodes.find((n) => n.entityId === "niece")!.centerX,
+    );
+
+    const r7b = computeFamilyLayout(T7b_consecutive_collateral);
+    assertLayoutInvariants(T7b_consecutive_collateral, r7b);
+    expect(r7b.nodes.find((n) => n.entityId === "g1_uncle")!.centerX).toBeLessThan(
+      r7b.nodes.find((n) => n.entityId === "g2_sis")!.centerX,
+    );
+    expect(r7b.nodes.find((n) => n.entityId === "g2_uncle")!.centerX).toBeLessThan(
+      r7b.nodes.find((n) => n.entityId === "g3_niece")!.centerX,
+    );
+
+    const r7c = computeFamilyLayout(T7c_reciprocal_collateral);
+    assertLayoutInvariants(T7c_reciprocal_collateral, r7c);
+    expect(
+      r7c.edges.filter((e) => e.kind === "partner-to-union" && e.isCrossRow).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("uses deterministic ID tie-break for same-gender, unknown, and non_binary couples", () => {
+    const pairs: Array<{ idA: string; gA: "male" | "female" | "unknown" | "non_binary"; idB: string; gB: "male" | "female" | "unknown" | "non_binary" }> = [
+      { idA: "p_a", gA: "female", idB: "p_z", gB: "female" },
+      { idA: "p_a", gA: "male", idB: "p_z", gB: "male" },
+      { idA: "p_a", gA: "unknown", idB: "p_z", gB: "male" },
+      { idA: "p_a", gA: "non_binary", idB: "p_z", gB: "female" },
+    ];
+    for (const pair of pairs) {
+      const graph: FamilyGraph = {
+        schemaVersion: 1,
+        people: [
+          { id: pair.idB, displayName: "B", gender: pair.gB },
+          { id: pair.idA, displayName: "A", gender: pair.gA },
+        ],
+        unions: [{ id: "u1", partnerIds: [pair.idB, pair.idA], childIds: [] }],
+      };
+      const result = computeFamilyLayout(graph);
+      assertLayoutInvariants(graph, result);
+      expect(result.nodes.find((n) => n.entityId === pair.idA)!.centerX).toBeLessThan(
+        result.nodes.find((n) => n.entityId === pair.idB)!.centerX,
+      );
+    }
+  });
+
+  it("splits only cycle-participating couple units on double-crossed sibling exchange while preserving birthOrderKnown", () => {
+    const graph: FamilyGraph = {
+      schemaVersion: 1,
+      people: [
+        { id: "x_m", displayName: "X Father", gender: "male" },
+        { id: "x_f", displayName: "X Mother", gender: "female" },
+        { id: "y_m", displayName: "Y Father", gender: "male" },
+        { id: "y_f", displayName: "Y Mother", gender: "female" },
+        { id: "x1", displayName: "X Child 1", gender: "male" },
+        { id: "x2", displayName: "X Child 2", gender: "female" },
+        { id: "y1", displayName: "Y Child 1", gender: "male" },
+        { id: "y2", displayName: "Y Child 2", gender: "female" },
+      ],
+      unions: [
+        { id: "ux", partnerIds: ["x_m", "x_f"], childIds: ["x1", "x2"], birthOrderKnown: true },
+        { id: "uy", partnerIds: ["y_m", "y_f"], childIds: ["y1", "y2"], birthOrderKnown: true },
+        // Double-crossed sibling exchange: x1 <-> y2 and x2 <-> y1
+        { id: "um1", partnerIds: ["x1", "y2"], childIds: [] },
+        { id: "um2", partnerIds: ["y1", "x2"], childIds: [] },
+      ],
+    };
+
+    const result = computeFamilyLayout(graph);
+    assertLayoutInvariants(graph, result);
+    expect(result.nodes.find((n) => n.entityId === "x1")!.centerX).toBeLessThan(
+      result.nodes.find((n) => n.entityId === "x2")!.centerX,
+    );
+    expect(result.nodes.find((n) => n.entityId === "y1")!.centerX).toBeLessThan(
+      result.nodes.find((n) => n.entityId === "y2")!.centerX,
+    );
   });
 });

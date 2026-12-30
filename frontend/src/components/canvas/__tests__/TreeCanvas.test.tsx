@@ -354,4 +354,42 @@ describe("TreeCanvas", () => {
       "Magal / மகள்",
     );
   });
+
+  it("fits wide graphs below 20% down to 5% and clamps manual zoom-out at 5% (#57)", () => {
+    const wideGraph: FamilyGraph = {
+      schemaVersion: 1,
+      people: Array.from({ length: 50 }, (_, idx) => ({
+        id: `wide-${String(idx).padStart(2, "0")}`,
+        displayName: `Person ${idx}`,
+        aliases: [],
+        isPlaceholder: false,
+        gender: "unknown" as const,
+      })),
+      unions: [],
+    };
+
+    render(<TreeCanvas {...makeDefaultProps({ graph: wideGraph })} />);
+
+    // Fit to screen on 50 horizontal cards (~11,000px wide) inside fallback 800x600 viewport
+    fireEvent.click(screen.getByRole("button", { name: "Fit to screen" }));
+    const fitTransform =
+      screen.getByTestId("canvas-viewport-group").getAttribute("transform") ?? "";
+    const fitScaleMatch = /scale\(([^)]+)\)/.exec(fitTransform);
+    expect(fitScaleMatch).not.toBeNull();
+    const fitScale = Number(fitScaleMatch?.[1]);
+    expect(fitScale).toBeLessThan(0.2);
+    expect(fitScale).toBeGreaterThanOrEqual(0.05);
+
+    // Manual zoom-out clamps strictly at 5% (0.05)
+    const zoomOutBtn = screen.getByRole("button", { name: "Zoom out" });
+    for (let i = 0; i < 25; i++) {
+      fireEvent.click(zoomOutBtn);
+    }
+    const minTransform =
+      screen.getByTestId("canvas-viewport-group").getAttribute("transform") ?? "";
+    const minScaleMatch = /scale\(([^)]+)\)/.exec(minTransform);
+    expect(minScaleMatch).not.toBeNull();
+    expect(Number(minScaleMatch?.[1])).toBeCloseTo(0.05, 5);
+    expect(screen.getByTestId("canvas-zoom-label")).toHaveTextContent("5%");
+  });
 });

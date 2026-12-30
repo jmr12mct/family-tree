@@ -140,64 +140,489 @@ function enforceBirthOrderAllLayers(layers: PedigreeSugiNode[][]): void {
   }
 }
 
-function nudgeAdjacentSpousesOnLayer(layer: PedigreeSugiNode[]): void {
-  const indexOfNode = new Map<PedigreeSugiNode, number>();
-  const realByGraphNode = new Map<PedigreeDagNode, PedigreeSugiNode>();
+type DateSortKey = readonly [number, number, number];
 
+interface SpouseEdgeInfo {
+  unionId: string;
+  startDateKey: DateSortKey;
+}
+
+function getUnionStartDateKey(union: Union | undefined): DateSortKey {
+  const sd = union?.startDate;
+  return [
+    sd?.year != null && Number.isFinite(sd.year) ? sd.year : Infinity,
+    sd?.month != null && Number.isFinite(sd.month) ? sd.month : Infinity,
+    sd?.day != null && Number.isFinite(sd.day) ? sd.day : Infinity,
+  ];
+}
+
+function compareDateSortKeys(a: DateSortKey, b: DateSortKey): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+function compareSpouseEdges(a: SpouseEdgeInfo, b: SpouseEdgeInfo): number {
+  const dateCmp = compareDateSortKeys(a.startDateKey, b.startDateKey);
+  if (dateCmp !== 0) return dateCmp;
+  return compareIds(a.unionId, b.unionId);
+}
+
+function getPersonGender(sugiNode: PedigreeSugiNode): string {
+  if (sugiNode.data.role !== "node") return "unknown";
+  return sugiNode.data.node.data.person?.gender ?? "unknown";
+}
+
+function orderTwoPersonCouple(
+  a: PedigreeSugiNode,
+  b: PedigreeSugiNode,
+): [PedigreeSugiNode, PedigreeSugiNode] {
+  const genderA = getPersonGender(a);
+  const genderB = getPersonGender(b);
+  if (genderA === "male" && genderB === "female") {
+    return [a, b];
+  }
+  if (genderA === "female" && genderB === "male") {
+    return [b, a];
+  }
+  return compareIds(getSugiNodeSortKey(a), getSugiNodeSortKey(b)) <= 0
+    ? [a, b]
+    : [b, a];
+}
+
+function orderMultiSpouseCluster(
+  cluster: PedigreeSugiNode[],
+  adjacency: Map<PedigreeSugiNode, Map<PedigreeSugiNode, SpouseEdgeInfo>>,
+): PedigreeSugiNode[] {
+  if (cluster.length <= 1) return cluster;
+  if (cluster.length === 2) return orderTwoPersonCouple(cluster[0], cluster[1]);
+
+  // Identify hub H: highest same-row spouse degree, tie-break compareIds on sort key
+  const sortedByHub = [...cluster].sort((a, b) => {
+    const degA = adjacency.get(a)?.size ?? 0;
+    const degB = adjacency.get(b)?.size ?? 0;
+    if (degB !== degA) return degB - degA;
+    return compareIds(getSugiNodeSortKey(a), getSugiNodeSortKey(b));
+  });
+  const hub = sortedByHub[0];
+  const hubNeighbors = adjacency.get(hub) ?? new Map<PedigreeSugiNode, SpouseEdgeInfo>();
+
+  // If a single hub dominates (star graph), center H with spouses ordered by
+  // (earliestStartDateKey, earliestUnionId, spouseSortKey).
+  if (hubNeighbors.size === cluster.length - 1) {
+    const orderedSpouses = Array.from(hubNeighbors.entries())
+      .sort(([nodeA, edgeA], [nodeB, edgeB]) => {
+        const edgeCmp = compareSpouseEdges(edgeA, edgeB);
+        if (edgeCmp !== 0) return edgeCmp;
+        return compareIds(getSugiNodeSortKey(nodeA), getSugiNodeSortKey(nodeB));
+      })
+      .map(([node]) => node);
+
+    const left: PedigreeSugiNode[] = [];
+    const right: PedigreeSugiNode[] = [];
+    for (let i = 0; i < orderedSpouses.length; i++) {
+      if (i % 2 === 0) {
+        // S1, S3, ... placed outward to the left of H -> [..., S3, S1, H]
+        left.unshift(orderedSpouses[i]);
+      } else {
+        // S2, S4, ... placed outward to the right of H -> [H, S2, S4, ...]
+        right.push(orderedSpouses[i]);
+      }
+    }
+    return [...left, hub, ...right];
+  }
+
+  // Deterministic chain walk when no single hub dominates (e.g., chain A-B-C-D)
+  const startCandidates = [...cluster].sort((a, b) => {
+    const degA = adjacency.get(a)?.size ?? 0;
+    const degB = adjacency.get(b)?.size ?? 0;
+    if (degA !== degB) return degA - degB;
+    return compareIds(getSugiNodeSortKey(a), getSugiNodeSortKey(b));
+  });
+  const visited = new Set<PedigreeSugiNode>();
+  const ordered: PedigreeSugiNode[] = [];
+
+  const visit = (node: PedigreeSugiNode): void => {
+    if (visited.has(node)) return;
+    visited.add(node);
+    ordered.push(node);
+    const neighbors = adjacency.get(node);
+    if (!neighbors) return;
+    const sortedNeighbors = Array.from(neighbors.entries())
+      .filter(([next]) => !visited.has(next))
+      .sort(([nodeA, edgeA], [nodeB, edgeB]) => {
+        const edgeCmp = compareSpouseEdges(edgeA, edgeB);
+        if (edgeCmp !== 0) return edgeCmp;
+        return compareIds(getSugiNodeSortKey(nodeA), getSugiNodeSortKey(nodeB));
+      });
+    for (const [next] of sortedNeighbors) {
+      visit(next);
+    }
+  };
+
+  for (const candidate of startCandidates) {
+    visit(candidate);
+  }
+  return ordered;
+}
+
+function findCycleUnitIndices(
+  unitCount: number,
+  outgoing: Set<number>[],
+): Set<number> {
+  let nextIndex = 0;
+  const indices = new Array<number>(unitCount).fill(-1);
+  const lowLink = new Array<number>(unitCount).fill(0);
+  const onStack = new Array<boolean>(unitCount).fill(false);
+  const stack: number[] = [];
+  const cycleUnits = new Set<number>();
+
+  const strongConnect = (v: number): void => {
+    indices[v] = nextIndex;
+    lowLink[v] = nextIndex;
+    nextIndex += 1;
+    stack.push(v);
+    onStack[v] = true;
+
+    for (const w of outgoing[v]) {
+      if (indices[w] === -1) {
+        strongConnect(w);
+        lowLink[v] = Math.min(lowLink[v], lowLink[w]);
+      } else if (onStack[w]) {
+        lowLink[v] = Math.min(lowLink[v], indices[w]);
+      }
+    }
+
+    if (lowLink[v] === indices[v]) {
+      const scc: number[] = [];
+      while (stack.length > 0) {
+        const w = stack.pop() as number;
+        onStack[w] = false;
+        scc.push(w);
+        if (w === v) break;
+      }
+      if (scc.length > 1) {
+        for (const u of scc) {
+          cycleUnits.add(u);
+        }
+      }
+    }
+  };
+
+  for (let v = 0; v < unitCount; v++) {
+    if (indices[v] === -1) {
+      strongConnect(v);
+    }
+  }
+  return cycleUnits;
+}
+
+function orderLayerWithCoupleUnits(
+  layer: PedigreeSugiNode[],
+  prevLayer: PedigreeSugiNode[] | undefined,
+  nextLayer: PedigreeSugiNode[] | undefined,
+): void {
+  if (layer.length <= 1) return;
+
+  const prevPos = new Map<PedigreeSugiNode, number>();
+  if (prevLayer) {
+    for (let i = 0; i < prevLayer.length; i++) {
+      prevPos.set(prevLayer[i], i);
+    }
+  }
+
+  const nextPos = new Map<PedigreeSugiNode, number>();
+  if (nextLayer) {
+    for (let i = 0; i < nextLayer.length; i++) {
+      nextPos.set(nextLayer[i], i);
+    }
+  }
+
+  const currentPos = new Map<PedigreeSugiNode, number>();
+  const realByGraphNode = new Map<PedigreeDagNode, PedigreeSugiNode>();
   for (let i = 0; i < layer.length; i++) {
     const sugiNode = layer[i];
-    indexOfNode.set(sugiNode, i);
-    if (sugiNode.data.role === "node") {
+    currentPos.set(sugiNode, i);
+    if (
+      sugiNode.data.role === "node" &&
+      sugiNode.data.node.data.kind !== "union"
+    ) {
       realByGraphNode.set(sugiNode.data.node, sugiNode);
     }
   }
 
-  // Deterministic order of candidate unparented single-union spouses
-  const candidates: PedigreeSugiNode[] = [];
-  for (const sugiNode of layer) {
+  // Build deduplicated same-row spouse adjacency strictly between real person nodes
+  // on this EXACT layer (skipping cross-row unions like T7c).
+  const adjacency = new Map<
+    PedigreeSugiNode,
+    Map<PedigreeSugiNode, SpouseEdgeInfo>
+  >();
+  const recordSpouseEdge = (
+    a: PedigreeSugiNode,
+    b: PedigreeSugiNode,
+    info: SpouseEdgeInfo,
+  ): void => {
+    if (a === b) return;
+    let mapA = adjacency.get(a);
+    if (!mapA) {
+      mapA = new Map();
+      adjacency.set(a, mapA);
+    }
+    const existingAB = mapA.get(b);
+    if (!existingAB || compareSpouseEdges(info, existingAB) < 0) {
+      mapA.set(b, info);
+    }
+
+    let mapB = adjacency.get(b);
+    if (!mapB) {
+      mapB = new Map();
+      adjacency.set(b, mapB);
+    }
+    const existingBA = mapB.get(a);
+    if (!existingBA || compareSpouseEdges(info, existingBA) < 0) {
+      mapB.set(a, info);
+    }
+  };
+
+  for (const sugiNode of realByGraphNode.values()) {
     if (sugiNode.data.role !== "node") continue;
     const dagNode = sugiNode.data.node;
-    if (dagNode.data.kind === "union") continue;
-    if (dagNode.nparents() === 0 && dagNode.nchildren() === 1) {
-      candidates.push(sugiNode);
+    for (const unionNode of dagNode.children()) {
+      if (unionNode.data.kind !== "union") continue;
+      const sameLayerPartners: PedigreeSugiNode[] = [];
+      for (const parent of unionNode.parents()) {
+        const partnerSugi = realByGraphNode.get(parent);
+        if (partnerSugi && !sameLayerPartners.includes(partnerSugi)) {
+          sameLayerPartners.push(partnerSugi);
+        }
+      }
+      if (sameLayerPartners.length !== 2) continue;
+      const info: SpouseEdgeInfo = {
+        unionId: unionNode.data.entityId,
+        startDateKey: getUnionStartDateKey(unionNode.data.union),
+      };
+      recordSpouseEdge(sameLayerPartners[0], sameLayerPartners[1], info);
     }
   }
-  candidates.sort((a, b) =>
-    compareIds(getSugiNodeSortKey(a), getSugiNodeSortKey(b)),
-  );
 
-  for (const spouseSugi of candidates) {
-    if (spouseSugi.data.role !== "node") continue;
-    const spouseDag = spouseSugi.data.node;
-    const [unionNode] = spouseDag.children();
-    if (!unionNode) continue;
+  // Partition layer nodes into couple/multi-spouse units and singleton units.
+  const visited = new Set<PedigreeSugiNode>();
+  let units: PedigreeSugiNode[][] = [];
 
-    let coPartnerSugi: PedigreeSugiNode | undefined;
-    for (const parent of unionNode.parents()) {
-      if (parent === spouseDag) continue;
-      const candidate = realByGraphNode.get(parent);
-      if (candidate) {
-        coPartnerSugi = candidate;
-        break;
+  for (const node of layer) {
+    if (visited.has(node)) continue;
+    const neighbors = adjacency.get(node);
+    if (!neighbors || neighbors.size === 0) {
+      visited.add(node);
+      units.push([node]);
+      continue;
+    }
+
+    const cluster: PedigreeSugiNode[] = [];
+    const queue: PedigreeSugiNode[] = [node];
+    visited.add(node);
+    for (let head = 0; head < queue.length; head++) {
+      const curr = queue[head];
+      cluster.push(curr);
+      const currNeighbors = adjacency.get(curr);
+      if (!currNeighbors) continue;
+      for (const next of currNeighbors.keys()) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          queue.push(next);
+        }
       }
     }
-    if (!coPartnerSugi) continue;
 
-    const currentIdx = layer.indexOf(spouseSugi);
-    const partnerIdx = layer.indexOf(coPartnerSugi);
-    if (currentIdx === -1 || partnerIdx === -1) continue;
-    if (Math.abs(currentIdx - partnerIdx) <= 1) continue;
+    units.push(orderMultiSpouseCluster(cluster, adjacency));
+  }
 
-    // Remove spouse from currentIdx and insert adjacent to co-partner
-    layer.splice(currentIdx, 1);
-    const updatedPartnerIdx = layer.indexOf(coPartnerSugi);
-    const insertIdx =
-      currentIdx < updatedPartnerIdx
-        ? updatedPartnerIdx
-        : updatedPartnerIdx + 1;
-    layer.splice(insertIdx, 0, spouseSugi);
+  const computeUnitBarycenter = (unit: PedigreeSugiNode[]): number => {
+    if (prevLayer) {
+      let pSum = 0;
+      let pCount = 0;
+      for (const member of unit) {
+        for (const parent of member.parents()) {
+          const pIdx = prevPos.get(parent);
+          if (pIdx !== undefined) {
+            pSum += pIdx;
+            pCount += 1;
+          }
+        }
+      }
+      if (pCount > 0) {
+        return pSum / pCount;
+      }
+    }
 
-    // Immediately re-enforce birth-order slots after nudging
+    if (nextLayer) {
+      let cSum = 0;
+      let cCount = 0;
+      for (const member of unit) {
+        for (const child of member.children()) {
+          const cIdx = nextPos.get(child);
+          if (cIdx !== undefined) {
+            cSum += cIdx;
+            cCount += 1;
+          }
+        }
+      }
+      if (cCount > 0) {
+        const avgChild = cSum / cCount;
+        if (prevLayer && prevLayer.length > 1 && nextLayer.length > 1) {
+          return (avgChild / (nextLayer.length - 1)) * (prevLayer.length - 1);
+        }
+        return avgChild;
+      }
+    }
+
+    let posSum = 0;
+    for (const member of unit) {
+      posSum += currentPos.get(member) ?? 0;
+    }
+    return posSum / unit.length;
+  };
+
+  const getCanonicalUnitSortKey = (unit: PedigreeSugiNode[]): string => {
+    let minKey = getSugiNodeSortKey(unit[0]);
+    for (let i = 1; i < unit.length; i++) {
+      const k = getSugiNodeSortKey(unit[i]);
+      if (compareIds(k, minKey) < 0) {
+        minKey = k;
+      }
+    }
+    return minKey;
+  };
+
+  const buildBirthOrderEdges = (
+    currentUnits: PedigreeSugiNode[][],
+  ): { outgoing: Set<number>[]; inDegree: number[] } => {
+    const outgoing: Set<number>[] = Array.from(
+      { length: currentUnits.length },
+      () => new Set<number>(),
+    );
+    const inDegree = new Array<number>(currentUnits.length).fill(0);
+
+    const byUnion = new Map<
+      string,
+      Array<{ unitIdx: number; order: number }>
+    >();
+
+    for (let unitIdx = 0; unitIdx < currentUnits.length; unitIdx++) {
+      for (const member of currentUnits[unitIdx]) {
+        const slot = getBirthOrderSlot(member);
+        if (!slot) continue;
+        let entries = byUnion.get(slot.parentUnionId);
+        if (!entries) {
+          entries = [];
+          byUnion.set(slot.parentUnionId, entries);
+        }
+        entries.push({ unitIdx, order: slot.birthOrderIndex });
+      }
+    }
+
+    for (const entries of byUnion.values()) {
+      if (entries.length <= 1) continue;
+      entries.sort((a, b) => a.order - b.order);
+      for (let i = 0; i < entries.length; i++) {
+        for (let j = i + 1; j < entries.length; j++) {
+          if (entries[i].order === entries[j].order) continue;
+          const from = entries[i].unitIdx;
+          const to = entries[j].unitIdx;
+          if (from === to) continue;
+          if (!outgoing[from].has(to)) {
+            outgoing[from].add(to);
+            inDegree[to] += 1;
+          }
+        }
+      }
+    }
+
+    return { outgoing, inDegree };
+  };
+
+  // Detect unit-level birthOrderKnown ordering cycles (double-crossed sibling exchange)
+  // and split ONLY the cycle-participating couple unit(s) back to individual nodes.
+  let splitOccurred = false;
+  let graphState = buildBirthOrderEdges(units);
+  while (true) {
+    const cycleUnitIndices = findCycleUnitIndices(
+      units.length,
+      graphState.outgoing,
+    );
+    if (cycleUnitIndices.size === 0) break;
+
+    let splitAnyThisPass = false;
+    const nextUnits: PedigreeSugiNode[][] = [];
+    for (let i = 0; i < units.length; i++) {
+      const unit = units[i];
+      if (cycleUnitIndices.has(i) && unit.length > 1) {
+        for (const member of unit) {
+          nextUnits.push([member]);
+        }
+        splitAnyThisPass = true;
+        splitOccurred = true;
+      } else {
+        nextUnits.push(unit);
+      }
+    }
+
+    if (!splitAnyThisPass) break;
+    units = nextUnits;
+    graphState = buildBirthOrderEdges(units);
+  }
+
+  const unitBarycenters = units.map(computeUnitBarycenter);
+  const unitSortKeys = units.map(getCanonicalUnitSortKey);
+  const compareUnitIdx = (a: number, b: number): number => {
+    const ba = unitBarycenters[a];
+    const bb = unitBarycenters[b];
+    if (ba !== bb) return ba - bb;
+    return compareIds(unitSortKeys[a], unitSortKeys[b]);
+  };
+
+  // Deterministic Kahn's topological sort prioritized by (barycenter, canonicalUnitSortKey)
+  // so every acyclic birthOrderKnown constraint is preserved alongside couple adjacency.
+  const { outgoing, inDegree } = graphState;
+  const available: number[] = [];
+  for (let i = 0; i < units.length; i++) {
+    if (inDegree[i] === 0) {
+      available.push(i);
+    }
+  }
+
+  const orderedUnitIndices: number[] = [];
+  const emitted = new Set<number>();
+  while (available.length > 0) {
+    available.sort(compareUnitIdx);
+    const chosen = available.shift() as number;
+    emitted.add(chosen);
+    orderedUnitIndices.push(chosen);
+    for (const next of outgoing[chosen]) {
+      inDegree[next] -= 1;
+      if (inDegree[next] === 0) {
+        available.push(next);
+      }
+    }
+  }
+
+  // Fallback for any irreducible same-unit-impossible residual cycle (singletons only)
+  if (orderedUnitIndices.length < units.length) {
+    const remaining: number[] = [];
+    for (let i = 0; i < units.length; i++) {
+      if (!emitted.has(i)) {
+        remaining.push(i);
+      }
+    }
+    remaining.sort(compareUnitIdx);
+    orderedUnitIndices.push(...remaining);
+  }
+
+  const nextLayerOrder: PedigreeSugiNode[] = [];
+  for (const unitIdx of orderedUnitIndices) {
+    nextLayerOrder.push(...units[unitIdx]);
+  }
+  layer.splice(0, layer.length, ...nextLayerOrder);
+
+  if (splitOccurred || orderedUnitIndices.length < units.length) {
     enforceBirthOrderOnLayer(layer);
   }
 }
@@ -252,77 +677,15 @@ function pedigreeDecross(layers: PedigreeSugiNode[][]): void {
   decrossTwoLayer().order(twolayerAgg())(layers);
   enforceBirthOrderAllLayers(layers);
 
-  // Two deterministic top-down constrained barycenter sweeps
+  // Two deterministic top-down couple-unit sweeps across ALL layers (including layer 0)
   for (let sweep = 0; sweep < 2; sweep++) {
-    for (let l = 1; l < layers.length; l++) {
-      const prevLayer = layers[l - 1];
+    for (let l = 0; l < layers.length; l++) {
+      const prevLayer = l > 0 ? layers[l - 1] : undefined;
       const currLayer = layers[l];
       const nextLayer = l + 1 < layers.length ? layers[l + 1] : undefined;
-
-      const prevPos = new Map<PedigreeSugiNode, number>();
-      for (let i = 0; i < prevLayer.length; i++) {
-        prevPos.set(prevLayer[i], i);
-      }
-
-      const nextPos = new Map<PedigreeSugiNode, number>();
-      if (nextLayer) {
-        for (let i = 0; i < nextLayer.length; i++) {
-          nextPos.set(nextLayer[i], i);
-        }
-      }
-
-      const barycenters = new Map<PedigreeSugiNode, number>();
-      for (let i = 0; i < currLayer.length; i++) {
-        const node = currLayer[i];
-        let sum = 0;
-        let count = 0;
-        for (const parent of node.parents()) {
-          const pIdx = prevPos.get(parent);
-          if (pIdx !== undefined) {
-            sum += pIdx;
-            count++;
-          }
-        }
-        if (count > 0) {
-          barycenters.set(node, sum / count);
-        } else if (nextLayer) {
-          let cSum = 0;
-          let cCount = 0;
-          for (const child of node.children()) {
-            const cIdx = nextPos.get(child);
-            if (cIdx !== undefined) {
-              cSum += cIdx;
-              cCount++;
-            }
-          }
-          if (cCount > 0) {
-            const normalized =
-              prevLayer.length > 1 && nextLayer.length > 1
-                ? (cSum / cCount / (nextLayer.length - 1)) *
-                  (prevLayer.length - 1)
-                : cSum / cCount;
-            barycenters.set(node, normalized);
-          } else {
-            barycenters.set(node, i);
-          }
-        } else {
-          barycenters.set(node, i);
-        }
-      }
-
-      currLayer.sort((a, b) => {
-        const ba = barycenters.get(a) ?? 0;
-        const bb = barycenters.get(b) ?? 0;
-        if (ba !== bb) return ba - bb;
-        return compareIds(getSugiNodeSortKey(a), getSugiNodeSortKey(b));
-      });
-
-      enforceBirthOrderOnLayer(currLayer);
-      nudgeAdjacentSpousesOnLayer(currLayer);
+      orderLayerWithCoupleUnits(currLayer, prevLayer, nextLayer);
     }
   }
-
-  enforceBirthOrderAllLayers(layers);
 }
 
 const pedigreeCoord: Coord<DagNodeDatum, DagLinkDatum> = <

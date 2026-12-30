@@ -125,6 +125,18 @@ export default function App({ client = apiClient }: AppProps = {}) {
 
       <main className="ft-workspace-main">
         <section className="ft-canvas-pane" aria-label="Family Tree Canvas">
+          {workspace.isInspectorCollapsed ? (
+            <button
+              type="button"
+              className="ft-inspector-expand-btn"
+              aria-label="Show Inspector"
+              aria-expanded="false"
+              data-testid="inspector-expand-btn"
+              onClick={workspace.expandInspector}
+            >
+              Show Inspector
+            </button>
+          ) : null}
           {workspace.isLoading && !workspace.isDemoMode ? (
             <div className="ft-canvas-loading" role="status">
               Loading your personal family tree...
@@ -148,36 +160,39 @@ export default function App({ client = apiClient }: AppProps = {}) {
           )}
         </section>
 
-        <InspectorPanel
-          graph={workspace.graph}
-          selectedPersonId={workspace.selectedPersonId}
-          selectedUnionId={workspace.selectedUnionId}
-          anchorPersonId={workspace.anchorPersonId}
-          isCreatingPerson={workspace.isCreatingPerson}
-          isDemoMode={workspace.isDemoMode}
-          isMutating={workspace.isMutating}
-          errorMessage={workspace.errorMessage}
-          onDismissError={workspace.dismissError}
-          onCancelCreatePerson={workspace.cancelCreatePerson}
-          onSetAnchorPerson={workspace.setAnchorPerson}
-          onSelectPerson={workspace.selectPerson}
-          onSelectUnion={workspace.selectUnion}
-          onCreatePerson={workspace.createPerson}
-          onUpdatePerson={workspace.updatePerson}
-          onUpdateUnion={workspace.updateUnion}
-          onAddSpouse={workspace.addSpouse}
-          onAddChild={workspace.addChild}
-          onAddParents={workspace.addParents}
-          onAddSibling={workspace.addSibling}
-          onOpenMergeModal={workspace.openMergeModal}
-          onRequestDeletePerson={(personId) =>
-            void workspace.requestDeletePerson(personId)
-          }
-          onRequestDeleteUnion={(unionId) =>
-            void workspace.requestDeleteUnion(unionId)
-          }
-          onExitDemoMode={workspace.exitDemoMode}
-        />
+        {!workspace.isInspectorCollapsed ? (
+          <InspectorPanel
+            graph={workspace.graph}
+            selectedPersonId={workspace.selectedPersonId}
+            selectedUnionId={workspace.selectedUnionId}
+            anchorPersonId={workspace.anchorPersonId}
+            isCreatingPerson={workspace.isCreatingPerson}
+            isDemoMode={workspace.isDemoMode}
+            isMutating={workspace.isMutating}
+            errorMessage={workspace.errorMessage}
+            onDismissError={workspace.dismissError}
+            onCancelCreatePerson={workspace.cancelCreatePerson}
+            onCollapse={workspace.collapseInspector}
+            onSetAnchorPerson={workspace.setAnchorPerson}
+            onSelectPerson={workspace.selectPerson}
+            onSelectUnion={workspace.selectUnion}
+            onCreatePerson={workspace.createPerson}
+            onUpdatePerson={workspace.updatePerson}
+            onUpdateUnion={workspace.updateUnion}
+            onAddSpouse={workspace.addSpouse}
+            onAddChild={workspace.addChild}
+            onAddParents={workspace.addParents}
+            onAddSibling={workspace.addSibling}
+            onOpenMergeModal={workspace.openMergeModal}
+            onRequestDeletePerson={(personId) =>
+              void workspace.requestDeletePerson(personId)
+            }
+            onRequestDeleteUnion={(unionId) =>
+              void workspace.requestDeleteUnion(unionId)
+            }
+            onExitDemoMode={workspace.exitDemoMode}
+          />
+        ) : null}
       </main>
 
       <MergeDuplicateModal
