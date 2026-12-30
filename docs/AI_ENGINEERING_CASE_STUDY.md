@@ -65,10 +65,10 @@ flowchart TD
 | Capability | Owner | Design Rationale | Implementation |
 |---|---|---|---|
 | **Unstructured claim extraction** | Local LLM (Ollama) | Translates messy English and Tanglish prose into flat `Stage1Extraction` claims with `extra="forbid"` | [`adapter.py`](../backend/src/familytree/llm/adapter.py), [`ollama_adapter.py`](../backend/src/familytree/llm/ollama_adapter.py) |
-| **Post-extraction normalization** | Deterministic Code | Possessive-chain desugaring, remarriage-safe deduplication, and 158-key unambiguous term gender inference at 0 extra tokens | [`schemas.py`](../backend/src/familytree/ingestion/schemas.py) |
+| **Post-extraction normalization** | Deterministic Code | Possessive-chain desugaring, remarriage-safe deduplication, and unambiguous term gender inference (`200`-key lexicon, `199` gender-unambiguous) at 0 extra tokens | [`schemas.py`](../backend/src/familytree/ingestion/schemas.py) |
 | **Disambiguation & fuzzy matching** | Deterministic Code | Maps verbatim kinship terms to candidate paths, guards patronymic initial conflicts (`R. Senthil` vs. `M. Senthil`), reuses placeholders, quarantines invalid claims | [`compiler.py`](../backend/src/familytree/ingestion/compiler.py), [`fuzzy_match.py`](../backend/src/familytree/ingestion/fuzzy_match.py) |
 | **Graph invariants & persistence** | Deterministic Code | Acyclic DAG checks, bidirectional links, atomic `mergePeople`, snapshot storage with 1-click Undo (up to 100 snapshots), stale-snapshot guard (`409`) | [`graph_engine.py`](../backend/src/familytree/graph_engine.py), [`storage.py`](../backend/src/familytree/storage.py) |
-| **Multi-path Tamil kinship** | Deterministic Code | Bounded simple-path BFS (`max_hops = 8`, `max_affinal_hops = 1`), detour collapsing, precedence ranking (`primary` + `also ...`), bilingual `en-generic` / `ta-IN` pack | [`path_solver.py`](../backend/src/familytree/kinship/path_solver.py), [`tamil_pack.py`](../backend/src/familytree/kinship/tamil_pack.py) |
+| **Multi-path Tamil kinship** | Deterministic Code | Bounded simple-path BFS (`max_hops = 8`, `max_affinal_hops = 2` strictly within `3` hops, `≤ 1` affinal for `4..8` hops), Rule 7 `spouse → spouse` detour suppression, 4-tier precedence ranking (`primary` + `also ...`), bilingual `en-generic` / `ta-IN` pack incl. `Sagalai`/`Orappadi`, `Kollu` 3-gen labels, and 4-hop parallel classificatory aunts/uncles | [`path_solver.py`](../backend/src/familytree/kinship/path_solver.py), [`tamil_pack.py`](../backend/src/familytree/kinship/tamil_pack.py) |
 | **Pedigree layout** | Deterministic Code | Custom `d3-dag` Sugiyama layering, birth-order-preserving decrossing, same-row couple-unit grouping, and deterministic male-left/female-right order; LLMs never compute `(x, y)` coordinates | [`pedigreeLayout.ts`](../frontend/src/layout/pedigreeLayout.ts) |
 
 ---
@@ -201,7 +201,7 @@ Scope tracked in [`docs/PRD.md`](PRD.md) (`v0.8`), [`docs/PLAYWRIGHT_UAT_RUNBOOK
   - Grounded lexicon `patternKey` pre-scan, 1-hop anchor context, Tamil ordinal birth-order hints, inline citations, conditional sentence-splitting fallback, and guardrails (`#67`).
   - Selective accept/reject per AI proposal with dependency auto-uncheck and `sourceQuote` display (`#68`).
   - Local JSONL OpenTelemetry `gen_ai` tracing and mocked Playwright CI suite (`#69`).
-  - Extended Tamil kinship: 2-hop in-laws (*Sagalai*/*Orappadi*), *Kollu* 3-gen labels, and 4-hop classificatory aunts/uncles (`#65`).
+  - *(Shipped — Slice 3)* Extended Tamil kinship: 2-hop in-laws (*Sagalai*/*Orappadi*, `≤ 3` hops, Rule 7 `spouse → spouse` suppression), *Kollu* 3-gen labels, and 4-hop parallel classificatory aunts/uncles (`#65`).
   - Layout couple-unit grouping, deterministic male-left/female-right order with Gen-3 mutation-repro test, collapsible inspector (`#64`), and background Ollama warm-up (`#63`).
   - Resolve frontend Dependabot alerts (`#51`) and canvas/inspector UX polish (`#57`–`#59`).
 - **`v3.0.0` (Next Project — Milestone `#7`, Epic `#70`):** Stage A Tamil Kinship Knowledge RAG + typed `GraphQuery` Q&A (`#76`), bounded read-only clarification helper (`#77`), Stages B–C Family Memories & Hybrid Graph + RAG Q&A (`#78`), and 3-note live Playwright check, ADR & 4 sanitized case-study artifacts (`#79`).
