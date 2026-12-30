@@ -383,3 +383,44 @@ def test_demo_kinship_contains_no_secrets_or_banned_terms() -> None:
     joined_lower = "\n".join(all_strings).lower()
     for banned in BANNED_TERMS:
         assert banned not in joined_lower, f"kinship.json: found banned term '{banned}'"
+
+
+def test_demo_kinship_slice3_extended_tamil_labels_and_suppressions() -> None:
+    assert KINSHIP_PATH.stat().st_size < 500_000
+    data = json.loads(KINSHIP_PATH.read_text(encoding="utf-8"))
+    labels = data["labels"]
+    ta = data["presets"]["tamil"]["ta-IN"]
+
+    nilan = "587b1d81-e31b-40f5-9b17-6df6f4d16628"  # K. Nilan
+    sundaram = "48772dec-beaa-47c3-8f21-c61adef638bc"  # K. Sundaram
+    ilakkiya = "4dd02eb8-8f5a-47a4-96a6-7dcaaaf2ea9e"  # R. Ilakkiya
+    aravind = "2fd58f14-1757-435a-a7c2-1eb2db615517"  # R. Aravind
+    ponni = "759fec09-a237-4ef1-b5e9-56b9e26256af"  # R. Ponni
+    meenakshi = "d9ed4d1c-4e13-43a9-b013-c7b8c8410fd3"  # V. Meenakshi
+    kavitha = "8aa14e95-c343-4dd3-a072-2002a98f59c2"  # S. Kavitha
+    tamilarasi = "9358dbb9-8d74-4434-98af-df85047f8bc0"  # R. Tamilarasi
+    velmurugan = "a3dcb852-bc29-452c-8862-c4b0c3e3d790"  # P. Velmurugan
+
+    # 3-gen direct Kollu labels
+    assert labels[ta[nilan][sundaram][0]][0] == "Kollu Thatha / கொள்ளுத் தாத்தா"
+    assert labels[ta[sundaram][nilan][0]][0] == "Kollu Peran / கொள்ளுப் பேரன்"
+
+    # Symmetric Orappadi appears in secondary paths (Tier 3 1-affinal beats Tier 4 2-affinal)
+    assert any(labels[idx][0] == "Orappadi / ஓரப்படி" for idx in ta[ponni][meenakshi])
+    assert any(labels[idx][0] == "Orappadi / ஓரப்படி" for idx in ta[meenakshi][ponni])
+
+    # 4-hop parallel classificatory labels & reverse labels
+    assert labels[ta[nilan][ilakkiya][0]][0] == "Athai / அத்தை"
+    assert labels[ta[nilan][aravind][0]][0] == "Periyappa / பெரியப்பா"
+    assert labels[ta[ilakkiya][nilan][0]][0] == "Marumagan / மருமகன்"
+    assert labels[ta[aravind][nilan][0]][0] == "Cousin's Son"
+    assert labels[ta[aravind][nilan][0]][7] is True
+
+    # Rule 7 remarriage / co-spouse suppression (S. Kavitha <-> R. Tamilarasi)
+    assert tamilarasi not in ta[kavitha]
+    assert kavitha not in ta[tamilarasi]
+
+    # Non-mislabeled Wife's Younger Brother's Wife fallback (P. Velmurugan -> S. Kavitha)
+    vel_kav = labels[ta[velmurugan][kavitha][0]]
+    assert vel_kav[0] == "Wife's Younger Brother's Wife"
+    assert vel_kav[7] is True

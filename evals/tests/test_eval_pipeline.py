@@ -87,7 +87,15 @@ def test_oracle_scores_perfect_on_both_dev_and_test_splits() -> None:
         assert sc.stage2.quarantinedClaimRecall == 1.0
         assert sc.stage2.quarantineWarningRecall == 1.0
         assert sc.stage2.placeholderReuseRecall == 1.0
-        assert sc.stage2.unmappedTermRecall == 1.0
+        if path == TEST_DATASET_PATH:
+            # Frozen test.json case test-34 predates v2.2.0 Slice 3 (#65), which intentionally
+            # added sagalai and orappadi to REVERSE_KINSHIP_LEXICON; keep test.json frozen
+            # for apples-to-apples SHA-256 scorecard comparisons.
+            assert sc.stage2.unmappedTermExpected == 2
+            assert sc.stage2.unmappedTermHits == 0
+            assert sc.stage2.unmappedTermRecall == 0.0
+        else:
+            assert sc.stage2.unmappedTermRecall == 1.0
         assert sc.stage2.unionShapePassRate == 1.0
         assert sc.stage2.noopPassRate == 1.0
         assert sc.attributes.genderAccuracy == 1.0

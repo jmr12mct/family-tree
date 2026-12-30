@@ -77,10 +77,16 @@ _CANONICAL_MULTI_HOP_SHAPES: frozenset[tuple[EdgeType, ...]] = frozenset(
         ("sibling", "spouse"),
         ("down", "spouse"),
         ("spouse", "down"),
-        # 3-hop consanguineal (cross & parallel cousins)
+        # 3-hop consanguineal (cross & parallel cousins, 3-gen direct Kollu)
         ("up", "sibling", "down"),
-        # 3-hop affinal (parent's sibling's spouse)
+        ("up", "up", "up"),
+        ("down", "down", "down"),
+        # 3-hop affinal (parent's sibling's spouse, Sagalai / Orappadi)
         ("up", "sibling", "spouse"),
+        ("spouse", "sibling", "spouse"),
+        # 4-hop consanguineal (parent's parallel cousins & reverse)
+        ("up", "up", "sibling", "down"),
+        ("up", "sibling", "down", "down"),
     }
 )
 
@@ -96,8 +102,10 @@ def _path_sort_key(path: KinshipPath) -> tuple[int, int, int, HopSignature]:
         tier = 1
     elif path.affinalHopCount == 0:
         tier = 2
-    else:
+    elif path.affinalHopCount == 1:
         tier = 3
+    else:
+        tier = 4
     return (tier, path.hopCount, _hop_shape_rank(path.hops), canonical_hop_signature(path))
 
 
@@ -301,6 +309,9 @@ def _is_suppressed_detour(
     # non-shared parent is `up -> spouse`)
     if prev_hop.edgeType == "sibling" and edge.edgeType == "up":
         return True
+    # 7. No Remarriage / Co-Spouse spouse -> spouse Detour
+    if prev_hop.edgeType == "spouse" and edge.edgeType == "spouse":
+        return True
     return False
 
 
@@ -331,14 +342,20 @@ def _build_kinship_path(
     ego: Person,
     target: Person,
     hops: tuple[KinshipHop, ...],
+    people_by_id: dict[UUID, Person],
 ) -> KinshipPath:
     affinal_count = sum(1 for h in hops if h.edgeType == "spouse")
+    if len(hops) == 4 and tuple(h.edgeType for h in hops) == ("up", "up", "sibling", "down"):
+        parent_vs_target = resolve_ego_vs_target_seniority(people_by_id[hops[0].nodeId], target)
+    else:
+        parent_vs_target = "unknown"
     return KinshipPath(
         egoId=ego.id,
         targetId=target.id,
         egoGender=ego.gender,
         targetGender=target.gender,
         egoVsTargetSeniority=resolve_ego_vs_target_seniority(ego, target),
+        parentVsTargetSeniority=parent_vs_target,
         hops=list(hops),
         hopCount=len(hops),
         affinalHopCount=affinal_count,
@@ -352,7 +369,8 @@ def solve_kinship_paths(
     target_id: UUID,
     *,
     max_hops: int = 8,
-    max_affinal_hops: int = 1,
+    max_affinal_hops: int = 2,
+    max_two_affinal_hops: int = 3,
     max_paths: int = 8,
 ) -> list[KinshipPath]:
     people_by_id, parents_of, adjacency = _build_kinship_adjacency(graph)
@@ -371,6 +389,7 @@ def solve_kinship_paths(
         target_id, adjacency, max_hops=max_hops, allow_spouse=False
     )
 
+    tier4_cap = min(max_hops, max_two_affinal_hops)
     ego = people_by_id[ego_id]
     target = people_by_id[target_id]
     found_paths: list[KinshipPath] = []
@@ -393,22 +412,32 @@ def solve_kinship_paths(
             new_affinal = affinal_count + (1 if edge.edgeType == "spouse" else 0)
             if new_affinal > max_affinal_hops:
                 continue
+            if new_affinal >= 2 and depth + 1 > max_two_affinal_hops:
+                continue
 
             if prev_node_id is not None and _is_suppressed_detour(
                 prev_node_id, hops[-1], curr_id, edge, parents_of
             ):
                 continue
 
-            if new_affinal == max_affinal_hops:
+            if new_affinal >= 2:
                 rem_min = min_consang_dist_to_target.get(next_id, max_hops + 1)
+                if (depth + 1) + rem_min > tier4_cap:
+                    continue
+            elif new_affinal == max_affinal_hops or (
+                new_affinal == 1 and depth + 1 >= max_two_affinal_hops
+            ):
+                rem_min = min_consang_dist_to_target.get(next_id, max_hops + 1)
+                if (depth + 1) + rem_min > max_hops:
+                    continue
             else:
                 rem_min = min_dist_to_target.get(next_id, max_hops + 1)
-            if (depth + 1) + rem_min > max_hops:
-                continue
+                if (depth + 1) + rem_min > max_hops:
+                    continue
 
             new_hops = (*hops, edge)
             if next_id == target_id:
-                found_paths.append(_build_kinship_path(ego, target, new_hops))
+                found_paths.append(_build_kinship_path(ego, target, new_hops, people_by_id))
             else:
                 queue.append((next_id, curr_id, new_hops, new_affinal, visited | {next_id}))
 
@@ -421,7 +450,8 @@ def solve_primary_paths_from_ego(
     ego_id: UUID,
     *,
     max_hops: int = 8,
-    max_affinal_hops: int = 1,
+    max_affinal_hops: int = 2,
+    max_two_affinal_hops: int = 3,
 ) -> dict[UUID, KinshipPath]:
     people_by_id, parents_of, adjacency = _build_kinship_adjacency(graph)
     if ego_id not in people_by_id:
@@ -463,7 +493,7 @@ def solve_primary_paths_from_ego(
         target_id = edge.nodeId
         if target_id == ego_id:
             continue
-        candidate = _build_kinship_path(ego, people_by_id[target_id], (edge,))
+        candidate = _build_kinship_path(ego, people_by_id[target_id], (edge,), people_by_id)
         existing = results.get(target_id)
         if existing is None or _path_sort_key(candidate) < _path_sort_key(existing):
             results[target_id] = candidate
@@ -531,9 +561,11 @@ def solve_primary_paths_from_ego(
 
     for target_id, (_, _, _, best_hops) in p1_tier2_best.items():
         if target_id not in results:
-            results[target_id] = _build_kinship_path(ego, people_by_id[target_id], best_hops)
+            results[target_id] = _build_kinship_path(
+                ego, people_by_id[target_id], best_hops, people_by_id
+            )
 
-    # Phase 2: Tier 3 affinal paths (affinalHopCount <= max_affinal_hops)
+    # Phase 2: Tier 3 1-affinal paths (affinalHopCount == 1)
     if max_affinal_hops >= 1:
         p2_pareto: dict[tuple[UUID, int], list[tuple[int, int]]] = {}
         p2_frontier: list[tuple[UUID, tuple[KinshipHop, ...], int, int, int]] = [
@@ -553,7 +585,7 @@ def solve_primary_paths_from_ego(
                     if (blocked_mask >> idx) & 1:
                         continue
                     new_affinal = affinal_count + (1 if edge.edgeType == "spouse" else 0)
-                    if new_affinal > max_affinal_hops:
+                    if new_affinal > 1:
                         continue
                     next_id = edge.nodeId
                     next_bit = bit_of[next_id]
@@ -566,7 +598,7 @@ def solve_primary_paths_from_ego(
                     if (
                         next_id != ego_id
                         and next_id not in results
-                        and new_affinal >= 1
+                        and new_affinal == 1
                         and new_depth >= 2
                     ):
                         shape_rank = _hop_shape_rank(new_hops)
@@ -603,6 +635,88 @@ def solve_primary_paths_from_ego(
 
         for target_id, (_, _, _, best_hops) in p2_tier3_best.items():
             if target_id not in results:
-                results[target_id] = _build_kinship_path(ego, people_by_id[target_id], best_hops)
+                results[target_id] = _build_kinship_path(
+                    ego, people_by_id[target_id], best_hops, people_by_id
+                )
+
+    # Phase 3: Tier 4 bounded 2-affinal paths (affinalHopCount == 2, hops <= tier4_cap)
+    tier4_cap = min(max_hops, max_two_affinal_hops)
+    if max_affinal_hops >= 2 and tier4_cap >= 2:
+        p3_pareto: dict[tuple[UUID, int, tuple[EdgeType, ...]], list[tuple[int, int]]] = {}
+        p3_frontier: list[tuple[UUID, tuple[KinshipHop, ...], int, int, int]] = [
+            (ego_id, (), 0, ego_bit, 0)
+        ]
+        p3_tier4_best: dict[UUID, tuple[int, int, HopSignature, tuple[KinshipHop, ...]]] = {}
+
+        for depth in range(tier4_cap):
+            new_depth = depth + 1
+            expand_next = new_depth < tier4_cap
+            candidates_p3: list[
+                tuple[HopSignature, UUID, tuple[KinshipHop, ...], int, int, int]
+            ] = []
+
+            for curr_id, hops, affinal_count, visited_mask, blocked_mask in p3_frontier:
+                for idx, edge in enumerate(adjacency[curr_id]):
+                    if (blocked_mask >> idx) & 1:
+                        continue
+                    new_affinal = affinal_count + (1 if edge.edgeType == "spouse" else 0)
+                    if new_affinal > 2:
+                        continue
+                    next_id = edge.nodeId
+                    next_bit = bit_of[next_id]
+                    if visited_mask & next_bit:
+                        continue
+
+                    new_hops = (*hops, edge)
+                    sig = _hops_signature(new_hops)
+
+                    if (
+                        next_id != ego_id
+                        and next_id not in results
+                        and new_affinal == 2
+                        and new_depth >= 2
+                    ):
+                        shape_rank = _hop_shape_rank(new_hops)
+                        prev_best = p3_tier4_best.get(next_id)
+                        if prev_best is None or (new_depth, shape_rank, sig) < (
+                            prev_best[0],
+                            prev_best[1],
+                            prev_best[2],
+                        ):
+                            p3_tier4_best[next_id] = (new_depth, shape_rank, sig, new_hops)
+
+                    if expand_next:
+                        new_visited = visited_mask | next_bit
+                        new_blocked = get_blocked_mask(curr_id, edge.edgeType, next_id)
+                        candidates_p3.append(
+                            (sig, next_id, new_hops, new_affinal, new_visited, new_blocked)
+                        )
+
+            if not expand_next or not candidates_p3:
+                break
+
+            candidates_p3.sort(key=lambda item: item[0])
+            p3_frontier = []
+            for _, next_id, new_hops, new_affinal, new_visited, new_blocked in candidates_p3:
+                edge_shape: tuple[EdgeType, ...] = tuple(h.edgeType for h in new_hops)
+                state_key_p3: tuple[UUID, int, tuple[EdgeType, ...]] = (
+                    next_id,
+                    new_affinal,
+                    edge_shape,
+                )
+                existing_states = p3_pareto.setdefault(state_key_p3, [])
+                if any(
+                    (v_prev & new_visited) == v_prev and (b_prev & new_blocked) == b_prev
+                    for v_prev, b_prev in existing_states
+                ):
+                    continue
+                existing_states.append((new_visited, new_blocked))
+                p3_frontier.append((next_id, new_hops, new_affinal, new_visited, new_blocked))
+
+        for target_id, (_, _, _, best_hops) in p3_tier4_best.items():
+            if target_id not in results:
+                results[target_id] = _build_kinship_path(
+                    ego, people_by_id[target_id], best_hops, people_by_id
+                )
 
     return results
