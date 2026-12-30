@@ -236,9 +236,9 @@ describe("TreeCanvas", () => {
     expect(viewportGroup.getAttribute("transform")).not.toBe(initialTransform);
     expect(viewportGroup.getAttribute("transform")).toContain("translate(20, 15)");
 
-    // Clean click (0px movement) clears selection
-    fireEvent.pointerDown(svg, { pointerId: 2, button: 0, clientX: 50, clientY: 50 });
-    fireEvent.pointerUp(svg, { pointerId: 2, clientX: 50, clientY: 50 });
+    // Clean click (0px movement) clears selection (jsdom 31 enforces W3C primary mouse pointerId = 1)
+    fireEvent.pointerDown(svg, { pointerId: 1, button: 0, clientX: 50, clientY: 50 });
+    fireEvent.pointerUp(svg, { pointerId: 1, clientX: 50, clientY: 50 });
     expect(onClearSelection).toHaveBeenCalledTimes(1);
   });
 
