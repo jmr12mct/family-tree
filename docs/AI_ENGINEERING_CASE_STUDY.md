@@ -171,6 +171,8 @@ This project was built using disciplined **Spec-Driven Development** and automat
   - [`sdlc-change-control`](../.agents/skills/sdlc-change-control/SKILL.md) — GitHub Issue gate, branch protection, doc-sync, and pre-PR checks.
   - [`tamil-genealogy-review`](../.agents/skills/tamil-genealogy-review/SKILL.md) — cultural/kinship review gate before editing kinship, prompts, or evals.
   - [`deterministic-evals-workflow`](../.agents/skills/deterministic-evals-workflow/SKILL.md) — dataset split hygiene, replay gates, and scorecard rules.
+  - [`slice-swarm-workflow`](../.agents/skills/slice-swarm-workflow/SKILL.md) — standard **Plan + Grill → 5-role Swarm** delivery workflow with shared-contract commits.
+  - [`verify-and-prove`](../.agents/skills/verify-and-prove/SKILL.md) — read-only spec verification (`file:line` matrix) plus live temp-DB runtime proof, repeatability checks, and headless Chrome screenshots.
 - **Zero-Drift Codegen & Cross-OS CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)):** Runs on both `ubuntu-latest` and `windows-latest` with Node 24 actions (`@v7`), enforcing hygiene checks, Ruff, Pyright, Pytest, offline replay gate (`--fail-on-gates`), `git diff --exit-code` drift checks on `backend/openapi.json` ↔ `frontend/src/api/schema.d.ts` and `frontend/src/demo/kinship.json`, TypeScript strict checks, ESLint, Vitest, and Vite build—backed by GitHub `Protect main`, Secret scanning, Push protection, CodeQL, and Dependabot.
 
 ---

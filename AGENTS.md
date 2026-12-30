@@ -40,6 +40,7 @@ Local-first Tamil/Dravidian family tree app & MIT AI-engineering case study (`ba
 - GitHub Flow: branch from `main` (`feat/` `fix/` `docs/` `chore/`), squash PR; never commit to `main`.
 - Pre-flight: require a GitHub Issue on the Project before editing; else stop and create/link.
 - Features, behavior, schema/API, layout, kinship, AI, or eval changes use OpenSpec `propose → apply → verify → archive` (`.agents/skills/sdlc-change-control/`).
+- Standard slice delivery uses **Plan + Grill → 5-role Swarm** (`implementer(s)`, `spec-verifier`, `prover`, `tamil-reviewer`) per `.agents/skills/slice-swarm-workflow/` and `.agents/skills/verify-and-prove/` (never accept unit tests alone as proof).
 - Sync affected `openspec/specs/`, `openspec/config.yaml`, `README.md`, and `docs/AI_ENGINEERING_CASE_STUDY.md` in same PR. Edit `AGENTS.md` only for lasting rules/commands; no history here.
 
 ## Context Hygiene
