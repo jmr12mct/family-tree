@@ -1545,4 +1545,65 @@ describe("useWorkspace", () => {
       vi.useRealTimers();
     }
   });
+
+  it("manages collapsible inspector state, auto-expands on selection/create/focus, and clears selectedUnionId when updateUnion prunes a solo union", async () => {
+    const soloUnionId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const childId = "99999999-9999-4999-8999-999999999999";
+    const graphWithSolo: FamilyGraph = {
+      schemaVersion: 1,
+      people: [ALICE, BOB, makePerson(childId, "Child")],
+      unions: [
+        makeUnion(UNION_AB_ID, [ALICE_ID, BOB_ID], []),
+        makeUnion(soloUnionId, [ALICE_ID], [childId]),
+      ],
+    };
+    const prunedGraph: FamilyGraph = {
+      schemaVersion: 1,
+      people: [ALICE, BOB, makePerson(childId, "Child")],
+      unions: [makeUnion(UNION_AB_ID, [ALICE_ID, BOB_ID], [])],
+    };
+    const mockClient = createMockApiClient(graphWithSolo);
+    vi.mocked(mockClient.updateUnion).mockResolvedValueOnce(
+      makeMutationResponse(prunedGraph, { prunedUnionIds: [soloUnionId] }, 2, true),
+    );
+
+    const { result } = renderHook(() => useWorkspace(mockClient));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.isInspectorCollapsed).toBe(false);
+
+    act(() => result.current.collapseInspector());
+    expect(result.current.isInspectorCollapsed).toBe(true);
+
+    act(() => result.current.toggleInspector());
+    expect(result.current.isInspectorCollapsed).toBe(false);
+
+    act(() => result.current.collapseInspector());
+    act(() => result.current.selectPerson(ALICE_ID));
+    expect(result.current.isInspectorCollapsed).toBe(false);
+
+    act(() => result.current.collapseInspector());
+    act(() => result.current.selectUnion(soloUnionId));
+    expect(result.current.isInspectorCollapsed).toBe(false);
+
+    act(() => result.current.collapseInspector());
+    act(() => result.current.startCreatePerson());
+    expect(result.current.isInspectorCollapsed).toBe(false);
+
+    act(() => result.current.collapseInspector());
+    act(() => result.current.focusEntity(PRUNED_UNION_ID));
+    // Non-existent entity should NOT auto-expand
+    expect(result.current.isInspectorCollapsed).toBe(true);
+
+    act(() => result.current.focusEntity(BOB_ID));
+    expect(result.current.isInspectorCollapsed).toBe(false);
+
+    // Pruning a solo union via updateUnion clears stale selectedUnionId
+    act(() => result.current.selectUnion(soloUnionId));
+    expect(result.current.selectedUnionId).toBe(soloUnionId);
+    await act(async () => {
+      await result.current.updateUnion(soloUnionId, { childIds: [] });
+    });
+    expect(result.current.selectedUnionId).toBeNull();
+  });
 });

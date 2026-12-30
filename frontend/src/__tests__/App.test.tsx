@@ -689,12 +689,14 @@ describe("App black-box integration", () => {
       screen.getByRole("button", { name: "Relationship Finder" }),
     );
     const rfDialog = screen.getByRole("dialog", { name: "Relationship Finder" });
-    expect(within(rfDialog).getByLabelText("Person A (Ego)")).toHaveValue(
-      ALICE_ID,
+    expect(within(rfDialog).getByTestId("rf-ego-selected")).toHaveTextContent(
+      "Alice",
     );
-    fireEvent.change(within(rfDialog).getByLabelText("Person B (Target)"), {
-      target: { value: BOB_ID },
-    });
+    fireEvent.click(
+      within(
+        within(rfDialog).getByRole("listbox", { name: "Person B (Target)" }),
+      ).getByRole("option", { name: /Bob/i }),
+    );
     await waitFor(() => {
       expect(
         within(rfDialog).getByTestId("relationship-finder-results"),
@@ -806,12 +808,16 @@ describe("App black-box integration", () => {
     const demoRfDialog = screen.getByRole("dialog", {
       name: "Relationship Finder",
     });
-    fireEvent.change(within(demoRfDialog).getByLabelText("Person A (Ego)"), {
-      target: { value: DEMO_MEENAKSHI_ID },
-    });
-    fireEvent.change(within(demoRfDialog).getByLabelText("Person B (Target)"), {
-      target: { value: DEMO_MURUGAN_ID },
-    });
+    fireEvent.click(
+      within(
+        within(demoRfDialog).getByRole("listbox", { name: "Person A (Ego)" }),
+      ).getByRole("option", { name: /V\. Meenakshi/i }),
+    );
+    fireEvent.click(
+      within(
+        within(demoRfDialog).getByRole("listbox", { name: "Person B (Target)" }),
+      ).getByRole("option", { name: /K\. Murugan/i }),
+    );
     await waitFor(() => {
       const results = within(demoRfDialog).getByTestId(
         "relationship-finder-results",
@@ -1114,5 +1120,48 @@ describe("App black-box integration", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("collapses Inspector to free full canvas width and auto-expands on card selection or Search (#64)", async () => {
+    const mockClient = createMockApiClient(BASE_GRAPH);
+    render(<App client={mockClient} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId(`person-card-${ALICE_ID}`)).toBeInTheDocument();
+    });
+
+    // Inspector starts expanded
+    expect(screen.getByTestId("inspector-collapse-btn")).toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-expand-btn")).not.toBeInTheDocument();
+
+    // Collapse Inspector
+    fireEvent.click(screen.getByTestId("inspector-collapse-btn"));
+    expect(screen.queryByLabelText("Inspector Panel")).not.toBeInTheDocument();
+    expect(screen.getByTestId("inspector-expand-btn")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+
+    // Click card -> auto-expands
+    fireEvent.click(screen.getByTestId(`person-card-${ALICE_ID}`));
+    expect(screen.getByLabelText("Inspector Panel")).toBeInTheDocument();
+    expect(screen.getByLabelText("Display Name")).toHaveValue("Alice");
+
+    // Collapse again and click Show Inspector
+    fireEvent.click(screen.getByTestId("inspector-collapse-btn"));
+    expect(screen.queryByLabelText("Inspector Panel")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("inspector-expand-btn"));
+    expect(screen.getByLabelText("Inspector Panel")).toBeInTheDocument();
+
+    // Collapse again and jump via Search -> auto-expands
+    fireEvent.click(screen.getByTestId("inspector-collapse-btn"));
+    const searchInput = screen.getByRole("combobox", {
+      name: /Search relatives by name or alias/i,
+    });
+    fireEvent.change(searchInput, { target: { value: "Bob" } });
+    const option = await screen.findByRole("option", { name: /Bob/i });
+    fireEvent.mouseDown(option);
+    expect(screen.getByLabelText("Inspector Panel")).toBeInTheDocument();
+    expect(screen.getByLabelText("Display Name")).toHaveValue("Bob");
   });
 });

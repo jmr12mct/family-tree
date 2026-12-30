@@ -357,6 +357,7 @@ class UnionUpdate(BaseModel):
 
     partnerIds: list[UUID] | None = None
     childIds: list[UUID] | None = None
+    moveExistingChildren: bool | None = None
     birthOrderKnown: bool | None = None
     unionType: UnionType | None = None
     unionStatus: UnionStatus | None = None

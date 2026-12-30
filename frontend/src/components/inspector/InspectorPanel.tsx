@@ -20,6 +20,11 @@ import {
   normalizePartialDateDraft,
   validatePartialDateDraft,
 } from "./dateValidation";
+import {
+  comparePeopleForPicker,
+  formatPersonDisambiguator,
+  matchesPersonQuery,
+} from "../../utils/personDisplay";
 
 export interface InspectorPanelProps {
   graph: FamilyGraph;
@@ -32,6 +37,7 @@ export interface InspectorPanelProps {
   errorMessage: string | null;
   onDismissError: () => void;
   onCancelCreatePerson?: () => void;
+  onCollapse?: () => void;
   onSetAnchorPerson?: (personId: string | null) => void;
   onSelectPerson: (personId: string) => void;
   onSelectUnion: (unionId: string) => void;
@@ -85,6 +91,8 @@ function formatUnionSummary(
 
 interface UnionEditorProps {
   union: Union;
+  allPeople: Person[];
+  unions: Union[];
   peopleById: Map<string, Person>;
   isDemoMode: boolean;
   isMutating: boolean;
@@ -93,8 +101,23 @@ interface UnionEditorProps {
   onRequestDeleteUnion: (unionId: string) => void;
 }
 
+function formatParentNames(
+  parentUnion: Union,
+  peopleById: Map<string, Person>,
+): string {
+  const names = parentUnion.partnerIds.map(
+    (pid) => peopleById.get(pid)?.displayName ?? "Unknown parent",
+  );
+  if (names.length === 1) {
+    return names[0];
+  }
+  return names.join(" & ");
+}
+
 function UnionEditor({
   union,
+  allPeople,
+  unions,
   peopleById,
   isDemoMode,
   isMutating,
@@ -120,6 +143,11 @@ function UnionEditor({
     ...(union.childIds ?? []),
   ]);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [linkQuery, setLinkQuery] = useState<string>("");
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(
+    null,
+  );
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   useEffect(() => {
     setUnionType(union.unionType);
@@ -130,9 +158,48 @@ function UnionEditor({
     setBirthOrderKnown(union.birthOrderKnown);
     setChildIds([...(union.childIds ?? [])]);
     setValidationError(null);
+    setLinkQuery("");
+    setSelectedCandidateId(null);
+    setLinkError(null);
   }, [union]);
 
   const controlsDisabled = isDemoMode || isMutating;
+
+  const parentUnionByChildId = useMemo(() => {
+    const map = new Map<string, Union>();
+    for (const u of unions) {
+      if (u.id === union.id) continue;
+      for (const cid of u.childIds ?? []) {
+        if (!map.has(cid)) {
+          map.set(cid, u);
+        }
+      }
+    }
+    return map;
+  }, [unions, union.id]);
+
+  const linkCandidates = useMemo(() => {
+    const excluded = new Set<string>([
+      ...union.partnerIds,
+      ...childIds,
+      ...(union.childIds ?? []),
+    ]);
+    return [...allPeople]
+      .filter((p) => !excluded.has(p.id) && matchesPersonQuery(p, linkQuery))
+      .sort(comparePeopleForPicker);
+  }, [allPeople, union.partnerIds, union.childIds, childIds, linkQuery]);
+
+  const selectedCandidate = useMemo(
+    () =>
+      selectedCandidateId
+        ? peopleById.get(selectedCandidateId) ?? null
+        : null,
+    [peopleById, selectedCandidateId],
+  );
+
+  const selectedCandidateParentUnion = selectedCandidate
+    ? parentUnionByChildId.get(selectedCandidate.id) ?? null
+    : null;
 
   const moveChild = (index: number, delta: -1 | 1) => {
     const nextIndex = index + delta;
@@ -146,6 +213,30 @@ function UnionEditor({
       next[nextIndex] = moved;
       return next;
     });
+  };
+
+  const removeChild = (index: number) => {
+    setChildIds((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleLinkChild = async (moveExisting: boolean) => {
+    if (!selectedCandidate) {
+      return;
+    }
+    setLinkError(null);
+    const nextChildIds = [...(union.childIds ?? []), selectedCandidate.id];
+    const payload: UnionUpdate = moveExisting
+      ? { childIds: nextChildIds, moveExistingChildren: true }
+      : { childIds: nextChildIds };
+    try {
+      await onUpdateUnion(union.id, payload);
+      setLinkQuery("");
+      setSelectedCandidateId(null);
+    } catch (err) {
+      setLinkError(
+        err instanceof Error ? err.message : "Could not link existing child.",
+      );
+    }
   };
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -311,12 +402,180 @@ function UnionEditor({
                     >
                       Move Down
                     </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${childName}`}
+                      disabled={controlsDisabled}
+                      onClick={() => removeChild(index)}
+                    >
+                      Remove
+                    </button>
                   </div>
                 </li>
               );
             })}
           </ol>
         )}
+        {union.partnerIds.length === 1 && childIds.length === 0 ? (
+          <p className="ft-inline-notice" role="status">
+            Saving with 0 children will automatically remove this single-parent
+            union.
+          </p>
+        ) : null}
+
+        {!isDemoMode ? (
+          <div className="ft-link-child-section">
+            <div className="ft-field">
+              <label htmlFor={`union-${union.id}-link-child-search`}>
+                Link Existing Child
+              </label>
+              <input
+                id={`union-${union.id}-link-child-search`}
+                type="text"
+                aria-label="Search existing child to link"
+                placeholder="Filter people by name, alias, or place..."
+                value={linkQuery}
+                disabled={isMutating}
+                onChange={(event) => {
+                  setLinkQuery(event.target.value);
+                  setLinkError(null);
+                }}
+              />
+            </div>
+
+            {linkCandidates.length === 0 ? (
+              <p className="ft-helper-text">No matching people to link.</p>
+            ) : (
+              <ul
+                className="ft-link-child-list"
+                aria-label="Existing child candidates"
+              >
+                {linkCandidates.map((candidate) => {
+                  const disambiguator = formatPersonDisambiguator(candidate);
+                  const existingParentUnion = parentUnionByChildId.get(
+                    candidate.id,
+                  );
+                  const isPicked = selectedCandidateId === candidate.id;
+                  const parentTag = existingParentUnion
+                    ? existingParentUnion.partnerIds.length === 1
+                      ? `Solo parent: ${formatParentNames(existingParentUnion, peopleById)}`
+                      : `Current parents: ${formatParentNames(existingParentUnion, peopleById)}`
+                    : null;
+
+                  return (
+                    <li key={candidate.id}>
+                      <button
+                        type="button"
+                        className={`ft-link-child-option${isPicked ? " is-selected" : ""}`}
+                        disabled={isMutating}
+                        onClick={() => {
+                          setSelectedCandidateId(candidate.id);
+                          setLinkError(null);
+                        }}
+                      >
+                        <span>
+                          <strong>{candidate.displayName}</strong>
+                          {candidate.isPlaceholder ? (
+                            <span className="ft-candidate-meta">
+                              {" "}
+                              (Placeholder)
+                            </span>
+                          ) : null}
+                        </span>
+                        {disambiguator ? (
+                          <span className="ft-candidate-meta">
+                            {disambiguator}
+                          </span>
+                        ) : null}
+                        {parentTag ? (
+                          <span className="ft-badge ft-badge-warning">
+                            {parentTag}
+                          </span>
+                        ) : null}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {selectedCandidate ? (
+              selectedCandidateParentUnion ? (
+                <div
+                  className="ft-link-child-confirm ft-link-child-confirm-warn"
+                  role="region"
+                  aria-label="Move child confirmation"
+                >
+                  <p>
+                    {selectedCandidate.displayName} is currently a child of{" "}
+                    {formatParentNames(
+                      selectedCandidateParentUnion,
+                      peopleById,
+                    )}
+                    . Moving them here will detach them from that union
+                    {selectedCandidateParentUnion.partnerIds.length === 1 &&
+                    (selectedCandidateParentUnion.childIds ?? []).length === 1
+                      ? " and remove that solo union because it has no other children."
+                      : "."}
+                  </p>
+                  <div className="ft-link-child-actions">
+                    <button
+                      type="button"
+                      className="ft-primary-btn"
+                      disabled={isMutating}
+                      onClick={() => void handleLinkChild(true)}
+                    >
+                      Move Child Here
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isMutating}
+                      onClick={() => {
+                        setSelectedCandidateId(null);
+                        setLinkError(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="ft-link-child-confirm">
+                  <p>
+                    Link <strong>{selectedCandidate.displayName}</strong> to
+                    this union?
+                  </p>
+                  <div className="ft-link-child-actions">
+                    <button
+                      type="button"
+                      className="ft-primary-btn"
+                      disabled={isMutating}
+                      onClick={() => void handleLinkChild(false)}
+                    >
+                      Link Child
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isMutating}
+                      onClick={() => {
+                        setSelectedCandidateId(null);
+                        setLinkError(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )
+            ) : null}
+
+            {linkError ? (
+              <p className="ft-inline-error" role="alert">
+                {linkError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="ft-field">
@@ -365,6 +624,7 @@ export function InspectorPanel({
   errorMessage,
   onDismissError,
   onCancelCreatePerson,
+  onCollapse,
   onSetAnchorPerson,
   onSelectPerson,
   onSelectUnion,
@@ -730,6 +990,21 @@ export function InspectorPanel({
 
   return (
     <aside className="ft-inspector-panel" aria-label="Inspector Panel">
+      <div className="ft-inspector-header">
+        <span className="ft-inspector-title">Inspector</span>
+        {onCollapse ? (
+          <button
+            type="button"
+            className="ft-inspector-collapse-btn"
+            aria-label="Hide Inspector"
+            aria-expanded="true"
+            data-testid="inspector-collapse-btn"
+            onClick={onCollapse}
+          >
+            Hide Inspector
+          </button>
+        ) : null}
+      </div>
       {isDemoMode ? (
         <div className="ft-demo-readonly-notice" role="status">
           <span>Demo Mode is read-only. Changes are disabled.</span>
@@ -768,6 +1043,8 @@ export function InspectorPanel({
           <h2>Union Inspector</h2>
           <UnionEditor
             union={selectedUnion}
+            allPeople={people}
+            unions={unions}
             peopleById={peopleById}
             isDemoMode={isDemoMode}
             isMutating={isMutating}
@@ -1091,6 +1368,8 @@ export function InspectorPanel({
                   </div>
                   <UnionEditor
                     union={activeSwitcherUnion}
+                    allPeople={people}
+                    unions={unions}
                     peopleById={peopleById}
                     isDemoMode={isDemoMode}
                     isMutating={isMutating}

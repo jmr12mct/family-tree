@@ -66,6 +66,7 @@ export interface WorkspaceState {
   selectedPersonId: string | null;
   selectedUnionId: string | null;
   isCreatingPerson: boolean;
+  isInspectorCollapsed: boolean;
   focusRequest: FocusRequest | null;
   mergeSourcePerson: Person | null;
   isMergeModalOpen: boolean;
@@ -92,6 +93,9 @@ export interface WorkspaceActions {
   clearSelection: () => void;
   startCreatePerson: () => void;
   cancelCreatePerson: () => void;
+  collapseInspector: () => void;
+  expandInspector: () => void;
+  toggleInspector: () => void;
   focusEntity: (entityId: string) => void;
   createPerson: (payload: PersonCreate) => Promise<void>;
   updatePerson: (personId: string, payload: PersonUpdate) => Promise<void>;
@@ -156,6 +160,8 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [selectedUnionId, setSelectedUnionId] = useState<string | null>(null);
   const [isCreatingPerson, setIsCreatingPerson] = useState<boolean>(false);
+  const [isInspectorCollapsed, setIsInspectorCollapsed] =
+    useState<boolean>(false);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const focusNonceRef = useRef<number>(0);
 
@@ -491,18 +497,32 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     setSelectedPersonId(personId);
     setSelectedUnionId(null);
     setIsCreatingPerson(false);
+    setIsInspectorCollapsed(false);
   }, []);
 
   const selectUnion = useCallback((unionId: string) => {
     setSelectedUnionId(unionId);
     setSelectedPersonId(null);
     setIsCreatingPerson(false);
+    setIsInspectorCollapsed(false);
   }, []);
 
   const clearSelection = useCallback(() => {
     setSelectedPersonId(null);
     setSelectedUnionId(null);
     setIsCreatingPerson(false);
+  }, []);
+
+  const collapseInspector = useCallback(() => {
+    setIsInspectorCollapsed(true);
+  }, []);
+
+  const expandInspector = useCallback(() => {
+    setIsInspectorCollapsed(false);
+  }, []);
+
+  const toggleInspector = useCallback(() => {
+    setIsInspectorCollapsed((prev) => !prev);
   }, []);
 
   const startCreatePerson = useCallback(() => {
@@ -514,6 +534,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     setIsCreatingPerson(true);
     setSelectedPersonId(null);
     setSelectedUnionId(null);
+    setIsInspectorCollapsed(false);
   }, []);
 
   const cancelCreatePerson = useCallback(() => {
@@ -527,6 +548,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         setSelectedPersonId(person.id);
         setSelectedUnionId(null);
         setIsCreatingPerson(false);
+        setIsInspectorCollapsed(false);
         setNoticeMessage(null);
         focusNonceRef.current += 1;
         setFocusRequest({ entityId: person.id, nonce: focusNonceRef.current });
@@ -538,6 +560,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         setSelectedUnionId(union.id);
         setSelectedPersonId(null);
         setIsCreatingPerson(false);
+        setIsInspectorCollapsed(false);
         setNoticeMessage(null);
         focusNonceRef.current += 1;
         setFocusRequest({ entityId: union.id, nonce: focusNonceRef.current });
@@ -637,6 +660,12 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
       try {
         const response = await client.updateUnion(unionId, payload);
         applyPersonalResponse(response);
+        if (
+          modeEpochRef.current === requestEpoch &&
+          modeRef.current === "personal"
+        ) {
+          reconcileSelectionWithGraph(response.graph);
+        }
       } catch (error) {
         if (
           modeEpochRef.current === requestEpoch &&
@@ -651,7 +680,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
         setIsMutating(false);
       }
     },
-    [client, applyPersonalResponse],
+    [client, applyPersonalResponse, reconcileSelectionWithGraph],
   );
 
   const addSpouse = useCallback(
@@ -1598,6 +1627,7 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     selectedPersonId,
     selectedUnionId,
     isCreatingPerson,
+    isInspectorCollapsed,
     focusRequest,
     mergeSourcePerson,
     isMergeModalOpen,
@@ -1621,6 +1651,9 @@ export function useWorkspace(client: ApiClient = apiClient): UseWorkspaceReturn 
     clearSelection,
     startCreatePerson,
     cancelCreatePerson,
+    collapseInspector,
+    expandInspector,
+    toggleInspector,
     focusEntity,
     createPerson,
     updatePerson,

@@ -2637,6 +2637,17 @@
               }
             ]
           },
+          "moveExistingChildren": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moveexistingchildren"
+          },
           "notes": {
             "anyOf": [
               {

@@ -517,3 +517,127 @@ def test_static_dist_serving_spa_fallback_api_404_traversal_and_openapi_parity(
         assert status_code == 404
         assert b"TOP_SECRET" not in body
 
+
+def test_patch_union_move_existing_children_and_single_step_undo(tmp_path: Path) -> None:
+    with _make_client(tmp_path) as client:
+        def _create_person(
+            display_name: str | None,
+            *,
+            gender: str,
+            birth_year: int | None = None,
+            is_placeholder: bool = False,
+        ) -> str:
+            payload: dict[str, Any] = {"gender": gender, "isPlaceholder": is_placeholder}
+            if display_name is not None:
+                payload["displayName"] = display_name
+            if birth_year is not None:
+                payload["birthDate"] = {"year": birth_year}
+            resp = client.post("/api/people", json=payload)
+            assert resp.status_code == 201
+            return str(resp.json()["affected"]["createdPersonId"])
+
+        p1 = _create_person("Aravind", gender="male", birth_year=1960)
+        p2 = _create_person("Meena", gender="female", birth_year=1962)
+        p3 = _create_person("Suresh", gender="male", birth_year=1965)
+        p4 = _create_person("Priya", gender="female", birth_year=1967)
+        solo = _create_person(None, gender="male", is_placeholder=True)
+        p_young = _create_person("Divya", gender="female", birth_year=1990)
+
+        c1 = _create_person("Anbu", gender="male", birth_year=1988)
+        c2 = _create_person("Nila", gender="female", birth_year=1991)
+        c3 = _create_person("Vikram", gender="male", birth_year=1994)
+        c_solo = _create_person("Kavya", gender="female", birth_year=1992)
+        c_mid = _create_person("Deepak", gender="male", birth_year=1985)
+        c_young = _create_person("Tara", gender="female", birth_year=2016)
+
+        u_src = client.post(
+            "/api/unions",
+            json={
+                "partnerIds": [p1, p2],
+                "childIds": [c1, c2, c3],
+                "birthOrderKnown": True,
+            },
+        ).json()["affected"]["createdUnionId"]
+        u_tgt = client.post(
+            "/api/unions",
+            json={"partnerIds": [p3, p4], "childIds": []},
+        ).json()["affected"]["createdUnionId"]
+        u_solo = client.post(
+            "/api/unions",
+            json={"partnerIds": [solo], "childIds": [c_solo]},
+        ).json()["affected"]["createdUnionId"]
+        u_old = client.post(
+            "/api/unions",
+            json={"partnerIds": [p1], "childIds": [c_mid]},
+        ).json()["affected"]["createdUnionId"]
+        u_young = client.post(
+            "/api/unions",
+            json={"partnerIds": [p_young], "childIds": [c_young]},
+        ).json()["affected"]["createdUnionId"]
+
+        before_all = client.get("/api/graph").json()
+
+        # Default omitted, null, and false all reject dual parent union with 422.
+        for extra in ({}, {"moveExistingChildren": None}, {"moveExistingChildren": False}):
+            r_reject = client.patch(f"/api/unions/{u_tgt}", json={"childIds": [c2], **extra})
+            assert r_reject.status_code == 422
+            assert r_reject.json()["error"]["code"] == "ERR_MULTIPLE_PARENT_UNIONS"
+
+        # Invalid birth-date move fails atomically with zero new snapshots.
+        r_bad_date = client.patch(
+            f"/api/unions/{u_young}",
+            json={"childIds": [c_young, c_mid], "moveExistingChildren": True},
+        )
+        assert r_bad_date.status_code == 422
+        assert r_bad_date.json()["error"]["code"] == "ERR_CHILD_NOT_YOUNGER_THAN_PARENT"
+        after_fail = client.get("/api/graph").json()
+        assert after_fail["snapshotId"] == before_all["snapshotId"]
+        assert after_fail["graph"] == before_all["graph"]
+        assert any(
+            u["id"] == u_old and u["childIds"] == [c_mid]
+            for u in after_fail["graph"]["unions"]
+        )
+
+        # Move middle child from 2-parent union preserving sibling order & birthOrderKnown.
+        r_move_two = client.patch(
+            f"/api/unions/{u_tgt}",
+            json={"childIds": [c2], "moveExistingChildren": True},
+        )
+        assert r_move_two.status_code == 200
+        move_two_body = r_move_two.json()
+        assert move_two_body["snapshotId"] == before_all["snapshotId"] + 1
+        assert move_two_body["affected"]["updatedUnionIds"] == sorted([u_src, u_tgt])
+        assert move_two_body["affected"]["prunedUnionIds"] == []
+        unions_after_two = {u["id"]: u for u in move_two_body["graph"]["unions"]}
+        assert unions_after_two[u_src]["childIds"] == [c1, c3]
+        assert unions_after_two[u_src]["birthOrderKnown"] is True
+        assert unions_after_two[u_tgt]["childIds"] == [c2]
+
+        # Single undo restores both source and target unions.
+        r_undo_two = client.post("/api/graph/undo", json={})
+        assert r_undo_two.status_code == 200
+        assert r_undo_two.json()["graph"] == before_all["graph"]
+
+        # Move sole child out of solo-parent union -> prunes solo union atomically.
+        before_solo = client.get("/api/graph").json()
+        r_move_solo = client.patch(
+            f"/api/unions/{u_tgt}",
+            json={"childIds": [c_solo], "moveExistingChildren": True},
+        )
+        assert r_move_solo.status_code == 200
+        solo_body = r_move_solo.json()
+        assert solo_body["snapshotId"] > before_solo["snapshotId"]
+        assert solo_body["affected"]["updatedUnionIds"] == [u_tgt]
+        assert solo_body["affected"]["prunedUnionIds"] == [u_solo]
+        assert any(
+            w["code"] == "WARN_UNION_PRUNED" and w["entityIds"] == [u_solo]
+            for w in solo_body["warnings"]
+        )
+        assert u_solo not in {u["id"] for u in solo_body["graph"]["unions"]}
+
+        # One single undo step restores both target union and pruned solo source union.
+        r_undo_solo = client.post("/api/graph/undo", json={})
+        assert r_undo_solo.status_code == 200
+        assert r_undo_solo.json()["snapshotId"] == before_solo["snapshotId"]
+        assert r_undo_solo.json()["graph"] == before_solo["graph"]
+
