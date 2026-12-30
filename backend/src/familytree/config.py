@@ -25,6 +25,7 @@ DEFAULT_OLLAMA_NUM_CTX: int = 4096
 DEFAULT_OLLAMA_NUM_PREDICT: int = 1024
 DEFAULT_OLLAMA_TIMEOUT_SECONDS: int = 75
 DEFAULT_OLLAMA_KEEP_ALIVE: str = "5m"
+DEFAULT_OLLAMA_WARMUP_ON_STARTUP: bool = True
 DEFAULT_LOG_DIR: Path = Path("logs")
 
 _KEEP_ALIVE_RE = re.compile(r"^(0|-1|\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))$")
@@ -162,6 +163,25 @@ def _parse_env_int(env_name: str, default: int) -> int:
         raise ValueError(f"Invalid integer value for {env_name}.") from exc
 
 
+_TRUE_BOOL_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+_FALSE_BOOL_VALUES: frozenset[str] = frozenset({"0", "false", "no", "off"})
+
+
+def _parse_env_bool(env_name: str, default: bool) -> bool:
+    raw = os.getenv(env_name)
+    if raw is None or not raw.strip():
+        return default
+    normalized = raw.strip().lower()
+    if normalized in _TRUE_BOOL_VALUES:
+        return True
+    if normalized in _FALSE_BOOL_VALUES:
+        return False
+    raise ValueError(
+        f"Invalid boolean value for {env_name}; expected one of "
+        "1/true/yes/on or 0/false/no/off."
+    )
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str = "127.0.0.1"
@@ -174,6 +194,7 @@ class Settings:
     ollama_num_predict: int = DEFAULT_OLLAMA_NUM_PREDICT
     ollama_timeout_seconds: int = DEFAULT_OLLAMA_TIMEOUT_SECONDS
     ollama_keep_alive: str = DEFAULT_OLLAMA_KEEP_ALIVE
+    ollama_warmup_on_startup: bool = DEFAULT_OLLAMA_WARMUP_ON_STARTUP
     log_dir: Path = DEFAULT_LOG_DIR
     static_dir: Path | None = None
 
@@ -216,6 +237,9 @@ class Settings:
             raise ValueError("ollama_keep_alive must be a valid Ollama duration string.")
         object.__setattr__(self, "ollama_keep_alive", keep_alive_trimmed)
 
+        if not isinstance(self.ollama_warmup_on_startup, bool):
+            raise ValueError("ollama_warmup_on_startup must be a boolean.")
+
         resolved_log_dir = (
             self.log_dir if isinstance(self.log_dir, Path) else Path(self.log_dir)
         )
@@ -256,6 +280,9 @@ class Settings:
             "FAMILYTREE_OLLAMA_TIMEOUT_SECONDS", DEFAULT_OLLAMA_TIMEOUT_SECONDS
         )
         ollama_keep_alive = os.getenv("FAMILYTREE_OLLAMA_KEEP_ALIVE", DEFAULT_OLLAMA_KEEP_ALIVE)
+        ollama_warmup_on_startup = _parse_env_bool(
+            "FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP", DEFAULT_OLLAMA_WARMUP_ON_STARTUP
+        )
         log_dir = Path(os.getenv("FAMILYTREE_LOG_DIR", str(DEFAULT_LOG_DIR)))
         raw_static_dir = os.getenv("FAMILYTREE_STATIC_DIR")
         static_dir = (
@@ -275,6 +302,7 @@ class Settings:
             ollama_num_predict=ollama_num_predict,
             ollama_timeout_seconds=ollama_timeout_seconds,
             ollama_keep_alive=ollama_keep_alive,
+            ollama_warmup_on_startup=ollama_warmup_on_startup,
             log_dir=log_dir,
             static_dir=static_dir,
         )

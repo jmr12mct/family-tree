@@ -35,6 +35,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     init_store: bool = True,
+    warmup_on_startup: bool = False,
 ) -> FastAPI:
     resolved_settings = settings if settings is not None else Settings.from_env()
 
@@ -42,9 +43,16 @@ def create_app(
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         if getattr(app_instance.state, "store", None) is None:
             app_instance.state.store = SnapshotStore(resolved_settings.db_path)
+        if warmup_on_startup:
+            adapter = getattr(app_instance.state, "llm_adapter", None)
+            if isinstance(adapter, OllamaAdapter):
+                adapter.start_warmup()
         try:
             yield
         finally:
+            adapter = getattr(app_instance.state, "llm_adapter", None)
+            if isinstance(adapter, OllamaAdapter):
+                await adapter.cancel_warmup()
             store = getattr(app_instance.state, "store", None)
             if isinstance(store, SnapshotStore):
                 store.close()
@@ -189,7 +197,11 @@ app = create_app(init_store=False)
 
 def run_server() -> None:
     settings = Settings.from_env()
-    server_app = create_app(settings=settings, init_store=True)
+    server_app = create_app(
+        settings=settings,
+        init_store=True,
+        warmup_on_startup=settings.ollama_warmup_on_startup,
+    )
     uvicorn.run(
         server_app,
         host=settings.host,

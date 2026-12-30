@@ -880,3 +880,112 @@ def test_ingestion_inline_overrides_recompile_apply_and_undo(tmp_path: Path) -> 
         r_undo = client.post("/api/graph/undo", json={})
         assert r_undo.status_code == 200
         assert len(r_undo.json()["graph"]["people"]) == 1
+
+
+def test_ingestion_status_reports_warmup_and_cancels_on_shutdown(tmp_path: Path) -> None:
+    async def _run() -> None:
+        preload_started = asyncio.Event()
+        preload_release = asyncio.Event()
+        model_loaded = False
+        status_read_timeouts: list[float] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            timeout_ext = request.extensions.get("timeout", {})
+            if (
+                request.url.path in {"/api/tags", "/api/ps"}
+                and isinstance(timeout_ext, dict)
+                and isinstance(timeout_ext.get("read"), (int, float))
+            ):
+                status_read_timeouts.append(float(timeout_ext["read"]))
+
+            if request.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            if request.url.path == "/api/ps":
+                models = (
+                    [{"name": "gemma4:e4b", "size": 4_000, "size_vram": 4_000}]
+                    if model_loaded
+                    else []
+                )
+                return httpx.Response(200, json={"models": models})
+            if request.url.path == "/api/chat":
+                preload_started.set()
+                await preload_release.wait()
+                return httpx.Response(200, json={"done": True})
+            return httpx.Response(404)
+
+        settings = Settings(
+            db_path=tmp_path / "warmup_api.db",
+            log_dir=tmp_path / "logs",
+            ollama_model="gemma4:e4b",
+            ollama_warmup_on_startup=True,
+        )
+        app = create_app(settings=settings, init_store=True, warmup_on_startup=True)
+        adapter = OllamaAdapter(settings, transport=httpx.MockTransport(handler))
+        app.state.llm_adapter = adapter
+
+        async with app.router.lifespan_context(app):
+            await asyncio.wait_for(preload_started.wait(), timeout=2.0)
+
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://127.0.0.1:8000"
+            ) as client:
+                r_warming = await client.get("/api/ingestion/status")
+                assert r_warming.status_code == 200
+                data = r_warming.json()
+                assert data["ollamaReachable"] is True
+                assert data["modelAvailable"] is True
+                assert data["modelLoaded"] is False
+                assert data["warmingUp"] is True
+                assert "Warming up local AI model" in data["guidance"]
+
+                # Finish warm-up and verify status transitions cleanly.
+                model_loaded = True
+                preload_release.set()
+                assert adapter._warmup_task is not None  # noqa: SLF001
+                await asyncio.wait_for(adapter._warmup_task, timeout=2.0)  # noqa: SLF001
+
+                r_ready = await client.get("/api/ingestion/status")
+                assert r_ready.status_code == 200
+                ready_data = r_ready.json()
+                assert ready_data["warmingUp"] is False
+                assert ready_data["modelLoaded"] is True
+                assert ready_data["vramFullyResident"] is True
+
+        assert all(t <= 5.0 for t in status_read_timeouts)
+
+        # Shutdown mid-warmup cancels task cleanly and resets warmingUp.
+        started_cancel = asyncio.Event()
+        never_release = asyncio.Event()
+
+        async def hang_handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/tags":
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            if request.url.path == "/api/ps":
+                return httpx.Response(200, json={"models": []})
+            started_cancel.set()
+            await never_release.wait()
+            return httpx.Response(200, json={"done": True})
+
+        settings_cancel = Settings(
+            db_path=tmp_path / "warmup_cancel.db",
+            log_dir=tmp_path / "logs_cancel",
+            ollama_model="gemma4:e4b",
+        )
+        app_cancel = create_app(
+            settings=settings_cancel, init_store=True, warmup_on_startup=True
+        )
+        adapter_cancel = OllamaAdapter(
+            settings_cancel, transport=httpx.MockTransport(hang_handler)
+        )
+        app_cancel.state.llm_adapter = adapter_cancel
+
+        async with app_cancel.router.lifespan_context(app_cancel):
+            await asyncio.wait_for(started_cancel.wait(), timeout=2.0)
+            assert adapter_cancel._warming_up is True  # noqa: SLF001
+
+        assert adapter_cancel._warmup_task is None  # noqa: SLF001
+        assert adapter_cancel._warming_up is False  # noqa: SLF001
+        assert adapter_cancel._lock.locked() is False  # noqa: SLF001
+
+    asyncio.run(_run())
