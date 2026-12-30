@@ -245,8 +245,15 @@ export function NoteImportModal({
       let statusPromise: Promise<IngestionStatusResponse>;
       try {
         statusPromise = client.getIngestionStatus();
-      } catch {
+      } catch (error) {
         timerId = null;
+        setStatus(null);
+        setStatusError(
+          formatApiErrorMessage(
+            error,
+            "Could not check local Ollama status. Make sure the local server is running.",
+          ),
+        );
         return;
       }
 
@@ -269,11 +276,18 @@ export function NoteImportModal({
             timerId = null;
           }
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (cancelled || statusSeqRef.current !== seq) {
             return;
           }
           timerId = null;
+          setStatus(null);
+          setStatusError(
+            formatApiErrorMessage(
+              error,
+              "Could not check local Ollama status. Make sure the local server is running.",
+            ),
+          );
         });
     };
 
@@ -570,7 +584,7 @@ export function NoteImportModal({
 
         {!statusLoading && !statusError && isWarmingUp ? (
           <div
-            className="ft-warning-callout"
+            className="ft-info-callout"
             data-testid="ollama-warming-notice"
             role="status"
           >

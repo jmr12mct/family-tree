@@ -977,4 +977,81 @@ describe("NoteImportModal", () => {
       vi.useRealTimers();
     }
   });
+
+  it("shows error state with Retry if a background warm-up poll fails", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = {
+        getIngestionStatus: vi
+          .fn()
+          .mockResolvedValueOnce(
+            makeStatus({
+              modelLoaded: false,
+              warmingUp: true,
+              guidance: "Warming up gemma4:e4b in the background.",
+            }),
+          )
+          .mockRejectedValueOnce(
+            new ApiClientError("Network down", {
+              status: 0,
+              code: "ERR_NETWORK",
+            }),
+          )
+          .mockResolvedValueOnce(
+            makeStatus({
+              modelLoaded: true,
+              warmingUp: false,
+              guidance: "Local AI ready.",
+            }),
+          ),
+        extractFromNotes: vi.fn(),
+        recompileIngestion: vi.fn(),
+        rejectIngestion: vi.fn().mockResolvedValue({ recorded: true }),
+      };
+
+      render(
+        <NoteImportModal
+          isOpen={true}
+          isDemoMode={false}
+          graph={SAMPLE_GRAPH}
+          isApplying={false}
+          client={client}
+          onApplyProposal={vi.fn().mockResolvedValue(undefined)}
+          onClose={vi.fn()}
+        />,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByTestId("ollama-status-banner")).toHaveTextContent(
+        "Warming up...",
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(screen.getByTestId("ollama-status-banner")).toHaveTextContent(
+        "AI check failed",
+      );
+      expect(screen.queryByTestId("ollama-warming-notice")).not.toBeInTheDocument();
+
+      const retryBtn = screen.getByRole("button", { name: "Retry" });
+      await act(async () => {
+        fireEvent.click(retryBtn);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByTestId("ollama-status-banner")).toHaveTextContent(
+        "Ready (gemma4:e4b)",
+      );
+      fireEvent.change(screen.getByLabelText("Family Notes"), {
+        target: { value: "My periyappa Muthu lives in Madurai." },
+      });
+      expect(
+        screen.getByRole("button", { name: "Extract Proposal" }),
+      ).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

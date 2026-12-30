@@ -135,7 +135,10 @@ export function TopBar({
         >
           Import from Notes (AI)
           {!isDemoMode && isAiWarmingUp ? (
-            <span className="ft-btn-badge is-warming">Warming up...</span>
+            <>
+              {" "}
+              <span className="ft-btn-badge is-warming">Warming up...</span>
+            </>
           ) : null}
         </button>
         <button

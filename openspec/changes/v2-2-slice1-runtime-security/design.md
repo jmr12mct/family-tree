@@ -30,7 +30,7 @@
    - `NoteImportModal` displays `<span className="ft-status-pill is-warming">Warming up...</span>` + plain-English guidance, disables **Extract Proposal** while `isWarmingUp`, and runs a quiet `1500ms` auto-poll effect (without flashing `statusLoading`) while `isOpen && !isDemoMode && isWarmingUp`.
 
 5. **Security & Runtime Benchmark (`#51`, `#54`):**
-   - Upgrade `vitest` from `^3.1.3` to patched `4.x` compatible with `vite@^6.3.5` and refresh `frontend/package-lock.json` so `vitest`, `@vitest/mocker`, and `tinypool` clear all 5 Dependabot alerts.
+   - Upgrade `vitest` from `^3.1.3` to `5.1.2` (compatible with `vite ^6.4.0` and Node 24) and refresh `frontend/package-lock.json` so `vitest` and `@vitest/mocker` are patched and `tinypool` is removed, clearing all 5 Dependabot alerts.
    - Benchmark `gemma4:e4b` on Ollama `0.40.25` (forward-only, never downgrade) using frozen `evals/datasets/test.json`, saving `evals/reports/v2_2_slice1_ollama_0_40_25_scorecard.md`.
 
 ## Non-Goals

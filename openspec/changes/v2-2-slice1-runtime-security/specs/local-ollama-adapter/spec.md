@@ -16,7 +16,7 @@ The backend SHALL never spawn or manage the local Ollama server process and SHAL
 ## ADDED Requirements
 
 ### Requirement: Non-Blocking Background Startup Warm-Up
-When enabled via `FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP` (default `true` in server startup, `false` in `create_app()` defaults for isolated tests), the backend SHALL start an idempotent, non-blocking background warm-up task during FastAPI `lifespan` that validates the loopback URL, probes `/api/tags` and `/api/ps`, exits immediately if Ollama is unreachable, the configured model is missing, or the model is already loaded, and otherwise holds the single-flight lock while issuing a zero-generation preload request to local Ollama. The task MUST cancel cleanly on shutdown and ALWAYS clear `warmingUp` in `finally` without retry loops or spawning `ollama serve`.
+When `FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP` is enabled (default `true` on server startup, `false` in `create_app()` defaults), FastAPI `lifespan` SHALL start an idempotent background warm-up task that validates the loopback URL, probes `/api/tags` and `/api/ps`, skips preload if unreachable/missing/already loaded, and otherwise holds the single-flight lock to preload local Ollama. It MUST cancel cleanly on shutdown, always clear `warmingUp` in `finally`, and never spawn `ollama serve`.
 
 #### Scenario: Report warmingUp while preload is in progress and clear on completion
 - **WHEN** the server starts with warm-up enabled, Ollama is reachable, the configured model is pulled but not yet loaded in `/api/ps`, and the preload request is still in flight
@@ -27,7 +27,7 @@ When enabled via `FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP` (default `true` in server
 - **THEN** the adapter MUST NOT issue a preload request and `warmingUp` MUST remain `false`
 
 ### Requirement: Warm-Up UI Indicator and Personal-Mode-Only Polling
-In Personal Mode only (zero network calls in Demo Mode), the frontend SHALL check `GET /api/ingestion/status` on startup and poll every `1.5s` only while `warmingUp=true` (stopping immediately on ready, offline, error, unmount, or entering Demo Mode). While warming up, the TopBar `Import from Notes (AI)` button SHALL display a `"Warming up..."` badge while remaining enabled, and `NoteImportModal` SHALL display a `"Warming up..."` status pill with plain-English guidance, allow typing/pasting notes, keep **Extract Proposal** disabled until `warmingUp=false`, and auto-poll so the button enables automatically without requiring a manual Retry click.
+In Personal Mode only, the frontend SHALL check `GET /api/ingestion/status` on startup and poll every `1.5s` only while `warmingUp=true` (stopping on ready, offline, error, unmount, or Demo Mode). While warming up, `TopBar` SHALL show a `"Warming up..."` badge on the enabled AI Note Import button, and `NoteImportModal` SHALL show `"Warming up..."` guidance, allow typing notes, disable **Extract Proposal** until ready, and auto-poll without requiring Retry.
 
 #### Scenario: Background status probe failure does not disrupt manual editing
 - **WHEN** the startup background status check fails or Ollama is offline in Personal Mode
