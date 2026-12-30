@@ -30,7 +30,7 @@ Built on a strict **Deterministic Core, Probabilistic Edge** architecture: deter
 
 <!-- Drop a 60s demo GIF or app screenshots under docs/assets/ and embed here -->
 
-- **Deterministic Pedigree Canvas:** Pan/zoom tree rendering handles remarriages, concurrent unions, half-siblings, `isPlaceholder=true` unknown parents, cross-cousin diamonds, and inter-generational collateral (uncle–niece) unions with zero overlapping cards and preserved sibling birth order.
+- **Deterministic Pedigree Canvas:** Pan/zoom tree rendering (down to `5%` fit-to-screen zoom) with a collapsible Inspector handles remarriages (shared partner centered), concurrent unions, half-siblings, `isPlaceholder=true` unknown parents, cross-cousin diamonds, inter-generational collateral (uncle–niece) unions, same-row couple grouping with deterministic male-left/female-right order, atomic `Link Existing Child` moves, zero overlapping cards, and preserved sibling birth order.
 - **Bilingual Kinship & Relationship Finder (`en-generic` ↔ `ta-IN`):** Toggle between generic English and Tamil (`Romanized / தமிழ்`) badges anchored to any selected person, and inspect ranked multi-path links (`primary` + `also ...`) up to 8 hops.
 - **Local AI Note Ingestion (English & Tanglish):** Paste messy family notes in Personal Mode to extract flat claims via local Ollama, review deterministic ambiguities/fuzzy matches/initial conflicts/overwrites/quarantines via stateless re-compile (0 extra LLM calls), and commit in **1 atomic undoable snapshot**.
 - **Zero-Backend Demo Mode:** Explore **Simple Family** and **Tamil Multi-Generation** presets purely in memory—including Canvas Anchor kinship badges and the Relationship Finder backed by precomputed zero-drift data (`frontend/src/demo/kinship.json`)—with zero backend calls and `personal.db` untouched.
@@ -294,6 +294,8 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/
 | **CI Node 24 Actions Maintenance** | Complete (PR 1) | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) + Issue `#47` (`@v7` Node 24 actions) |
 | **Agent Context Standardization (`AGENTS.md` + Workspace Skills)** | Complete | [`AGENTS.md`](AGENTS.md) + [`.agents/skills/`](.agents/skills/) + Issue `#49` |
 | **Milestone 2.1 Wave 3 (Tamil Review Gate, Gender Inference & 50p Dogfooding)** | Complete (Tagged `v2.1.0`) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-21-m2-1-wave3-metadata-and-dogfooding`](openspec/changes/archive/2026-12-21-m2-1-wave3-metadata-and-dogfooding/proposal.md))* + [`m2_1_wave3_test_scorecard.md`](evals/reports/m2_1_wave3_test_scorecard.md) *(Issues `#52`, `#53`, `#55`, `#56`)* |
+| **`v2.2.0` Slice 1 (Runtime Warm-Up, Security & Ollama `0.40.25`)** | Complete (Merged & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-30-v2-2-slice1-runtime-security`](openspec/changes/archive/2026-12-30-v2-2-slice1-runtime-security/proposal.md))* + [`v2_2_slice1_ollama_0_40_25_scorecard.md`](evals/reports/v2_2_slice1_ollama_0_40_25_scorecard.md) *(Issues `#63`, `#51`, `#54`)* |
+| **`v2.2.0` Slice 2 (Canvas, Inspector & Layout Polish)** | Complete (Verified & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-30-v2-2-slice2-canvas-layout`](openspec/changes/archive/2026-12-30-v2-2-slice2-canvas-layout/proposal.md))* *(Issues `#64`, `#57`, `#58`, `#59`)* |
 
 </details>
 
