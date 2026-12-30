@@ -724,11 +724,28 @@ def update_union(
     )
 
     people_by_id = {p.id: p for p in graph.people}
-    # Validate partner count/duplicates/references before pruning so invalid IDs or 0 partners
-    # are never silently pruned away.
+    # Validate partner count/duplicates/references before detaching or pruning so invalid IDs
+    # or 0 partners are never silently pruned away.
     _validate_union_local_fields(updated_union, people_by_id, allow_solo_childless=True)
 
-    pre_prune_unions = [updated_union if u.id == union_id else u for u in graph.unions]
+    detached_from_union_ids: list[UUID] = []
+    move_existing = bool(payload.moveExistingChildren) and "childIds" in fs
+    target_child_set: set[UUID] = set(new_child_ids) if move_existing else set()
+
+    pre_prune_unions: list[Union] = []
+    for u in graph.unions:
+        if u.id == union_id:
+            pre_prune_unions.append(updated_union)
+        elif move_existing and target_child_set:
+            remaining_children = [cid for cid in u.childIds if cid not in target_child_set]
+            if len(remaining_children) != len(u.childIds):
+                detached_from_union_ids.append(u.id)
+                pre_prune_unions.append(u.model_copy(update={"childIds": remaining_children}))
+            else:
+                pre_prune_unions.append(u)
+        else:
+            pre_prune_unions.append(u)
+
     pre_prune_graph = FamilyGraph(
         schemaVersion=1,
         people=list(graph.people),
@@ -738,10 +755,12 @@ def update_union(
     validate_graph(pruned_graph)
 
     warnings = compute_warnings(pruned_graph) + prune_warnings
-    if union_id in pruned_ids:
-        affected = AffectedEntities(prunedUnionIds=pruned_ids)
-    else:
-        affected = AffectedEntities(updatedUnionIds=[union_id], prunedUnionIds=pruned_ids)
+    pruned_set = set(pruned_ids)
+    updated_ids = sorted(
+        {uid for uid in [union_id, *detached_from_union_ids] if uid not in pruned_set},
+        key=str,
+    )
+    affected = AffectedEntities(updatedUnionIds=updated_ids, prunedUnionIds=pruned_ids)
     return MutationResult(graph=pruned_graph, warnings=warnings, affected=affected)
 
 

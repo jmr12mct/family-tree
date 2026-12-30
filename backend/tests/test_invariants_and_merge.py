@@ -514,3 +514,192 @@ def test_merge_people_promotion_conflicts_overrides_and_errors() -> None:
     with pytest.raises(AppError) as dual_err:
         merge_people(dual_parent_graph, c_a.id, c_b.id)
     assert dual_err.value.code == "ERR_MULTIPLE_PARENT_UNIONS"
+
+
+def test_update_union_move_existing_children_defaults_and_local_validation() -> None:
+    p1 = _person("Aravind", gender="male", birth_year=1960)
+    p2 = _person("Meena", gender="female", birth_year=1962)
+    p3 = _person("Suresh", gender="male", birth_year=1965)
+    p4 = _person("Priya", gender="female", birth_year=1967)
+    c1 = _person("Nila", gender="female", birth_year=1990)
+
+    u_source = _union([p1.id, p2.id], [c1.id])
+    u_target = _union([p3.id, p4.id], [])
+    graph = FamilyGraph(
+        schemaVersion=1,
+        people=[p1, p2, p3, p4, c1],
+        unions=[u_source, u_target],
+    )
+
+    for payload in (
+        UnionUpdate(childIds=[c1.id]),
+        UnionUpdate(childIds=[c1.id], moveExistingChildren=None),
+        UnionUpdate(childIds=[c1.id], moveExistingChildren=False),
+    ):
+        with pytest.raises(AppError) as err:
+            update_union(graph, u_target.id, payload)
+        assert err.value.status_code == 422
+        assert err.value.code == "ERR_MULTIPLE_PARENT_UNIONS"
+
+    # moveExistingChildren=True without childIds in payload leaves other unions untouched.
+    note_res = update_union(
+        graph,
+        u_target.id,
+        UnionUpdate(notes="No child change", moveExistingChildren=True),
+    )
+    assert note_res.affected.updatedUnionIds == [u_target.id]
+    assert note_res.affected.prunedUnionIds == []
+    src_after = next(u for u in note_res.graph.unions if u.id == u_source.id)
+    assert src_after.childIds == [c1.id]
+
+    # Local field validation still runs before detaching from source unions.
+    with pytest.raises(AppError) as dup_err:
+        update_union(
+            graph,
+            u_target.id,
+            UnionUpdate(childIds=[c1.id, c1.id], moveExistingChildren=True),
+        )
+    assert dup_err.value.code == "ERR_DUPLICATE_CHILD"
+
+    with pytest.raises(AppError) as dang_err:
+        update_union(
+            graph,
+            u_target.id,
+            UnionUpdate(childIds=[c1.id, uuid4()], moveExistingChildren=True),
+        )
+    assert dang_err.value.code == "ERR_DANGLING_PERSON_REF"
+
+    with pytest.raises(AppError) as empty_partner_err:
+        update_union(
+            graph,
+            u_target.id,
+            UnionUpdate(partnerIds=[], childIds=[c1.id], moveExistingChildren=True),
+        )
+    assert empty_partner_err.value.code == "ERR_INVALID_PARTNER_COUNT"
+
+
+def test_update_union_move_existing_children_from_two_parent_union_preserves_order() -> None:
+    p1 = _person("Aravind", gender="male", birth_year=1960)
+    p2 = _person("Meena", gender="female", birth_year=1962)
+    p3 = _person("Suresh", gender="male", birth_year=1965)
+    p4 = _person("Priya", gender="female", birth_year=1967)
+    c1 = _person("Anbu", gender="male", birth_year=1988)
+    c2 = _person("Nila", gender="female", birth_year=1990)
+    c3 = _person("Vikram", gender="male", birth_year=1993)
+
+    u_source = _union([p1.id, p2.id], [c1.id, c2.id, c3.id], birth_order_known=True)
+    u_target = _union([p3.id, p4.id], [])
+    graph = FamilyGraph(
+        schemaVersion=1,
+        people=[p1, p2, p3, p4, c1, c2, c3],
+        unions=[u_source, u_target],
+    )
+
+    res = update_union(
+        graph,
+        u_target.id,
+        UnionUpdate(childIds=[c2.id], moveExistingChildren=True),
+    )
+    assert res.affected.updatedUnionIds == sorted([u_source.id, u_target.id], key=str)
+    assert res.affected.prunedUnionIds == []
+    assert not any(w.code == "WARN_UNION_PRUNED" for w in res.warnings)
+
+    src_after = next(u for u in res.graph.unions if u.id == u_source.id)
+    tgt_after = next(u for u in res.graph.unions if u.id == u_target.id)
+    assert src_after.childIds == [c1.id, c3.id]
+    assert src_after.birthOrderKnown is True
+    assert tgt_after.childIds == [c2.id]
+
+    # Moving the remaining children out of a 2-parent union keeps it unpruned.
+    res_empty = update_union(
+        res.graph,
+        u_target.id,
+        UnionUpdate(childIds=[c2.id, c1.id, c3.id], moveExistingChildren=True),
+    )
+    assert res_empty.affected.updatedUnionIds == sorted([u_source.id, u_target.id], key=str)
+    assert res_empty.affected.prunedUnionIds == []
+    src_empty = next(u for u in res_empty.graph.unions if u.id == u_source.id)
+    assert src_empty.childIds == []
+    assert src_empty.birthOrderKnown is True
+
+
+def test_update_union_move_existing_children_prunes_solo_source_union() -> None:
+    solo = _person("Unknown Father", gender="male", is_placeholder=True)
+    p1 = _person("Kavitha", gender="female", birth_year=1964)
+    p2 = _person("Rajan", gender="male", birth_year=1961)
+    c_only = _person("Nila", gender="female", birth_year=1992)
+    c_existing = _person("Vikram", gender="male", birth_year=1995)
+
+    u_solo = _union([solo.id], [c_only.id])
+    u_target = _union([p1.id, p2.id], [c_existing.id])
+    graph = FamilyGraph(
+        schemaVersion=1,
+        people=[solo, p1, p2, c_only, c_existing],
+        unions=[u_solo, u_target],
+    )
+
+    res = update_union(
+        graph,
+        u_target.id,
+        UnionUpdate(childIds=[c_existing.id, c_only.id], moveExistingChildren=True),
+    )
+    assert res.affected.updatedUnionIds == [u_target.id]
+    assert res.affected.prunedUnionIds == [u_solo.id]
+    assert len(res.graph.unions) == 1
+    assert res.graph.unions[0].id == u_target.id
+    assert res.graph.unions[0].childIds == [c_existing.id, c_only.id]
+
+    prune_warns = [w for w in res.warnings if w.code == "WARN_UNION_PRUNED"]
+    assert len(prune_warns) == 1
+    assert prune_warns[0].entityIds == [u_solo.id]
+
+
+def test_update_union_move_existing_children_rejects_cycle_and_birth_order_atomically() -> None:
+    # Cycle: root -> gp -> par -> child; moving gp into par's union creates par -> gp -> par.
+    root = _person("Root", gender="male")
+    gp = _person("GP", gender="male")
+    par = _person("Par", gender="female")
+    child = _person("Child", gender="male")
+    u_root = _union([root.id], [gp.id])
+    u_gp = _union([gp.id], [par.id])
+    u_par = _union([par.id], [child.id])
+    cycle_graph = FamilyGraph(
+        schemaVersion=1,
+        people=[root, gp, par, child],
+        unions=[u_root, u_gp, u_par],
+    )
+    snapshot_before_cycle = cycle_graph.model_dump(mode="json")
+
+    with pytest.raises(AppError) as cycle_err:
+        update_union(
+            cycle_graph,
+            u_par.id,
+            UnionUpdate(childIds=[child.id, gp.id], moveExistingChildren=True),
+        )
+    assert cycle_err.value.status_code == 422
+    assert cycle_err.value.code == "ERR_ANCESTRY_CYCLE"
+    assert cycle_graph.model_dump(mode="json") == snapshot_before_cycle
+
+    # Birth-date violation: moving c_mid (1985) from p_old (1960) into p_young (1990).
+    p_old = _person("OldParent", gender="male", birth_year=1960)
+    p_young = _person("YoungParent", gender="female", birth_year=1990)
+    c_mid = _person("MidChild", gender="male", birth_year=1985)
+    c_valid = _person("ValidChild", gender="female", birth_year=2015)
+    u_old = _union([p_old.id], [c_mid.id])
+    u_young = _union([p_young.id], [c_valid.id])
+    date_graph = FamilyGraph(
+        schemaVersion=1,
+        people=[p_old, p_young, c_mid, c_valid],
+        unions=[u_old, u_young],
+    )
+    snapshot_before_date = date_graph.model_dump(mode="json")
+
+    with pytest.raises(AppError) as date_err:
+        update_union(
+            date_graph,
+            u_young.id,
+            UnionUpdate(childIds=[c_valid.id, c_mid.id], moveExistingChildren=True),
+        )
+    assert date_err.value.status_code == 422
+    assert date_err.value.code == "ERR_CHILD_NOT_YOUNGER_THAN_PARENT"
+    assert date_graph.model_dump(mode="json") == snapshot_before_date

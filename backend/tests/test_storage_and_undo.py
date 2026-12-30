@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from familytree.errors import AppError
-from familytree.graph_engine import create_person
-from familytree.models import PersonCreate
+from familytree.graph_engine import create_person, create_union, update_union
+from familytree.models import PartialDate, PersonCreate, UnionCreate, UnionUpdate
 from familytree.storage import MAX_SNAPSHOTS, SnapshotStore
 
 
@@ -93,3 +93,148 @@ def test_retention_cap_and_multi_step_undo(tmp_path: Path) -> None:
     assert exc_info.value.status_code == 409
     assert exc_info.value.code == "ERR_NOTHING_TO_UNDO"
     store.close()
+
+
+def test_move_existing_children_atomic_snapshot_and_rollback(tmp_path: Path) -> None:
+    db_path = tmp_path / "move_children.db"
+    store = SnapshotStore(db_path)
+    try:
+        p1 = store.run_mutation(
+            "person_create",
+            lambda h: create_person(
+                h,
+                PersonCreate(
+                    displayName="Aravind", gender="male", birthDate=PartialDate(year=1960)
+                ),
+            ),
+        ).affected.createdPersonId
+        p2 = store.run_mutation(
+            "person_create",
+            lambda h: create_person(
+                h,
+                PersonCreate(
+                    displayName="Meena", gender="female", birthDate=PartialDate(year=1962)
+                ),
+            ),
+        ).affected.createdPersonId
+        solo = store.run_mutation(
+            "person_create",
+            lambda h: create_person(h, PersonCreate(isPlaceholder=True, gender="male")),
+        ).affected.createdPersonId
+        c_only = store.run_mutation(
+            "person_create",
+            lambda h: create_person(
+                h,
+                PersonCreate(
+                    displayName="Nila", gender="female", birthDate=PartialDate(year=1992)
+                ),
+            ),
+        ).affected.createdPersonId
+        c_existing = store.run_mutation(
+            "person_create",
+            lambda h: create_person(
+                h,
+                PersonCreate(
+                    displayName="Vikram", gender="male", birthDate=PartialDate(year=1995)
+                ),
+            ),
+        ).affected.createdPersonId
+        c_young_child = store.run_mutation(
+            "person_create",
+            lambda h: create_person(
+                h,
+                PersonCreate(
+                    displayName="Tara", gender="female", birthDate=PartialDate(year=2018)
+                ),
+            ),
+        ).affected.createdPersonId
+        c_root = store.run_mutation(
+            "person_create",
+            lambda h: create_person(h, PersonCreate(displayName="Root", gender="male")),
+        ).affected.createdPersonId
+        c_mid = store.run_mutation(
+            "person_create",
+            lambda h: create_person(h, PersonCreate(displayName="Mid", gender="male")),
+        ).affected.createdPersonId
+        c_leaf = store.run_mutation(
+            "person_create",
+            lambda h: create_person(h, PersonCreate(displayName="Leaf", gender="female")),
+        ).affected.createdPersonId
+        assert p1 and p2 and solo and c_only and c_existing and c_young_child
+        assert c_root and c_mid and c_leaf
+
+        u_solo = store.run_mutation(
+            "union_create",
+            lambda h: create_union(h, UnionCreate(partnerIds=[solo], childIds=[c_only])),
+        ).affected.createdUnionId
+        u_target = store.run_mutation(
+            "union_create",
+            lambda h: create_union(h, UnionCreate(partnerIds=[p1, p2], childIds=[c_existing])),
+        ).affected.createdUnionId
+        u_root = store.run_mutation(
+            "union_create",
+            lambda h: create_union(h, UnionCreate(partnerIds=[c_root], childIds=[c_mid])),
+        ).affected.createdUnionId
+        u_mid = store.run_mutation(
+            "union_create",
+            lambda h: create_union(h, UnionCreate(partnerIds=[c_mid], childIds=[c_leaf])),
+        ).affected.createdUnionId
+        u_young = store.run_mutation(
+            "union_create",
+            lambda h: create_union(
+                h, UnionCreate(partnerIds=[c_existing], childIds=[c_young_child])
+            ),
+        ).affected.createdUnionId
+        assert u_solo and u_target and u_root and u_mid and u_young
+
+        before = store.get_head_state()
+
+        # Cycle violation (c_mid -> c_root -> c_mid) fails atomically with zero new snapshots.
+        with pytest.raises(AppError) as cycle_err:
+            store.run_mutation(
+                "union_update",
+                lambda h: update_union(
+                    h,
+                    u_mid,
+                    UnionUpdate(childIds=[c_leaf, c_root], moveExistingChildren=True),
+                ),
+            )
+        assert cycle_err.value.code == "ERR_ANCESTRY_CYCLE"
+        assert store.get_head_state().snapshotId == before.snapshotId
+        assert store.get_head_state().graph == before.graph
+
+        # Birth-date violation (moving c_only 1992 under c_existing 1995) writes zero snapshots.
+        with pytest.raises(AppError) as date_err:
+            store.run_mutation(
+                "union_update",
+                lambda h: update_union(
+                    h,
+                    u_young,
+                    UnionUpdate(childIds=[c_young_child, c_only], moveExistingChildren=True),
+                ),
+            )
+        assert date_err.value.code == "ERR_CHILD_NOT_YOUNGER_THAN_PARENT"
+        after_fail = store.get_head_state()
+        assert after_fail.snapshotId == before.snapshotId
+        assert after_fail.graph == before.graph
+
+        # Valid atomic move prunes solo source union and updates target union in 1 snapshot.
+        moved = store.run_mutation(
+            "union_update",
+            lambda h: update_union(
+                h,
+                u_target,
+                UnionUpdate(childIds=[c_existing, c_only], moveExistingChildren=True),
+            ),
+        )
+        assert moved.snapshotId == before.snapshotId + 1
+        assert moved.affected.updatedUnionIds == [u_target]
+        assert moved.affected.prunedUnionIds == [u_solo]
+        assert any(w.code == "WARN_UNION_PRUNED" for w in moved.warnings)
+        assert u_solo not in {u.id for u in moved.graph.unions}
+
+        # Single undo restores both target union and pruned solo source union.
+        undone = store.undo()
+        assert undone.graph == before.graph
+    finally:
+        store.close()
