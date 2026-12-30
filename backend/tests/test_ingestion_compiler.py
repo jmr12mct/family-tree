@@ -1753,3 +1753,91 @@ def test_skipped_kinship_term_prunes_unlinked_placeholder_and_dependent_links() 
         existing_aunt.id in u.partnerIds
         for u in linked_prop.proposedGraph.unions
     )
+
+
+def test_stage2_compiles_sagalai_orakathi_cosister_and_kollu_thatha() -> None:
+    anchor = Person(id=uuid4(), displayName="Arjun", gender="male")
+    graph = FamilyGraph(schemaVersion=1, people=[anchor], unions=[])
+
+    # 1. sagalai -> single unambiguous male candidate, wife -> sister -> husband
+    ext_sag = Stage1Extraction(
+        people=[ExtractedPerson(tempId="p1", displayName="Suresh", gender="unknown")],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="sagalai",
+            )
+        ],
+    )
+    assert ext_sag.people[0].gender == "male"
+    prop_sag = compile_ingestion_proposal(
+        graph, ext_sag, UserResolutions(anchorPersonId=anchor.id)
+    )
+    validate_graph(prop_sag.proposedGraph)
+    assert prop_sag.unresolvedAmbiguityCount == 0
+    assert prop_sag.quarantinedClaims == []
+    assert any(
+        p.displayName == "Suresh" and p.gender == "male" for p in prop_sag.proposedGraph.people
+    )
+
+    # 2. orakathi & co-sister -> single unambiguous female candidate
+    for term in ("orakathi", "co-sister"):
+        ext_ora = Stage1Extraction(
+            people=[ExtractedPerson(tempId="p1", displayName="Latha", gender="unknown")],
+            claims=[
+                ExtractedClaim(
+                    claimId="c1",
+                    subjectRef="p1",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm=term,
+                )
+            ],
+        )
+        assert ext_ora.people[0].gender == "female"
+        prop_ora = compile_ingestion_proposal(
+            graph, ext_ora, UserResolutions(anchorPersonId=anchor.id)
+        )
+        validate_graph(prop_ora.proposedGraph)
+        assert prop_ora.unresolvedAmbiguityCount == 0
+        assert prop_ora.quarantinedClaims == []
+        assert any(
+            p.displayName == "Latha" and p.gender == "female" for p in prop_ora.proposedGraph.people
+        )
+
+    # 3. kollu thatha -> unambiguous male gender inferred, 4-way lineage ambiguity resolves cleanly
+    ext_kollu = Stage1Extraction(
+        people=[ExtractedPerson(tempId="p1", displayName="Velu", gender="unknown")],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="kollu thatha",
+            )
+        ],
+    )
+    assert ext_kollu.people[0].gender == "male"
+    prop_kollu_amb = compile_ingestion_proposal(
+        graph, ext_kollu, UserResolutions(anchorPersonId=anchor.id)
+    )
+    assert prop_kollu_amb.unresolvedAmbiguityCount == 1
+    assert len(prop_kollu_amb.ambiguities[0].candidates) == 4
+    prop_kollu_res = compile_ingestion_proposal(
+        graph,
+        ext_kollu,
+        UserResolutions(
+            anchorPersonId=anchor.id,
+            termChoices={"c1": "fathers_fathers_father"},
+        ),
+    )
+    validate_graph(prop_kollu_res.proposedGraph)
+    assert prop_kollu_res.unresolvedAmbiguityCount == 0
+    assert prop_kollu_res.quarantinedClaims == []
+    assert any(
+        p.displayName == "Velu" and p.gender == "male" for p in prop_kollu_res.proposedGraph.people
+    )

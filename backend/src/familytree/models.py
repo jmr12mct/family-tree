@@ -527,6 +527,7 @@ class KinshipPath(BaseModel):
     egoGender: Gender
     targetGender: Gender
     egoVsTargetSeniority: Seniority
+    parentVsTargetSeniority: Seniority = "unknown"
     hops: list[KinshipHop]
     hopCount: int
     affinalHopCount: int

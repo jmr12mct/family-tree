@@ -615,3 +615,314 @@ def test_parallel_cousin_parent_seniority_and_short_ta_fallbacks() -> None:
     assert chithappa_elder_daughter.primaryLabel == "Akka / அக்கா"
     assert chithappa_elder_daughter.englishGloss == "Father's Younger Brother's Daughter (Elder)"
     assert chithappa_elder_daughter.fallbackApplied is False
+
+
+def _path4(
+    hops: list[KinshipHop],
+    *,
+    ego_gender: Gender = "male",
+    parent_vs_target: Seniority = "unknown",
+) -> KinshipPath:
+    return KinshipPath(
+        egoId=uuid4(),
+        targetId=uuid4(),
+        egoGender=ego_gender,
+        targetGender=hops[-1].targetGender,
+        egoVsTargetSeniority="unknown",
+        parentVsTargetSeniority=parent_vs_target,
+        hops=hops,
+        hopCount=len(hops),
+        affinalHopCount=sum(1 for h in hops if h.edgeType == "spouse"),
+        isConsanguineal=all(h.edgeType != "spouse" for h in hops),
+    )
+
+
+def test_kollu_sagalai_orappadi_and_neutral_fallbacks() -> None:
+    # 3-gen direct Kollu (both ta-IN and en-generic)
+    cases = [
+        (
+            [_hop("up", "male"), _hop("up", "male"), _hop("up", "male")],
+            "Kollu Thatha / கொள்ளுத் தாத்தா",
+            "Great-Grandfather",
+            "Father's Father's Father",
+        ),
+        (
+            [_hop("up", "female"), _hop("up", "male"), _hop("up", "female")],
+            "Kollu Paati / கொள்ளுப் பாட்டி",
+            "Great-Grandmother",
+            "Mother's Father's Mother",
+        ),
+        (
+            [_hop("down", "male"), _hop("down", "female"), _hop("down", "male")],
+            "Kollu Peran / கொள்ளுப் பேரன்",
+            "Great-Grandson",
+            "Son's Daughter's Son",
+        ),
+        (
+            [_hop("down", "female"), _hop("down", "female"), _hop("down", "female")],
+            "Kollu Pethi / கொள்ளுப் பேத்தி",
+            "Great-Granddaughter",
+            "Daughter's Daughter's Daughter",
+        ),
+    ]
+    for hops, ta_exp, en_exp, gloss_exp in cases:
+        ta_lbl = format_kinship_path(_path(hops), "ta-IN")
+        assert ta_lbl.primaryLabel == ta_exp
+        assert ta_lbl.englishGloss == gloss_exp
+        assert ta_lbl.fallbackApplied is False
+
+        en_lbl = format_kinship_path(_path(hops), "en-generic")
+        assert en_lbl.primaryLabel == en_exp
+        assert en_lbl.englishGloss == gloss_exp
+        assert en_lbl.fallbackApplied is False
+
+    # Neutral gender fallbacks for Kollu
+    neu_up = format_kinship_path(
+        _path([_hop("up", "male"), _hop("up", "unknown"), _hop("up", "male")]), "ta-IN"
+    )
+    assert neu_up.primaryLabel == "Great-Grandparent"
+    assert neu_up.englishGloss == "Father's Parent's Father"
+    assert neu_up.fallbackApplied is True
+
+    neu_down = format_kinship_path(
+        _path([_hop("down", "female"), _hop("down", "non_binary"), _hop("down", "female")]), "ta-IN"
+    )
+    assert neu_down.primaryLabel == "Great-Grandchild"
+    assert neu_down.englishGloss == "Daughter's Child's Daughter"
+    assert neu_down.fallbackApplied is True
+
+    # Sagalai / Orappadi symmetric matching & strict guards
+    sagalai_path = _path(
+        [_hop("spouse", "female"), _hop("sibling", "female"), _hop("spouse", "male")],
+        ego_gender="male",
+    )
+    sag_ta = format_kinship_path(sagalai_path, "ta-IN")
+    assert sag_ta.primaryLabel == "Sagalai / சகலை"
+    assert sag_ta.englishGloss == "Wife's Sister's Husband"
+    assert sag_ta.fallbackApplied is False
+    assert (
+        format_kinship_path(sagalai_path, "en-generic").primaryLabel
+        == "Wife's Sister's Husband"
+    )
+
+    orappadi_path = _path(
+        [_hop("spouse", "male"), _hop("sibling", "male"), _hop("spouse", "female")],
+        ego_gender="female",
+    )
+    ora_ta = format_kinship_path(orappadi_path, "ta-IN")
+    assert ora_ta.primaryLabel == "Orappadi / ஓரப்படி"
+    assert ora_ta.englishGloss == "Husband's Brother's Wife"
+    assert ora_ta.fallbackApplied is False
+    assert (
+        format_kinship_path(orappadi_path, "en-generic").primaryLabel
+        == "Husband's Brother's Wife"
+    )
+
+    # Non-matches fall through to stepped OOV fallback
+    wbw_hops = [_hop("spouse", "female"), _hop("sibling", "male"), _hop("spouse", "female")]
+    hsh_hops = [_hop("spouse", "male"), _hop("sibling", "female"), _hop("spouse", "male")]
+    sag_hops = [_hop("spouse", "female"), _hop("sibling", "female"), _hop("spouse", "male")]
+    for bad_path, expected in [
+        (_path(wbw_hops, ego_gender="male"), "Wife's Brother's Wife"),
+        (_path(hsh_hops, ego_gender="female"), "Husband's Sister's Husband"),
+        (_path(sag_hops, ego_gender="unknown"), "Wife's Sister's Husband"),
+        (_path(sag_hops, ego_gender="female"), "Wife's Sister's Husband"),
+    ]:
+        res = format_kinship_path(bad_path, "ta-IN")
+        assert res.primaryLabel == expected
+        assert res.fallbackApplied is True
+
+
+def test_four_hop_parallel_classificatory_and_reverse_rules() -> None:
+    # Forward parallel classificatory rules
+    fwd_cases = [
+        (
+            "male", "male", "male", "female", "unknown",
+            "Athai / அத்தை", "Father's Cousin (Aunt)", False,
+        ),
+        (
+            "female", "female", "female", "male", "unknown",
+            "Maama / மாமா", "Mother's Cousin (Uncle)", False,
+        ),
+        (
+            "male", "male", "male", "male", "elder",
+            "Periyappa / பெரியப்பா", "Father's Elder Cousin (Uncle)", False,
+        ),
+        (
+            "male", "male", "male", "male", "younger",
+            "Chithappa / சித்தப்பா", "Father's Younger Cousin (Uncle)", False,
+        ),
+        (
+            "male", "male", "male", "male", "unknown",
+            "Periyappa / Chithappa", "Father's Cousin (Uncle)", True,
+        ),
+        (
+            "female", "female", "female", "female", "elder",
+            "Periyamma / பெரியம்மா", "Mother's Elder Cousin (Aunt)", False,
+        ),
+        (
+            "female", "female", "female", "female", "younger",
+            "Chithi / சித்தி", "Mother's Younger Cousin (Aunt)", False,
+        ),
+        (
+            "female", "female", "female", "female", "unknown",
+            "Periyamma / Chithi", "Mother's Cousin (Aunt)", True,
+        ),
+    ]
+    for g0, g1, g2, g3, pvt, ta_exp, en_exp, fb_exp in fwd_cases:
+        p = _path4(
+            [_hop("up", g0), _hop("up", g1), _hop("sibling", g2), _hop("down", g3)],  # type: ignore[arg-type]
+            parent_vs_target=pvt,  # type: ignore[arg-type]
+        )
+        ta_lbl = format_kinship_path(p, "ta-IN")
+        assert ta_lbl.primaryLabel == ta_exp
+        assert ta_lbl.fallbackApplied is fb_exp
+        en_lbl = format_kinship_path(p, "en-generic")
+        assert en_lbl.primaryLabel == en_exp
+        assert en_lbl.fallbackApplied is fb_exp
+
+    # Non-parallel parent's cross-cousin -> OOV fallback
+    cross_p = _path4(
+        [_hop("up", "male"), _hop("up", "male"), _hop("sibling", "female"), _hop("down", "female")]
+    )
+    assert format_kinship_path(cross_p, "ta-IN").fallbackApplied is True
+
+    # Reverse rules
+    rev_m = format_kinship_path(
+        _path4(
+            [
+                _hop("up", "male"),
+                _hop("sibling", "male"),
+                _hop("down", "female"),
+                _hop("down", "male"),
+            ],
+            ego_gender="male",
+        ),
+        "ta-IN",
+    )
+    assert rev_m.primaryLabel == "Marumagan / மருமகன்"
+    assert rev_m.fallbackApplied is False
+
+    rev_f = format_kinship_path(
+        _path4(
+            [
+                _hop("up", "female"),
+                _hop("sibling", "female"),
+                _hop("down", "male"),
+                _hop("down", "female"),
+            ],
+            ego_gender="female",
+        ),
+        "ta-IN",
+    )
+    assert rev_f.primaryLabel == "Marumagal / மருமகள்"
+    assert rev_f.fallbackApplied is False
+
+    rev_same_m = format_kinship_path(
+        _path4(
+            [
+                _hop("up", "male"),
+                _hop("sibling", "male"),
+                _hop("down", "male"),
+                _hop("down", "male"),
+            ],
+            ego_gender="male",
+        ),
+        "ta-IN",
+    )
+    assert rev_same_m.primaryLabel == "Cousin's Son"
+    assert rev_same_m.fallbackApplied is True
+
+    rev_same_f = format_kinship_path(
+        _path4(
+            [
+                _hop("up", "female"),
+                _hop("sibling", "female"),
+                _hop("down", "female"),
+                _hop("down", "female"),
+            ],
+            ego_gender="female",
+        ),
+        "ta-IN",
+    )
+    assert rev_same_f.primaryLabel == "Cousin's Daughter"
+    assert rev_same_f.fallbackApplied is True
+
+    rev_unk_ego = format_kinship_path(
+        _path4(
+            [
+                _hop("up", "male"),
+                _hop("sibling", "male"),
+                _hop("down", "female"),
+                _hop("down", "male"),
+            ],
+            ego_gender="non_binary",
+        ),
+        "ta-IN",
+    )
+    assert rev_unk_ego.primaryLabel == "Cousin's Child"
+    assert rev_unk_ego.fallbackApplied is True
+
+
+def test_extended_reverse_lexicon_aliases() -> None:
+    for term in ("sagalai", "sakalai", "co-brother", "wife's sister's husband"):
+        assert [c.patternKey for c in lookup_relation_term(term)] == ["wifes_sisters_husband"]
+    for term in (
+        "orappadi",
+        "orakathi",
+        "orapadi",
+        "oragathi",
+        "co-sister",
+        "husband's brother's wife",
+    ):
+        assert [c.patternKey for c in lookup_relation_term(term)] == ["husbands_brothers_wife"]
+
+    assert len(lookup_relation_term("kollu thatha")) == 4
+    assert len(lookup_relation_term("kollu thaatha")) == 4
+    assert len(lookup_relation_term("great grandfather")) == 4
+    assert {c.patternKey for c in lookup_relation_term("paternal great grandfather")} == {
+        "fathers_fathers_father",
+        "fathers_mothers_father",
+    }
+    assert {c.patternKey for c in lookup_relation_term("maternal great grandfather")} == {
+        "mothers_fathers_father",
+        "mothers_mothers_father",
+    }
+    assert len(lookup_relation_term("kollu paati")) == 4
+    assert len(lookup_relation_term("kollu paatti")) == 4
+    assert len(lookup_relation_term("great grandmother")) == 4
+    assert {c.patternKey for c in lookup_relation_term("paternal great grandmother")} == {
+        "fathers_fathers_mother",
+        "fathers_mothers_mother",
+    }
+    assert {c.patternKey for c in lookup_relation_term("maternal great grandmother")} == {
+        "mothers_fathers_mother",
+        "mothers_mothers_mother",
+    }
+    assert len(lookup_relation_term("kollu peran")) == 4
+    assert len(lookup_relation_term("great grandson")) == 4
+    assert len(lookup_relation_term("kollu pethi")) == 4
+    assert len(lookup_relation_term("kollu peththi")) == 4
+    assert len(lookup_relation_term("great granddaughter")) == 4
+
+    # All 16 exact 3-gen possessive phrases resolve uniquely
+    exact_3gen = [
+        ("father's father's father", "fathers_fathers_father"),
+        ("father's father's mother", "fathers_fathers_mother"),
+        ("father's mother's father", "fathers_mothers_father"),
+        ("father's mother's mother", "fathers_mothers_mother"),
+        ("mother's father's father", "mothers_fathers_father"),
+        ("mother's father's mother", "mothers_fathers_mother"),
+        ("mother's mother's father", "mothers_mothers_father"),
+        ("mother's mother's mother", "mothers_mothers_mother"),
+        ("son's son's son", "sons_sons_son"),
+        ("son's son's daughter", "sons_sons_daughter"),
+        ("son's daughter's son", "sons_daughters_son"),
+        ("son's daughter's daughter", "sons_daughters_daughter"),
+        ("daughter's son's son", "daughters_sons_son"),
+        ("daughter's son's daughter", "daughters_sons_daughter"),
+        ("daughter's daughter's son", "daughters_daughters_son"),
+        ("daughter's daughter's daughter", "daughters_daughters_daughter"),
+    ]
+    for phrase, expected_key in exact_3gen:
+        assert [c.patternKey for c in lookup_relation_term(phrase)] == [expected_key]

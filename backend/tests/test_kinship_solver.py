@@ -374,8 +374,65 @@ def test_cross_cousin_marriage_and_bounds_exceeded() -> None:
     assert len(eight_hop) == 1
     assert eight_hop[0].hopCount == 8
 
-    # 2-affinal path (chain[0] -> w1 (spouse) -> w1_sis (sibling) -> sagalai (spouse)) returns empty
-    assert solve_kinship_paths(graph, chain[0].id, sagalai.id) == []
+    # 2-affinal path (chain[0] -> w1 (spouse) -> w1_sis (sibling) -> sagalai (spouse))
+    # returns 1 Tier-4 3-hop path (Sagalai / சகலை)
+    sagalai_paths = solve_kinship_paths(graph, chain[0].id, sagalai.id)
+    assert len(sagalai_paths) == 1
+    assert sagalai_paths[0].hopCount == 3
+    assert sagalai_paths[0].affinalHopCount == 2
+    assert sagalai_paths[0].isConsanguineal is False
+    assert [h.edgeType for h in sagalai_paths[0].hops] == ["spouse", "sibling", "spouse"]
+    assert format_kinship_path(sagalai_paths[0], pack="ta-IN").primaryLabel == "Sagalai / சகலை"
+
+    # Child of sagalai from a separate union is strictly 4-hop 2-affinal -> excluded
+    sagalai_child = _person("SagalaiChild", gender="male", birth_year=2018)
+    g_with_child = FamilyGraph(
+        schemaVersion=1,
+        people=[*graph.people, sagalai_child],
+        unions=[*graph.unions, _union([sagalai.id], [sagalai_child.id])],
+    )
+    assert solve_kinship_paths(g_with_child, chain[0].id, sagalai_child.id) == []
+
+    # Remarriage / co-spouse spouse -> spouse detour is suppressed (Rule 7)
+    w2 = _person("W2", gender="female", birth_year=1992)
+    g_remarry = FamilyGraph(
+        schemaVersion=1,
+        people=[*graph.people, w2],
+        unions=[*graph.unions, _union([chain[0].id, w2.id], [], union_status="divorced")],
+    )
+    assert solve_kinship_paths(g_remarry, w1.id, w2.id) == []
+
+    # Tier 3 (even 5-hop 1-affinal) strictly beats Tier 4 (3-hop 2-affinal)
+    # 5-hop 1-affinal: ego_t -spouse- wife_t -up- wm -sibling- wuncle -down- wcousin -down- co_bro
+    ego_t = _person("EgoT", gender="male", birth_year=1990)
+    wife_t = _person("WifeT", gender="female", birth_year=1991)
+    wm = _person("WM", gender="female", birth_year=1960)
+    w_sis = _person("WSis", gender="female", birth_year=1993)
+    wgp = _person("WGP", gender="male", birth_year=1935)
+    wuncle = _person("WUncle", gender="male", birth_year=1962)
+    wcousin = _person("WCousin", gender="male", birth_year=1985)
+    co_bro = _person("CoBro", gender="male", birth_year=2006)
+    g_tier3_vs_4 = FamilyGraph(
+        schemaVersion=1,
+        people=[ego_t, wife_t, wm, w_sis, wgp, wuncle, wcousin, co_bro],
+        unions=[
+            _union([ego_t.id, wife_t.id], []),
+            _union([wm.id], [wife_t.id, w_sis.id]),
+            _union([wgp.id], [wm.id, wuncle.id]),
+            _union([wuncle.id], [wcousin.id]),
+            _union([wcousin.id], [co_bro.id]),
+            _union([w_sis.id, co_bro.id], []),
+        ],
+    )
+    validate_graph(g_tier3_vs_4)
+    t3_paths = solve_kinship_paths(g_tier3_vs_4, ego_t.id, co_bro.id)
+    assert len(t3_paths) >= 2
+    assert t3_paths[0].affinalHopCount == 1
+    assert t3_paths[0].hopCount == 5
+    assert t3_paths[1].affinalHopCount == 2
+    assert t3_paths[1].hopCount == 3
+    t3_batch = solve_primary_paths_from_ego(g_tier3_vs_4, ego_t.id)
+    assert t3_batch[co_bro.id] == t3_paths[0]
 
     # Disconnected components return empty
     assert solve_kinship_paths(graph, ego.id, chain[0].id) == []
@@ -821,3 +878,282 @@ def test_canonical_shape_beats_fallback_on_tied_hop_count_with_parity() -> None:
         s.fallbackApplied is True and "Half-Elder Brother" in s.primaryLabel
         for s in summaries[1:]
     )
+
+
+def test_sagalai_orappadi_symmetry_and_non_matches() -> None:
+    # Separate families so Orappadi (wives of brothers) and Sagalai (husbands of sisters) are pure
+    p_m = _person("ParentM", gender="male", birth_year=1955)
+    p_f = _person("ParentF", gender="male", birth_year=1956)
+    bro1 = _person("Bro1", gender="male", birth_year=1985)
+    bro2 = _person("Bro2", gender="male", birth_year=1988)
+    o_w1 = _person("OrappadiW1", gender="female", birth_year=1987)
+    o_w2 = _person("OrappadiW2", gender="female", birth_year=1990)
+    sis1 = _person("Sis1", gender="female", birth_year=1987)
+    sis2 = _person("Sis2", gender="female", birth_year=1990)
+    s_h1 = _person("SagalaiH1", gender="male", birth_year=1985)
+    s_h2 = _person("SagalaiH2", gender="male", birth_year=1988)
+    # Also wife's brother's wife (NOT Sagalai / Orappadi)
+    w_bro = _person("WifeBro", gender="male", birth_year=1984)
+    w_bro_wife = _person("WifeBroWife", gender="female", birth_year=1986)
+    # Also husband's sister's husband (NOT Sagalai / Orappadi)
+    h_sis = _person("HusbSis", gender="female", birth_year=1983)
+    h_sis_husb = _person("HusbSisHusb", gender="male", birth_year=1981)
+    # Unknown & same-sex egos
+    unk_ego = _person("UnkEgo", gender="unknown", birth_year=1985)
+    unk_sp = _person("UnkSp", gender="female", birth_year=1987)
+    same_ego = _person("SameEgo", gender="female", birth_year=1985)
+    same_sp = _person("SameSp", gender="female", birth_year=1988)
+
+    graph = FamilyGraph(
+        schemaVersion=1,
+        people=[
+            p_m, p_f, bro1, bro2, o_w1, o_w2, sis1, sis2, s_h1, s_h2,
+            w_bro, w_bro_wife, h_sis, h_sis_husb,
+            unk_ego, unk_sp, same_ego, same_sp,
+        ],
+        unions=[
+            _union([p_m.id], [bro1.id, bro2.id, h_sis.id]),
+            _union([p_f.id], [sis1.id, sis2.id, w_bro.id, unk_sp.id, same_sp.id]),
+            _union([bro1.id, o_w1.id], []),
+            _union([bro2.id, o_w2.id], []),
+            _union([s_h1.id, sis1.id], []),
+            _union([s_h2.id, sis2.id], []),
+            _union([w_bro.id, w_bro_wife.id], []),
+            _union([h_sis.id, h_sis_husb.id], []),
+            _union([unk_ego.id, unk_sp.id], []),
+            _union([same_ego.id, same_sp.id], []),
+        ],
+    )
+    validate_graph(graph)
+
+    # Symmetric Orappadi (o_w1 <-> o_w2)
+    for a, b in ((o_w1, o_w2), (o_w2, o_w1)):
+        paths = solve_kinship_paths(graph, a.id, b.id)
+        assert len(paths) == 1
+        lbl = format_kinship_path(paths[0], pack="ta-IN")
+        assert lbl.primaryLabel == "Orappadi / ஓரப்படி"
+        assert lbl.englishGloss == "Husband's Brother's Wife"
+        assert lbl.fallbackApplied is False
+
+    # Symmetric Sagalai (s_h1 <-> s_h2)
+    for a, b in ((s_h1, s_h2), (s_h2, s_h1)):
+        paths = solve_kinship_paths(graph, a.id, b.id)
+        assert len(paths) == 1
+        lbl = format_kinship_path(paths[0], pack="ta-IN")
+        assert lbl.primaryLabel == "Sagalai / சகலை"
+        assert lbl.englishGloss == "Wife's Sister's Husband"
+        assert lbl.fallbackApplied is False
+
+    # Non-match: Wife's Brother's Wife
+    wbw = solve_kinship_paths(graph, s_h1.id, w_bro_wife.id)
+    assert len(wbw) == 1
+    wbw_lbl = format_kinship_path(wbw[0], pack="ta-IN")
+    assert wbw_lbl.fallbackApplied is True
+    assert wbw_lbl.primaryLabel == "Wife's Elder Brother's Wife"
+
+    # Non-match: Husband's Sister's Husband
+    hsh = solve_kinship_paths(graph, o_w1.id, h_sis_husb.id)
+    assert len(hsh) == 1
+    hsh_lbl = format_kinship_path(hsh[0], pack="ta-IN")
+    assert hsh_lbl.fallbackApplied is True
+    assert hsh_lbl.primaryLabel == "Husband's Elder Sister's Husband"
+
+    # Non-match: unknown egoGender & same-sex ego
+    for a, b, expected in (
+        (unk_ego, s_h1, "Wife's Sister's Husband"),
+        (same_ego, s_h1, "Wife's Elder Sister's Husband"),
+    ):
+        p = solve_kinship_paths(graph, a.id, b.id)
+        assert len(p) == 1
+        lbl = format_kinship_path(p[0], pack="ta-IN")
+        assert lbl.fallbackApplied is True
+        assert lbl.primaryLabel == expected
+
+    # Exhaustive all-pairs parity on the entire graph
+    for ego in graph.people:
+        batch = solve_primary_paths_from_ego(graph, ego.id)
+        for target in graph.people:
+            if target.id == ego.id:
+                assert target.id not in batch
+                continue
+            pw = solve_kinship_paths(graph, ego.id, target.id)
+            if pw:
+                assert batch[target.id] == pw[0]
+            else:
+                assert target.id not in batch
+
+
+def test_kollu_three_gen_direct_and_four_hop_parallel_classificatory() -> None:
+    # 3-gen direct (Kollu Thatha / Paati / Peran / Pethi)
+    ggf = _person("GGF", gender="male", birth_year=1900)
+    ggm = _person("GGM", gender="female", birth_year=1905)
+    # Grandparents' siblings (both parallel and cross)
+    gf_p = _person("GF_P", gender="male", birth_year=1930)
+    gf_p_ebro = _person("GF_P_EBro", gender="male", birth_year=1925)  # elder brother of gf_p
+    gf_p_sis = _person("GF_P_Sis", gender="female", birth_year=1933)  # cross-aunt of father
+    gm_m = _person("GM_M", gender="female", birth_year=1932)
+    gm_m_ysis = _person("GM_M_YSis", gender="female", birth_year=1936)  # younger sis of gm_m
+
+    # Parents
+    father = _person("Father", gender="male", birth_year=1960)
+    mother = _person("Mother", gender="female", birth_year=1963)
+    # Father's parallel cousins (children of gf_p_ebro)
+    f_elder_m_c = _person("FElderMC", gender="male", birth_year=1955)  # elder than father (1960)
+    f_younger_m_c = _person("FYoungerMC", gender="male", birth_year=1965)  # younger than father
+    f_f_c = _person("FFC", gender="female", birth_year=1962)  # Athai
+    f_dateless_m_c = _person("FDatelessMC", gender="male")  # dateless!
+    # Father's cross-cousin (child of gf_p_sis -> NOT parallel!)
+    f_cross_f_c = _person("FCrossFC", gender="female", birth_year=1962)
+    # Mother's parallel cousins (children of gm_m_ysis)
+    m_elder_f_c = _person("MElderFC", gender="female", birth_year=1958)  # elder than mother (1963)
+    m_younger_f_c = _person("MYoungerFC", gender="female", birth_year=1967)  # younger
+    m_m_c = _person("MMC", gender="male", birth_year=1964)  # Maama
+    m_dateless_f_c = _person("MDatelessFC", gender="female")  # dateless!
+
+    # Ego + children of parallel cousins (for reverse 4-hop rules)
+    ego_m = _person("EgoM", gender="male", birth_year=1990)
+    ego_f = _person("EgoF", gender="female", birth_year=1992)
+    child_of_f_f_c_m = _person("ChildOfFFCM", gender="male", birth_year=1991)
+    child_of_f_f_c_f = _person("ChildOfFFCF", gender="female", birth_year=1993)
+    child_of_f_m_c_m = _person("ChildOfFMCM", gender="male", birth_year=1991)
+    child_of_f_m_c_f = _person("ChildOfFMCF", gender="female", birth_year=1994)
+
+    gg_m_f = _person("GGMF", gender="male", birth_year=1902)
+    gg_m_m = _person("GGMM", gender="female", birth_year=1906)
+
+    graph = FamilyGraph(
+        schemaVersion=1,
+        people=[
+            ggf, ggm, gg_m_f, gg_m_m,
+            gf_p, gf_p_ebro, gf_p_sis, gm_m, gm_m_ysis,
+            father, mother,
+            f_elder_m_c, f_younger_m_c, f_f_c, f_dateless_m_c, f_cross_f_c,
+            m_elder_f_c, m_younger_f_c, m_m_c, m_dateless_f_c,
+            ego_m, ego_f,
+            child_of_f_f_c_m, child_of_f_f_c_f, child_of_f_m_c_m, child_of_f_m_c_f,
+        ],
+        unions=[
+            _union([ggf.id, ggm.id], [gf_p_ebro.id, gf_p.id, gf_p_sis.id], birth_order_known=True),
+            _union([gg_m_f.id, gg_m_m.id], [gm_m.id, gm_m_ysis.id], birth_order_known=True),
+            _union([gf_p.id], [father.id]),
+            _union([gm_m.id], [mother.id]),
+            _union([father.id, mother.id], [ego_m.id, ego_f.id], birth_order_known=True),
+            _union(
+                [gf_p_ebro.id],
+                [f_elder_m_c.id, f_younger_m_c.id, f_f_c.id, f_dateless_m_c.id],
+                birth_order_known=True,
+            ),
+            _union([gf_p_sis.id], [f_cross_f_c.id]),
+            _union(
+                [gm_m_ysis.id],
+                [m_elder_f_c.id, m_younger_f_c.id, m_m_c.id, m_dateless_f_c.id],
+                birth_order_known=True,
+            ),
+            _union([f_f_c.id], [child_of_f_f_c_m.id, child_of_f_f_c_f.id]),
+            _union([f_elder_m_c.id], [child_of_f_m_c_m.id, child_of_f_m_c_f.id]),
+        ],
+    )
+    validate_graph(graph)
+
+    # Kollu 3-gen direct
+    assert (
+        format_kinship_path(
+            solve_kinship_paths(graph, ego_m.id, ggf.id)[0], "ta-IN"
+        ).primaryLabel
+        == "Kollu Thatha / கொள்ளுத் தாத்தா"
+    )
+    assert (
+        format_kinship_path(
+            solve_kinship_paths(graph, ego_m.id, ggm.id)[0], "ta-IN"
+        ).primaryLabel
+        == "Kollu Paati / கொள்ளுப் பாட்டி"
+    )
+    assert (
+        format_kinship_path(
+            solve_kinship_paths(graph, ggf.id, ego_m.id)[0], "ta-IN"
+        ).primaryLabel
+        == "Kollu Peran / கொள்ளுப் பேரன்"
+    )
+    assert (
+        format_kinship_path(
+            solve_kinship_paths(graph, ggf.id, ego_f.id)[0], "ta-IN"
+        ).primaryLabel
+        == "Kollu Pethi / கொள்ளுப் பேத்தி"
+    )
+
+    # Forward 4-hop parallel classificatory labels
+    p_periyappa = solve_kinship_paths(graph, ego_m.id, f_elder_m_c.id)[0]
+    assert p_periyappa.parentVsTargetSeniority == "elder"
+    assert format_kinship_path(p_periyappa, "ta-IN").primaryLabel == "Periyappa / பெரியப்பா"
+
+    p_chithappa = solve_kinship_paths(graph, ego_m.id, f_younger_m_c.id)[0]
+    assert p_chithappa.parentVsTargetSeniority == "younger"
+    assert format_kinship_path(p_chithappa, "ta-IN").primaryLabel == "Chithappa / சித்தப்பா"
+
+    p_athai = solve_kinship_paths(graph, ego_m.id, f_f_c.id)[0]
+    assert format_kinship_path(p_athai, "ta-IN").primaryLabel == "Athai / அத்தை"
+
+    # Dateless cousin: grandparent sibling birth order MUST NOT leak into parentVsTargetSeniority!
+    p_dateless_f = solve_kinship_paths(graph, ego_m.id, f_dateless_m_c.id)[0]
+    assert p_dateless_f.parentVsTargetSeniority == "unknown"
+    lbl_dateless_f = format_kinship_path(p_dateless_f, "ta-IN")
+    assert lbl_dateless_f.primaryLabel == "Periyappa / Chithappa"
+    assert lbl_dateless_f.fallbackApplied is True
+
+    # Maternal side forward 4-hop
+    p_periyamma = solve_kinship_paths(graph, ego_m.id, m_elder_f_c.id)[0]
+    assert p_periyamma.parentVsTargetSeniority == "elder"
+    assert format_kinship_path(p_periyamma, "ta-IN").primaryLabel == "Periyamma / பெரியம்மா"
+
+    p_chithi = solve_kinship_paths(graph, ego_m.id, m_younger_f_c.id)[0]
+    assert p_chithi.parentVsTargetSeniority == "younger"
+    assert format_kinship_path(p_chithi, "ta-IN").primaryLabel == "Chithi / சித்தி"
+
+    p_maama = solve_kinship_paths(graph, ego_m.id, m_m_c.id)[0]
+    assert format_kinship_path(p_maama, "ta-IN").primaryLabel == "Maama / மாமா"
+
+    p_dateless_m = solve_kinship_paths(graph, ego_m.id, m_dateless_f_c.id)[0]
+    assert p_dateless_m.parentVsTargetSeniority == "unknown"
+    lbl_dateless_m = format_kinship_path(p_dateless_m, "ta-IN")
+    assert lbl_dateless_m.primaryLabel == "Periyamma / Chithi"
+    assert lbl_dateless_m.fallbackApplied is True
+
+    # Non-parallel parent's cross-cousin -> descriptive OOV fallback
+    p_cross = solve_kinship_paths(graph, ego_m.id, f_cross_f_c.id)[0]
+    lbl_cross = format_kinship_path(p_cross, "ta-IN")
+    assert lbl_cross.fallbackApplied is True
+    assert "Father's Father's" in lbl_cross.primaryLabel
+
+    # Reverse 4-hop parallel rules
+    # From f_elder_m_c (male) to child of f_f_c (female) -> Marumagan / Marumagal
+    rev_m = solve_kinship_paths(graph, f_elder_m_c.id, child_of_f_f_c_m.id)[0]
+    assert format_kinship_path(rev_m, "ta-IN").primaryLabel == "Marumagan / மருமகன்"
+    rev_f = solve_kinship_paths(graph, f_elder_m_c.id, child_of_f_f_c_f.id)[0]
+    assert format_kinship_path(rev_f, "ta-IN").primaryLabel == "Marumagal / மருமகள்"
+
+    # From f_f_c (female) to child of f_elder_m_c (male) -> Marumagan / Marumagal
+    rev_m2 = solve_kinship_paths(graph, f_f_c.id, child_of_f_m_c_m.id)[0]
+    assert format_kinship_path(rev_m2, "ta-IN").primaryLabel == "Marumagan / மருமகன்"
+
+    # Same gender (father male -> f_elder_m_c's children) -> Cousin's Son / Daughter fallback
+    rev_same_m = solve_kinship_paths(graph, father.id, child_of_f_m_c_m.id)[0]
+    lbl_same_m = format_kinship_path(rev_same_m, "ta-IN")
+    assert lbl_same_m.primaryLabel == "Cousin's Son"
+    assert lbl_same_m.fallbackApplied is True
+    rev_same_f = solve_kinship_paths(graph, father.id, child_of_f_m_c_f.id)[0]
+    lbl_same_f = format_kinship_path(rev_same_f, "ta-IN")
+    assert lbl_same_f.primaryLabel == "Cousin's Daughter"
+    assert lbl_same_f.fallbackApplied is True
+
+    # Exhaustive all-pairs parity on the entire graph
+    for ego in graph.people:
+        batch = solve_primary_paths_from_ego(graph, ego.id)
+        for target in graph.people:
+            if target.id == ego.id:
+                assert target.id not in batch
+                continue
+            pw = solve_kinship_paths(graph, ego.id, target.id)
+            if pw:
+                assert batch[target.id] == pw[0]
+            else:
+                assert target.id not in batch
