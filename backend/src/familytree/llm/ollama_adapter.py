@@ -52,6 +52,11 @@ def _is_valid_non_bool_int(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _remaining_budget(started: float, budget: float) -> float:
+    """Return remaining seconds without `(t + budget) - t` float cancellation."""
+    return budget - max(0.0, time.monotonic() - started)
+
+
 def _matches_model_tag(candidate: Any, configured_model: str) -> bool:
     if not isinstance(candidate, str):
         return False
@@ -276,11 +281,11 @@ class OllamaAdapter:
             guidance="Local Ollama is not running. Start Ollama and click Retry.",
         )
 
-        deadline = time.monotonic() + _STATUS_PROBE_TIMEOUT_SECONDS
+        started = time.monotonic()
         async with self._build_client(
             validated_url, timeout_seconds=_STATUS_PROBE_TIMEOUT_SECONDS
         ) as client:
-            tags_remaining = deadline - time.monotonic()
+            tags_remaining = _remaining_budget(started, _STATUS_PROBE_TIMEOUT_SECONDS)
             if tags_remaining <= 0:
                 return offline_status
             model_available = await self._probe_tags_model_available(
@@ -295,7 +300,7 @@ class OllamaAdapter:
             size_vram_bytes: int | None = None
             warnings: list[WarningItem] = []
 
-            ps_remaining = deadline - time.monotonic()
+            ps_remaining = _remaining_budget(started, _STATUS_PROBE_TIMEOUT_SECONDS)
             if ps_remaining > 0:
                 ps_ok, matched_ps = await self._probe_ps_entry(
                     client, timeout_seconds=ps_remaining
@@ -382,7 +387,7 @@ class OllamaAdapter:
 
         async with self._lock:
             start = time.perf_counter()
-            deadline = time.monotonic() + self._timeout_seconds
+            started = time.monotonic()
             prompt_tokens_total = 0
             completion_tokens_total = 0
             has_prompt_tokens = False
@@ -433,7 +438,7 @@ class OllamaAdapter:
                 nonlocal prompt_tokens_total, completion_tokens_total
                 nonlocal has_prompt_tokens, has_completion_tokens
 
-                remaining = deadline - time.monotonic()
+                remaining = _remaining_budget(started, float(self._timeout_seconds))
                 if remaining <= 0:
                     raise _make_timeout_error()
 
@@ -554,7 +559,7 @@ class OllamaAdapter:
                         metrics=_make_metrics(schema_valid=True, error_type="none"),
                     )
 
-                if deadline - time.monotonic() <= 0:
+                if _remaining_budget(started, float(self._timeout_seconds)) <= 0:
                     raise _make_timeout_error()
 
                 retry_triggered = True

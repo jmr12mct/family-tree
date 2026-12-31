@@ -876,15 +876,24 @@ def test_check_status_shares_single_probe_deadline(
         assert seen_read_timeouts["/api/tags"] <= 0.35
         assert seen_read_timeouts["/api/ps"] < 0.25
 
-        # Exhausted deadline after /api/tags skips /api/ps cleanly
+        # Exhausted deadline after /api/tags skips /api/ps cleanly; large uptime avoids
+        # `(t + 0.35) - t` IEEE-754 cancellation above 0.35
         ps_called = False
-        clock_now = 100.0
+        clock_now = 500_000.0
+        exhausted_tags_timeout: float | None = None
 
         def fake_monotonic() -> float:
             return clock_now
 
         async def exhausting_handler(request: httpx.Request) -> httpx.Response:
-            nonlocal clock_now, ps_called
+            nonlocal clock_now, ps_called, exhausted_tags_timeout
+            timeout_ext = request.extensions.get("timeout", {})
+            if (
+                request.url.path == "/api/tags"
+                and isinstance(timeout_ext, dict)
+                and isinstance(timeout_ext.get("read"), (int, float))
+            ):
+                exhausted_tags_timeout = float(timeout_ext["read"])
             if request.url.path == "/api/tags":
                 clock_now += 0.40
                 return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
@@ -900,6 +909,8 @@ def test_check_status_shares_single_probe_deadline(
         assert exhausted_status.ollamaReachable is True
         assert exhausted_status.modelAvailable is True
         assert exhausted_status.modelLoaded is False
+        assert exhausted_tags_timeout is not None
+        assert exhausted_tags_timeout <= 0.35
         assert ps_called is False
 
     asyncio.run(_run())
