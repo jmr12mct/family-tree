@@ -4,10 +4,12 @@ import asyncio
 import json
 import logging
 import sqlite3
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -17,6 +19,7 @@ from familytree.config import Settings
 from familytree.errors import AppError
 from familytree.graph_engine import create_person
 from familytree.ingestion.schemas import (
+    STAGE1_PROMPT_VERSION,
     ExtractedClaim,
     ExtractedPerson,
     Stage1Extraction,
@@ -24,7 +27,12 @@ from familytree.ingestion.schemas import (
 from familytree.llm import OllamaAdapter
 from familytree.main import create_app
 from familytree.models import PersonCreate
-from familytree.observability import LlmCallTelemetry, ProposalOutcomeEvent, TelemetryLogger
+from familytree.observability import (
+    LlmCallTelemetry,
+    ProposalOutcomeEvent,
+    TelemetryLogger,
+    summarize_proposal_outcomes,
+)
 from familytree.storage import SnapshotStore
 
 
@@ -510,7 +518,11 @@ def test_storage_expected_snapshot_id_and_apply_toctou_race(
         real_run_mutation = app.state.store.run_mutation
 
         def racing_run_mutation(
-            action_type: Any, mutator: Any, expected_snapshot_id: int | None = None
+            action_type: Any,
+            mutator: Any,
+            expected_snapshot_id: int | None = None,
+            request_id: str | None = None,
+            prompt_version: str | None = None,
         ) -> Any:
             # Sneak a concurrent mutation in before checking expected_snapshot_id
             real_run_mutation(
@@ -521,6 +533,8 @@ def test_storage_expected_snapshot_id_and_apply_toctou_race(
                 action_type,
                 mutator,
                 expected_snapshot_id=expected_snapshot_id,
+                request_id=request_id,
+                prompt_version=prompt_version,
             )
 
         monkeypatch.setattr(app.state.store, "run_mutation", racing_run_mutation)
@@ -766,6 +780,44 @@ def test_five_path_canary_pii_negative_suite(
             for c in all_canaries:
                 assert c not in r_reject.text
 
+            # Invalid requestId / promptVersion containing canaries must return 422 without echo
+            for endpoint, base_body in (
+                (
+                    "/api/ingestion/apply",
+                    {
+                        "baseSnapshotId": prop["baseSnapshotId"],
+                        "extraction": prop["extraction"],
+                        "resolutions": {},
+                    },
+                ),
+                (
+                    "/api/ingestion/reject",
+                    {"claimedCount": 1, "ambiguityCount": 0, "quarantinedCount": 0},
+                ),
+            ):
+                r_bad_req_id = client.post(
+                    f"{endpoint}?q={canary_query}",
+                    json={**base_body, "requestId": f"not-a-uuid-{canary_db_param}"},
+                )
+                assert r_bad_req_id.status_code == 422
+                for c in all_canaries:
+                    assert c not in r_bad_req_id.text
+
+                r_bad_pv = client.post(
+                    f"{endpoint}?q={canary_query}",
+                    json={**base_body, "promptVersion": f"bad version {canary_note}"},
+                )
+                assert r_bad_pv.status_code == 422
+                for c in all_canaries:
+                    assert c not in r_bad_pv.text
+
+            # Undo applied batch so undone_after_apply telemetry is also canary-checked;
+            # response returns restored graph (anchor canary_person), never other canaries.
+            r_undo = client.post(f"/api/graph/undo?q={canary_query}", json={})
+            assert r_undo.status_code == 200
+            for c in (canary_note, canary_llm_raw, canary_db_param, canary_query):
+                assert c not in r_undo.text
+
     # Assert zero canary strings in any familytree.* logs or JSONL telemetry files
     for c in all_canaries:
         assert c not in caplog.text
@@ -989,3 +1041,259 @@ def test_ingestion_status_reports_warmup_and_cancels_on_shutdown(tmp_path: Path)
         assert adapter_cancel._lock.locked() is False  # noqa: SLF001
 
     asyncio.run(_run())
+
+
+def test_request_id_prompt_version_audit_trail_and_undo_telemetry(tmp_path: Path) -> None:
+    extraction_payload = {
+        "people": [{"tempId": "p1", "displayName": "Revathi", "gender": "female"}],
+        "claims": [
+            {
+                "claimId": "c1",
+                "subjectRef": "p1",
+                "objectRef": "ANCHOR",
+                "claimKind": "direct",
+                "directRelation": "sibling_of",
+            }
+        ],
+        "ambiguityNotes": [],
+    }
+
+    def ok_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "message": {"content": json.dumps(extraction_payload)},
+                "prompt_eval_count": 90,
+                "eval_count": 30,
+            },
+        )
+
+    _, client, db_path, log_dir = _make_app_and_client(tmp_path / "audit", ok_handler)
+    with client:
+        anchor_id = _create_person(client, "Anand", "male")
+
+        # Extract returns valid UUID requestId + STAGE1_PROMPT_VERSION
+        r_ext = client.post(
+            "/api/ingestion/extract",
+            json={"noteText": "Revathi is my sister.", "anchorPersonId": anchor_id},
+        )
+        assert r_ext.status_code == 200
+        proposal = r_ext.json()
+        req_id = proposal["metrics"]["requestId"]
+        prompt_ver = proposal["metrics"]["promptVersion"]
+        assert str(UUID(req_id)) == req_id
+        assert prompt_ver == STAGE1_PROMPT_VERSION
+
+        llm_rows = _read_jsonl(log_dir / "llm_telemetry.jsonl")
+        assert len(llm_rows) == 1
+        assert llm_rows[0]["requestId"] == req_id
+        assert llm_rows[0]["promptVersion"] == STAGE1_PROMPT_VERSION
+
+        # Apply persists request_id & prompt_version into graph_snapshots and approved telemetry
+        r_apply = client.post(
+            "/api/ingestion/apply",
+            json={
+                "baseSnapshotId": proposal["baseSnapshotId"],
+                "extraction": proposal["extraction"],
+                "resolutions": {"anchorPersonId": anchor_id},
+                "requestId": req_id,
+                "promptVersion": prompt_ver,
+            },
+        )
+        assert r_apply.status_code == 200
+
+        conn = sqlite3.connect(str(db_path))
+        try:
+            snap_row = conn.execute(
+                """
+                SELECT action_type, request_id, prompt_version
+                FROM graph_snapshots
+                ORDER BY id DESC
+                LIMIT 1;
+                """
+            ).fetchone()
+            assert snap_row == ("ingestion_apply", req_id, STAGE1_PROMPT_VERSION)
+        finally:
+            conn.close()
+
+        # Undo emits undone_after_apply carrying exact requestId & promptVersion
+        r_undo = client.post("/api/graph/undo", json={})
+        assert r_undo.status_code == 200
+
+        # Manual edit + undo must NOT emit undone_after_apply
+        _create_person(client, "ManualPerson", "male")
+        assert client.post("/api/graph/undo", json={}).status_code == 200
+        # Undo anchor creation back to baseline, then baseline 409 must NOT emit event
+        assert client.post("/api/graph/undo", json={}).status_code == 200
+        r_base = client.post("/api/graph/undo", json={})
+        assert r_base.status_code == 409
+
+        # Reject and stale_rejected preserve requestId & promptVersion
+        r_rej = client.post(
+            "/api/ingestion/reject",
+            json={
+                "claimedCount": 1,
+                "ambiguityCount": 0,
+                "quarantinedCount": 0,
+                "requestId": req_id,
+                "promptVersion": prompt_ver,
+            },
+        )
+        assert r_rej.status_code == 200
+
+        r_stale = client.post(
+            "/api/ingestion/apply",
+            json={
+                "baseSnapshotId": 99999,
+                "extraction": proposal["extraction"],
+                "resolutions": {},
+                "requestId": req_id,
+                "promptVersion": prompt_ver,
+            },
+        )
+        assert r_stale.status_code == 409
+
+    outcomes = _read_jsonl(log_dir / "proposal_outcomes.jsonl")
+    assert [(o["outcome"], o.get("requestId"), o.get("promptVersion")) for o in outcomes] == [
+        ("approved", req_id, STAGE1_PROMPT_VERSION),
+        ("undone_after_apply", req_id, STAGE1_PROMPT_VERSION),
+        ("rejected", req_id, STAGE1_PROMPT_VERSION),
+        ("stale_rejected", req_id, STAGE1_PROMPT_VERSION),
+    ]
+    assert outcomes[1]["claimedCount"] == 0
+    assert outcomes[1]["materializedPersonCount"] == 0
+
+
+def test_summarize_proposal_outcomes_and_cli(tmp_path: Path) -> None:
+    log_dir = tmp_path / "logs"
+    log_path = log_dir / "proposal_outcomes.jsonl"
+
+    # Missing file -> all zeros, rate=None
+    missing = summarize_proposal_outcomes(log_path)
+    assert missing.approvedCount == 0
+    assert missing.undoneAfterApplyCount == 0
+    assert missing.escapedGraphErrorRate is None
+    assert missing.byPromptVersion == {}
+    assert missing.skippedMalformedLines == 0
+
+    # Empty file -> all zeros, rate=None
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path.write_text("", encoding="utf-8")
+    empty = summarize_proposal_outcomes(log_path)
+    assert empty.approvedCount == 0
+    assert empty.escapedGraphErrorRate is None
+    assert empty.skippedMalformedLines == 0
+
+    # Mixed legacy (missing promptVersion), versioned, zero-approved version, and malformed lines
+    lines = [
+        # Pre-Slice-4 legacy line without promptVersion/requestId
+        json.dumps(
+            {
+                "timestamp": "2026-01-01T00:00:00+00:00",
+                "outcome": "approved",
+                "claimedCount": 2,
+                "materializedPersonCount": 2,
+                "materializedUnionCount": 1,
+                "ambiguityCount": 0,
+                "quarantinedCount": 0,
+            }
+        ),
+        json.dumps(
+            ProposalOutcomeEvent(
+                outcome="approved",
+                requestId=str(uuid4()),
+                promptVersion="stage1-v1.0.0",
+                claimedCount=1,
+            ).model_dump(mode="json")
+        ),
+        json.dumps(
+            ProposalOutcomeEvent(
+                outcome="approved",
+                requestId=str(uuid4()),
+                promptVersion="stage1-v1.0.0",
+                claimedCount=1,
+            ).model_dump(mode="json")
+        ),
+        json.dumps(
+            ProposalOutcomeEvent(
+                outcome="undone_after_apply",
+                requestId=str(uuid4()),
+                promptVersion="stage1-v1.0.0",
+            ).model_dump(mode="json")
+        ),
+        json.dumps(
+            ProposalOutcomeEvent(
+                outcome="stale_rejected",
+                requestId=str(uuid4()),
+                promptVersion="stage1-v1.0.0",
+            ).model_dump(mode="json")
+        ),
+        json.dumps(
+            ProposalOutcomeEvent(
+                outcome="rejected",
+                requestId=str(uuid4()),
+                promptVersion="stage1-v1.1.0",
+            ).model_dump(mode="json")
+        ),
+        "{not valid json",
+        json.dumps({"outcome": "unknown_event", "extra_field": "bad"}),
+        "",
+    ]
+    log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    summary = summarize_proposal_outcomes(log_path)
+    assert summary.approvedCount == 3
+    assert summary.undoneAfterApplyCount == 1
+    assert summary.rejectedCount == 1
+    assert summary.staleRejectedCount == 1
+    assert summary.escapedGraphErrorRate == round(1 / 3, 4)
+    assert summary.skippedMalformedLines == 2
+
+    assert set(summary.byPromptVersion.keys()) == {"unknown", "stage1-v1.0.0", "stage1-v1.1.0"}
+    assert summary.byPromptVersion["unknown"].approvedCount == 1
+    assert summary.byPromptVersion["unknown"].escapedGraphErrorRate == 0.0
+    assert summary.byPromptVersion["stage1-v1.0.0"].approvedCount == 2
+    assert summary.byPromptVersion["stage1-v1.0.0"].undoneAfterApplyCount == 1
+    assert summary.byPromptVersion["stage1-v1.0.0"].staleRejectedCount == 1
+    assert summary.byPromptVersion["stage1-v1.0.0"].escapedGraphErrorRate == 0.5
+    assert summary.byPromptVersion["stage1-v1.1.0"].approvedCount == 0
+    assert summary.byPromptVersion["stage1-v1.1.0"].rejectedCount == 1
+    assert summary.byPromptVersion["stage1-v1.1.0"].escapedGraphErrorRate is None
+
+    assert TelemetryLogger(log_dir).summarize_outcomes() == summary
+
+    # CLI --json output
+    proc_json = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "familytree.observability.telemetry",
+            "--log-dir",
+            str(log_dir),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    parsed_cli = json.loads(proc_json.stdout)
+    assert parsed_cli == summary.model_dump(mode="json")
+
+    # CLI human-readable output
+    proc_text = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "familytree.observability.telemetry",
+            "--log-dir",
+            str(log_dir),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Escaped error rate" in proc_text.stdout
+    assert "stage1-v1.0.0" in proc_text.stdout
+    assert "stage1-v1.1.0" in proc_text.stdout
+    assert "unknown" in proc_text.stdout
+    assert "Skipped malformed:  2" in proc_text.stdout

@@ -3,13 +3,21 @@ from __future__ import annotations
 import shutil
 import sqlite3
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
 from familytree.errors import AppError
 from familytree.graph_engine import create_person, create_union, update_union
-from familytree.models import PartialDate, PersonCreate, UnionCreate, UnionUpdate
-from familytree.storage import MAX_SNAPSHOTS, SnapshotStore
+from familytree.models import (
+    FamilyGraph,
+    PartialDate,
+    Person,
+    PersonCreate,
+    UnionCreate,
+    UnionUpdate,
+)
+from familytree.storage import MAX_SNAPSHOTS, PoppedSnapshotMetadata, SnapshotStore
 
 
 def test_store_init_persistence_and_clean_windows_cleanup(tmp_path: Path) -> None:
@@ -236,5 +244,140 @@ def test_move_existing_children_atomic_snapshot_and_rollback(tmp_path: Path) -> 
         # Single undo restores both target union and pruned solo source union.
         undone = store.undo()
         assert undone.graph == before.graph
+    finally:
+        store.close()
+
+
+def test_legacy_five_column_migration_is_idempotent(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    existing_person = Person(id=uuid4(), displayName="Kamala", gender="female")
+    existing_graph = FamilyGraph(schemaVersion=1, people=[existing_person], unions=[])
+
+    # Create pre-Slice-4 5-column table with one existing snapshot row.
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute(
+            """
+            CREATE TABLE graph_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                schema_version INTEGER NOT NULL,
+                action_type TEXT NOT NULL,
+                graph_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO graph_snapshots (schema_version, action_type, graph_json, created_at)
+            VALUES (?, ?, ?, ?);
+            """,
+            (1, "person_create", existing_graph.model_dump_json(), "2026-01-01T00:00:00+00:00"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    store = SnapshotStore(db_path)
+    try:
+        state = store.get_head_state()
+        assert [p.displayName for p in state.graph.people] == ["Kamala"]
+
+        conn = sqlite3.connect(str(db_path))
+        try:
+            cols = [
+                row[1] for row in conn.execute("PRAGMA table_info(graph_snapshots);").fetchall()
+            ]
+            assert "request_id" in cols
+            assert "prompt_version" in cols
+            row = conn.execute(
+                "SELECT id, action_type, request_id, prompt_version FROM graph_snapshots;"
+            ).fetchone()
+            assert row == (1, "person_create", None, None)
+        finally:
+            conn.close()
+
+        # Re-running initialize() must stay idempotent without altering the row.
+        store.initialize()
+        assert [p.displayName for p in store.get_head_state().graph.people] == ["Kamala"]
+    finally:
+        store.close()
+
+
+def test_request_id_prompt_version_persistence_and_undo_callback_before_delete(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "audit.db"
+    store = SnapshotStore(db_path)
+    req_id = str(uuid4())
+    prompt_ver = "stage1-v1.0.0"
+
+    try:
+        store.run_mutation(
+            "ingestion_apply",
+            lambda head: create_person(head, PersonCreate(displayName="Senthil", gender="male")),
+            request_id=req_id,
+            prompt_version=prompt_ver,
+        )
+
+        conn = sqlite3.connect(str(db_path))
+        try:
+            row = conn.execute(
+                """
+                SELECT id, action_type, request_id, prompt_version
+                FROM graph_snapshots
+                ORDER BY id DESC
+                LIMIT 1;
+                """
+            ).fetchone()
+            assert row is not None
+            applied_id = int(row[0])
+            assert row[1] == "ingestion_apply"
+            assert row[2] == req_id
+            assert row[3] == prompt_ver
+        finally:
+            conn.close()
+
+        observed: list[tuple[PoppedSnapshotMetadata, bool]] = []
+
+        def _on_before_delete(meta: PoppedSnapshotMetadata) -> None:
+            # Verify from an independent SQLite connection that the row still exists pre-delete.
+            check_conn = sqlite3.connect(str(db_path))
+            try:
+                found = check_conn.execute(
+                    "SELECT 1 FROM graph_snapshots WHERE id = ?;",
+                    (meta.snapshot_id,),
+                ).fetchone()
+                observed.append((meta, found is not None))
+            finally:
+                check_conn.close()
+
+        undone = store.undo(on_before_delete=_on_before_delete)
+        assert undone.canUndo is False
+        assert len(observed) == 1
+        meta, existed_before_delete = observed[0]
+        assert existed_before_delete is True
+        assert meta.snapshot_id == applied_id
+        assert meta.action_type == "ingestion_apply"
+        assert meta.request_id == req_id
+        assert meta.prompt_version == prompt_ver
+
+        # After undo commits, the popped row must be gone.
+        conn = sqlite3.connect(str(db_path))
+        try:
+            gone = conn.execute(
+                "SELECT 1 FROM graph_snapshots WHERE id = ?;",
+                (applied_id,),
+            ).fetchone()
+            assert gone is None
+        finally:
+            conn.close()
+
+        # Calling undo at baseline must NOT invoke on_before_delete.
+        baseline_calls: list[PoppedSnapshotMetadata] = []
+        with pytest.raises(AppError) as err:
+            store.undo(on_before_delete=baseline_calls.append)
+        assert err.value.code == "ERR_NOTHING_TO_UNDO"
+        assert baseline_calls == []
     finally:
         store.close()

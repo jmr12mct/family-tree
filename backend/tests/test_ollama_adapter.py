@@ -692,3 +692,145 @@ def test_warmup_errors_clear_state_without_retry_and_cancel_cleans_up(
         assert adapter_cancel._lock.locked() is False  # noqa: SLF001
 
     asyncio.run(_run())
+
+
+def test_extract_structured_propagates_prompt_version_all_paths(tmp_path: Path) -> None:
+    async def _run() -> None:
+        settings = Settings(db_path=tmp_path / "pv.db")
+
+        # 1. Default prompt_version -> "unknown"; explicit prompt_version -> propagated
+        def ok_handler(_req: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={"message": {"role": "assistant", "content": '{"name":"Arun","count":1}'}},
+            )
+
+        ok_adapter = OllamaAdapter(settings, transport=httpx.MockTransport(ok_handler))
+        default_res = await ok_adapter.extract_structured(
+            system_prompt="sys", user_prompt="usr", response_model=_SimpleSchema
+        )
+        assert default_res.metrics.promptVersion == "unknown"
+
+        explicit_res = await ok_adapter.extract_structured(
+            system_prompt="sys",
+            user_prompt="usr",
+            response_model=_SimpleSchema,
+            prompt_version="stage1-v1.0.0",
+        )
+        assert explicit_res.metrics.promptVersion == "stage1-v1.0.0"
+
+        # 2. Retry recovery preserves prompt_version
+        attempts = 0
+
+        def retry_ok_handler(_req: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            content = (
+                '{"name":"Arun","count":"bad"}'
+                if attempts == 1
+                else '{"name":"Arun","count":2}'
+            )
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
+
+        retry_adapter = OllamaAdapter(settings, transport=httpx.MockTransport(retry_ok_handler))
+        retry_res = await retry_adapter.extract_structured(
+            system_prompt="sys",
+            user_prompt="usr",
+            response_model=_SimpleSchema,
+            prompt_version="stage1-v1.2.3",
+        )
+        assert retry_res.metrics.retryTriggered is True
+        assert retry_res.metrics.promptVersion == "stage1-v1.2.3"
+
+        # 3. Busy (429) early return preserves prompt_version
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_handler(_req: httpx.Request) -> httpx.Response:
+            entered.set()
+            await release.wait()
+            return httpx.Response(
+                200,
+                json={"message": {"role": "assistant", "content": '{"name":"Meena","count":1}'}},
+            )
+
+        busy_adapter = OllamaAdapter(settings, transport=httpx.MockTransport(slow_handler))
+        first = asyncio.create_task(
+            busy_adapter.extract_structured(
+                system_prompt="sys",
+                user_prompt="usr",
+                response_model=_SimpleSchema,
+                prompt_version="stage1-v9.9.9",
+            )
+        )
+        await entered.wait()
+        with pytest.raises(AdapterCallFailedError) as busy_exc:
+            await busy_adapter.extract_structured(
+                system_prompt="sys",
+                user_prompt="usr",
+                response_model=_SimpleSchema,
+                prompt_version="stage1-v2.0.0",
+            )
+        assert busy_exc.value.metrics.errorType == "busy"
+        assert busy_exc.value.metrics.promptVersion == "stage1-v2.0.0"
+        release.set()
+        assert (await first).metrics.promptVersion == "stage1-v9.9.9"
+
+        # 4. Timeout (503) preserves prompt_version
+        def timeout_handler(req: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("timed out", request=req)
+
+        timeout_adapter = OllamaAdapter(settings, transport=httpx.MockTransport(timeout_handler))
+        with pytest.raises(AdapterCallFailedError) as timeout_exc:
+            await timeout_adapter.extract_structured(
+                system_prompt="sys",
+                user_prompt="usr",
+                response_model=_SimpleSchema,
+                prompt_version="stage1-v1.0.1",
+            )
+        assert timeout_exc.value.metrics.errorType == "timeout"
+        assert timeout_exc.value.metrics.promptVersion == "stage1-v1.0.1"
+
+        # 5. Schema failure after retry (502) preserves prompt_version
+        def bad_schema_handler(_req: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": "{bad"}})
+
+        bad_adapter = OllamaAdapter(settings, transport=httpx.MockTransport(bad_schema_handler))
+        with pytest.raises(AdapterCallFailedError) as schema_exc:
+            await bad_adapter.extract_structured(
+                system_prompt="sys",
+                user_prompt="usr",
+                response_model=_SimpleSchema,
+                prompt_version="stage1-v1.0.2",
+            )
+        assert schema_exc.value.metrics.errorType == "schema_validation"
+        assert schema_exc.value.metrics.promptVersion == "stage1-v1.0.2"
+
+        # 6. Loopback violation (3xx redirect & mutated URL) preserves prompt_version
+        def redirect_handler(_req: httpx.Request) -> httpx.Response:
+            return httpx.Response(302, headers={"Location": "https://evil.example/"})
+
+        redir_adapter = OllamaAdapter(settings, transport=httpx.MockTransport(redirect_handler))
+        with pytest.raises(AdapterCallFailedError) as redir_exc:
+            await redir_adapter.extract_structured(
+                system_prompt="sys",
+                user_prompt="usr",
+                response_model=_SimpleSchema,
+                prompt_version="stage1-v1.0.3",
+            )
+        assert redir_exc.value.metrics.errorType == "loopback_violation"
+        assert redir_exc.value.metrics.promptVersion == "stage1-v1.0.3"
+
+        mutated_adapter = OllamaAdapter(settings, transport=httpx.MockTransport(ok_handler))
+        mutated_adapter._base_url = "https://remote.example:11434"  # noqa: SLF001
+        with pytest.raises(AdapterCallFailedError) as mut_exc:
+            await mutated_adapter.extract_structured(
+                system_prompt="sys",
+                user_prompt="usr",
+                response_model=_SimpleSchema,
+                prompt_version="stage1-v1.0.4",
+            )
+        assert mut_exc.value.metrics.errorType == "loopback_violation"
+        assert mut_exc.value.metrics.promptVersion == "stage1-v1.0.4"
+
+    asyncio.run(_run())

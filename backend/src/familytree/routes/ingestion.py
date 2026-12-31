@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from familytree.errors import AppError, ErrorResponse
 from familytree.graph_engine import MutationResult
 from familytree.ingestion import (
+    STAGE1_PROMPT_VERSION,
     AnchorSummary,
     ExtractionMetricsSummary,
     IngestionApplyRequest,
@@ -24,8 +25,8 @@ from familytree.ingestion import (
 )
 from familytree.llm import AdapterCallFailedError, ExtractionModelAdapter
 from familytree.models import FamilyGraph, GraphMutationResponse
-from familytree.observability import ProposalOutcomeEvent, TelemetryLogger
-from familytree.routes import StoreDep
+from familytree.observability import ProposalOutcomeEvent
+from familytree.routes import StoreDep, TelemetryDep
 
 router = APIRouter(prefix="/api/ingestion", tags=["ingestion"])
 
@@ -37,15 +38,7 @@ def get_llm_adapter(request: Request) -> ExtractionModelAdapter:
     return adapter
 
 
-def get_telemetry(request: Request) -> TelemetryLogger:
-    telemetry = getattr(request.app.state, "telemetry", None)
-    if not isinstance(telemetry, TelemetryLogger):
-        raise AppError("ERR_INTERNAL_ERROR", "Telemetry logger is not initialized.", 500)
-    return telemetry
-
-
 AdapterDep = Annotated[ExtractionModelAdapter, Depends(get_llm_adapter)]
-TelemetryDep = Annotated[TelemetryLogger, Depends(get_telemetry)]
 
 
 @router.get(
@@ -102,6 +95,7 @@ async def extract_from_notes(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             response_model=Stage1Extraction,
+            prompt_version=STAGE1_PROMPT_VERSION,
         )
     except AdapterCallFailedError as exc:
         telemetry.record_llm_metrics(exc.metrics)
@@ -115,6 +109,8 @@ async def extract_from_notes(
         base_snapshot_id=head_state.snapshotId,
     )
     metrics_summary = ExtractionMetricsSummary(
+        requestId=extraction_result.metrics.requestId,
+        promptVersion=extraction_result.metrics.promptVersion,
         model=extraction_result.metrics.model,
         latencyMs=extraction_result.metrics.latencyMs,
         promptTokens=extraction_result.metrics.promptTokens,
@@ -177,6 +173,8 @@ def apply_ingestion(
         telemetry.record_proposal_outcome(
             ProposalOutcomeEvent(
                 outcome="stale_rejected",
+                requestId=payload.requestId,
+                promptVersion=payload.promptVersion,
                 claimedCount=len(payload.extraction.claims),
                 materializedPersonCount=0,
                 materializedUnionCount=0,
@@ -227,12 +225,16 @@ def apply_ingestion(
             "ingestion_apply",
             _mutator,
             expected_snapshot_id=payload.baseSnapshotId,
+            request_id=payload.requestId,
+            prompt_version=payload.promptVersion,
         )
     except AppError as exc:
         if exc.code == "ERR_STALE_SNAPSHOT":
             telemetry.record_proposal_outcome(
                 ProposalOutcomeEvent(
                     outcome="stale_rejected",
+                    requestId=payload.requestId,
+                    promptVersion=payload.promptVersion,
                     claimedCount=len(payload.extraction.claims),
                     materializedPersonCount=0,
                     materializedUnionCount=0,
@@ -247,6 +249,8 @@ def apply_ingestion(
     telemetry.record_proposal_outcome(
         ProposalOutcomeEvent(
             outcome="approved",
+            requestId=payload.requestId,
+            promptVersion=payload.promptVersion,
             claimedCount=len(payload.extraction.claims),
             materializedPersonCount=(
                 diff.newPeopleCount + diff.updatedPeopleCount + diff.reusedPlaceholderCount
@@ -276,6 +280,8 @@ def reject_ingestion(
     telemetry.record_proposal_outcome(
         ProposalOutcomeEvent(
             outcome="rejected",
+            requestId=payload.requestId,
+            promptVersion=payload.promptVersion,
             claimedCount=payload.claimedCount,
             materializedPersonCount=0,
             materializedUnionCount=0,

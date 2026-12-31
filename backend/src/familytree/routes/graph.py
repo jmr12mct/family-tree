@@ -12,7 +12,9 @@ from familytree.models import (
     GraphStateResponse,
     UndoRequest,
 )
-from familytree.routes import StoreDep
+from familytree.observability import ProposalOutcomeEvent
+from familytree.routes import StoreDep, TelemetryDep
+from familytree.storage import PoppedSnapshotMetadata
 
 router = APIRouter(prefix="/api/graph", tags=["graph"])
 
@@ -34,9 +36,20 @@ def get_graph(store: StoreDep) -> GraphStateResponse:
 )
 def undo_graph(
     store: StoreDep,
+    telemetry: TelemetryDep,
     _payload: Annotated[UndoRequest | None, Body()] = None,
 ) -> GraphMutationResponse:
-    return store.undo()
+    def _record_if_ingestion_apply(meta: PoppedSnapshotMetadata) -> None:
+        if meta.action_type == "ingestion_apply":
+            telemetry.record_proposal_outcome(
+                ProposalOutcomeEvent(
+                    outcome="undone_after_apply",
+                    requestId=meta.request_id,
+                    promptVersion=meta.prompt_version,
+                )
+            )
+
+    return store.undo(on_before_delete=_record_if_ingestion_apply)
 
 
 @router.get("/export", response_model=FamilyGraph)
