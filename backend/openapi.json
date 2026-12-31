@@ -633,12 +633,22 @@
             ],
             "title": "Prompttokens"
           },
+          "promptVersion": {
+            "title": "Promptversion",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          },
           "retryTriggered": {
             "title": "Retrytriggered",
             "type": "boolean"
           }
         },
         "required": [
+          "requestId",
+          "promptVersion",
           "model",
           "latencyMs",
           "retryTriggered"
@@ -877,6 +887,28 @@
           "extraction": {
             "$ref": "#/components/schemas/Stage1Extraction"
           },
+          "promptVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promptversion"
+          },
+          "requestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requestid"
+          },
           "resolutions": {
             "$ref": "#/components/schemas/UserResolutions"
           }
@@ -951,11 +983,33 @@
             "title": "Claimedcount",
             "type": "integer"
           },
+          "promptVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promptversion"
+          },
           "quarantinedCount": {
             "default": 0,
             "minimum": 0.0,
             "title": "Quarantinedcount",
             "type": "integer"
+          },
+          "requestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requestid"
           }
         },
         "title": "IngestionRejectRequest",

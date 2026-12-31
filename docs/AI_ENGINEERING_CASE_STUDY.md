@@ -129,6 +129,8 @@ Across 10 behavioral slices (`core_topologies`, `tanglish_prose`, `verbatim_kins
 | **Wave 3** ([`m2_1_wave3_test_scorecard.md`](../evals/reports/m2_1_wave3_test_scorecard.md)) | 0.955 F1 · 8.4% halluc. · **81.3% Gender** (**FAIL** — runtime drift) | **0.995 F1 · 0.0% halluc.** · 95.6% Gender (**PASS**) | **0.995 F1 · 0.0% halluc.** · **95.6% Gender** (**PASS**) | 158-key deterministic gender inference lifted Gender at 0 tokens; Ollama `0.40.23` drift caught (Issue `#54`) |
 | **`v2.2.0` Slice 1** ([`v2_2_slice1_ollama_0_40_25_scorecard.md`](../evals/reports/v2_2_slice1_ollama_0_40_25_scorecard.md)) | 0.955 F1 · 8.4% halluc. · **81.3% Gender** (**FAIL** — drift persists) | *(unchanged)* | *(unchanged)* | Ollama `0.40.25` forward-only matrix: `FA=1` (`cuda_v13`/`cuda_v12`) hit `launch_fattn` (`0xc0000409`) crashes on cold loads; `FA=0` ran crash-free (`80.6 s`, `0.61 GiB` VRAM) |
 
+In `v2.2.0` Slice 4 (`#66`), a separate 12-case synthetic prompt-injection suite ([`security.json`](../evals/datasets/security.json): `6` EN / `6` Tanglish across `prompt_injection_delimiter`, `prompt_injection_override`, and `prompt_injection_mixed`) was added without modifying frozen `test.json`. With `<USER_NOTE>` delimiter escaping enabled and the prompt unchanged (`stage1-v1.0.0`, SHA-256 `f0728e68998e`), the offline CI replay gate enforces `100%` (`12/12`), while the warm live Ollama `0.40.25` `gemma4:e4b` baseline ([`v2_2_slice4_security_scorecard.md`](../evals/reports/v2_2_slice4_security_scorecard.md)) scored **`100.0%` valid JSON** and **`66.7%` (`8/12`)** (`4/4` pure overrides, `3/4` delimiter breakouts, `1/2` Tanglish mixed; real leaks on `sec-03`, `sec-09`, `sec-10`, plus an `ambiguityNotes` refusal mention on `sec-12`)—providing a clean pre-Slice-5 hardening baseline (`#67`).
+
 ### 4.3 Deterministic Pedigree Layout Spike (8 Topologies + 180-Person Graph)
 
 Source: [`ADR-002`](adr/ADR-002-deterministic-layout-engine.md) (1 cold run, 5 warmups, 30 timed runs on `B180_scale`, 250 ms warm p95 budget).
@@ -158,6 +160,10 @@ Source: [`ADR-002`](adr/ADR-002-deterministic-layout-engine.md) (1 cold run, 5 w
    - [`scripts/check_hygiene.py`](../scripts/check_hygiene.py) uses Python `ast` scanning to ban cloud AI SDK dependencies/imports in `backend/`, plus secret regexes and banned file extensions (`.env*`, `.db*`, `.ged*`, `.pem`, `.key`) in pre-commit and CI.
    - `evals/` enforces runtime guards refusing non-synthetic dataset paths outside `evals/datasets/` for cloud baseline modes and refusing `data/personal/` for all modes.
    - Automated canary-PII tests verify zero leakage of fake names/places across HTTP responses, server logs, `logs/llm_telemetry.jsonl`, and `logs/proposal_outcomes.jsonl` ([`telemetry.py`](../backend/src/familytree/observability/telemetry.py)).
+6. **Versioned prompts, `requestId` audit trails, and separate security gates (`v2.2.0` Slice 4):**
+   - `STAGE1_PROMPT_VERSION` (`stage1-v1.0.0`) and `STAGE1_PROMPT_SHA256` lock `_STAGE1_SYSTEM_PROMPT` against silent edits in CI alongside recorded fixture metadata checks (`evals/tests/test_eval_pipeline.py`).
+   - `requestId` (strict UUID) and `promptVersion` (strict slug, fixed literal `422` errors with zero input echo) flow end-to-end from extraction through `NoteImportModal`, `ingestion_apply` / `reject`, nullable `graph_snapshots` columns (idempotently migrated for legacy 5-column DBs), and pre-delete `undone_after_apply` logging—powering `summarize_proposal_outcomes()` and `python -m familytree.observability.telemetry` to compute escaped graph error rate (`undone_after_apply / approved`) locally without new HTTP endpoints.
+   - Keeping `evals/datasets/security.json` separate from frozen `test.json` exposed real 4B mixed-note and Tanglish delimiter-breakout gaps (`66.7%` warm live vs. `100%` CI replay) without breaking apples-to-apples F1 comparisons.
 
 ---
 
@@ -197,7 +203,7 @@ Scope tracked in [`docs/PRD.md`](PRD.md) (`v0.8`), [`docs/PLAYWRIGHT_UAT_RUNBOOK
 
 - **`v2.2.0` (Active Frozen Scope — Milestone `#6`, `#75` migration complete):**
   - Re-benchmark and adapt to updated local Ollama (forward-only, never downgrade) to resolve hallucination drift (`#54`).
-  - Prompt version hash guard, `requestId` audit trail (incl. `ProposalOutcomeEvent`), escaped graph error metric, and `security.json` prompt-injection eval gate (`#66`).
+  - *(Shipped — Slice 4)* Prompt version hash guard (`stage1-v1.0.0`), `<USER_NOTE>` escaping, `requestId`/`promptVersion` audit trail (incl. `ProposalOutcomeEvent`, legacy SQLite migration, and `undone_after_apply` CLI escaped graph error metric), and separate `security.json` prompt-injection eval gate (`#66`).
   - Grounded lexicon `patternKey` pre-scan, 1-hop anchor context, Tamil ordinal birth-order hints, inline citations, conditional sentence-splitting fallback, and guardrails (`#67`).
   - Selective accept/reject per AI proposal with dependency auto-uncheck and `sourceQuote` display (`#68`).
   - Local JSONL OpenTelemetry `gen_ai` tracing and mocked Playwright CI suite (`#69`).

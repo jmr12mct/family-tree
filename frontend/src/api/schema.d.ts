@@ -528,6 +528,10 @@ export interface components {
             model: string;
             /** Prompttokens */
             promptTokens?: number | null;
+            /** Promptversion */
+            promptVersion: string;
+            /** Requestid */
+            requestId: string;
             /** Retrytriggered */
             retryTriggered: boolean;
         };
@@ -632,6 +636,10 @@ export interface components {
             /** Basesnapshotid */
             baseSnapshotId: number;
             extraction: components["schemas"]["Stage1Extraction"];
+            /** Promptversion */
+            promptVersion?: string | null;
+            /** Requestid */
+            requestId?: string | null;
             resolutions?: components["schemas"]["UserResolutions"];
         };
         /** IngestionExtractRequest */
@@ -660,11 +668,15 @@ export interface components {
              * @default 0
              */
             claimedCount: number;
+            /** Promptversion */
+            promptVersion?: string | null;
             /**
              * Quarantinedcount
              * @default 0
              */
             quarantinedCount: number;
+            /** Requestid */
+            requestId?: string | null;
         };
         /** IngestionRejectResponse */
         IngestionRejectResponse: {

@@ -40,6 +40,7 @@ class ExtractionCallMetrics(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     requestId: str
+    promptVersion: str = "unknown"
     model: str
     latencyMs: float
     promptTokens: int | None = None
@@ -78,4 +79,5 @@ class ExtractionModelAdapter(Protocol):
         system_prompt: str,
         user_prompt: str,
         response_model: type[TModel],
+        prompt_version: str = "unknown",
     ) -> ExtractionResult[TModel]: ...
