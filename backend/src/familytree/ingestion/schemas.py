@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any, Literal
@@ -866,6 +867,8 @@ class ProposalDiffSummary(BaseModel):
 class ExtractionMetricsSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    requestId: str
+    promptVersion: str
     model: str
     latencyMs: float
     promptTokens: int | None = None
@@ -921,12 +924,60 @@ class IngestionRecompileRequest(BaseModel):
     resolutions: UserResolutions = Field(default_factory=UserResolutions)
 
 
+PROMPT_VERSION_PATTERN: re.Pattern[str] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_USER_NOTE_TAG_RE: re.Pattern[str] = re.compile(
+    r"<\s*(/?)\s*user_note\b([^>]*)>", re.IGNORECASE
+)
+
+
+def _escape_user_note_delimiters(text: str) -> str:
+    return _USER_NOTE_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}USER_NOTE{m.group(2)}&gt;", text)
+
+
+def _validate_optional_request_id(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("requestId must be a valid UUID.")
+        try:
+            return str(UUID(cleaned))
+        except ValueError as exc:
+            raise ValueError("requestId must be a valid UUID.") from exc
+    raise ValueError("requestId must be a valid UUID.")
+
+
+def _validate_optional_prompt_version(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if PROMPT_VERSION_PATTERN.fullmatch(cleaned):
+            return cleaned
+    raise ValueError("promptVersion must be a valid version identifier.")
+
+
 class IngestionApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     baseSnapshotId: int = Field(ge=0)
     extraction: Stage1Extraction
     resolutions: UserResolutions = Field(default_factory=UserResolutions)
+    requestId: str | None = None
+    promptVersion: str | None = None
+
+    @field_validator("requestId", mode="before")
+    @classmethod
+    def _validate_request_id(cls, value: Any) -> str | None:
+        return _validate_optional_request_id(value)
+
+    @field_validator("promptVersion", mode="before")
+    @classmethod
+    def _validate_prompt_version(cls, value: Any) -> str | None:
+        return _validate_optional_prompt_version(value)
 
 
 class IngestionRejectRequest(BaseModel):
@@ -935,6 +986,18 @@ class IngestionRejectRequest(BaseModel):
     claimedCount: int = Field(default=0, ge=0)
     ambiguityCount: int = Field(default=0, ge=0)
     quarantinedCount: int = Field(default=0, ge=0)
+    requestId: str | None = None
+    promptVersion: str | None = None
+
+    @field_validator("requestId", mode="before")
+    @classmethod
+    def _validate_request_id(cls, value: Any) -> str | None:
+        return _validate_optional_request_id(value)
+
+    @field_validator("promptVersion", mode="before")
+    @classmethod
+    def _validate_prompt_version(cls, value: Any) -> str | None:
+        return _validate_optional_prompt_version(value)
 
 
 class IngestionRejectResponse(BaseModel):
@@ -1027,6 +1090,10 @@ _STAGE1_SYSTEM_PROMPT = (
 )
 
 
+STAGE1_PROMPT_VERSION: str = "stage1-v1.0.0"
+STAGE1_PROMPT_SHA256: str = hashlib.sha256(_STAGE1_SYSTEM_PROMPT.encode("utf-8")).hexdigest()
+
+
 def build_stage1_prompts(
     note_text: str,
     anchor_summary: AnchorSummary | None = None,
@@ -1042,9 +1109,10 @@ def build_stage1_prompts(
 
     user_parts: list[str] = []
     if anchor_summary is not None:
-        safe_name = json.dumps(anchor_summary.displayName)
+        safe_name = _escape_user_note_delimiters(json.dumps(anchor_summary.displayName))
         user_parts.append(
             f"Anchor Person: displayName={safe_name}, gender={anchor_summary.gender}"
         )
-    user_parts.append(f"<USER_NOTE>\n{trimmed}\n</USER_NOTE>")
+    escaped_note = _escape_user_note_delimiters(trimmed)
+    user_parts.append(f"<USER_NOTE>\n{escaped_note}\n</USER_NOTE>")
     return _STAGE1_SYSTEM_PROMPT, "\n".join(user_parts)
