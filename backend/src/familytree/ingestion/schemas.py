@@ -925,13 +925,57 @@ class IngestionRecompileRequest(BaseModel):
 
 
 PROMPT_VERSION_PATTERN: re.Pattern[str] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_USER_NOTE_TAG_RE: re.Pattern[str] = re.compile(
-    r"<\s*(/?)\s*user_note\b([^>]*)>", re.IGNORECASE
-)
 
 
 def _escape_user_note_delimiters(text: str) -> str:
-    return _USER_NOTE_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}USER_NOTE{m.group(2)}&gt;", text)
+    """Escape embedded <USER_NOTE...> / </USER_NOTE...> tags in linear O(n) time."""
+    if "<" not in text:
+        return text
+
+    out: list[str] = []
+    pos = 0
+    length = len(text)
+    gt = -1
+    target = "user_note"
+    target_len = len(target)
+
+    while pos < length:
+        lt = text.find("<", pos)
+        if lt == -1:
+            out.append(text[pos:])
+            break
+
+        if gt <= lt:
+            gt = text.find(">", lt + 1)
+            if gt == -1:
+                out.append(text[pos:])
+                break
+
+        next_lt = text.find("<", lt + 1, gt)
+        if next_lt != -1:
+            out.append(text[pos:next_lt])
+            pos = next_lt
+            continue
+
+        inner = text[lt + 1 : gt]
+        stripped = inner.lstrip()
+        slash = ""
+        if stripped.startswith("/"):
+            slash = "/"
+            stripped = stripped[1:].lstrip()
+
+        if stripped[:target_len].lower() == target:
+            rest = stripped[target_len:]
+            if not rest or not (rest[0].isalnum() or rest[0] == "_"):
+                out.append(text[pos:lt])
+                out.append(f"&lt;{slash}USER_NOTE{rest}&gt;")
+                pos = gt + 1
+                continue
+
+        out.append(text[pos : gt + 1])
+        pos = gt + 1
+
+    return "".join(out)
 
 
 def _validate_optional_request_id(value: Any) -> str | None:

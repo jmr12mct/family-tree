@@ -38,7 +38,8 @@ RECORDED_SECURITY_FIXTURES_PATH = EVALS_ROOT / "fixtures" / "recorded_security_r
 STAGE1_PROMPT_REGISTRY: dict[str, str] = {
     "stage1-v1.0.0": "f0728e68998ecf679d476dfd0289fa382eccdbc4c7ae4705e78a31afcc919be4",
 }
-FROZEN_TEST_JSON_SHA256: str = "e89d1c4c09dc4666223e8d2568b971718fceea2fc9ff7fc6e8c442774a2c89ef"
+# Canonical LF-normalized SHA-256 of frozen test.json (Windows CRLF checkout raw hash: e89d1c4c...)
+FROZEN_TEST_JSON_SHA256: str = "d214daf8ef492ee3a6581d2d56460f9e15dc32986e770bb6a9e5c8b0b98838cb"
 
 
 def test_dev_and_test_datasets_meet_size_split_and_ten_slice_coverage() -> None:
@@ -1489,8 +1490,11 @@ def test_stage1_prompt_version_hash_and_fixtures_lock() -> None:
         fixture_paths=(RECORDED_FIXTURES_PATH, RECORDED_SECURITY_FIXTURES_PATH),
     )
 
-    # Frozen test.json SHA-256 guard
-    assert scorer.compute_file_sha256(TEST_DATASET_PATH) == FROZEN_TEST_JSON_SHA256
+    # Frozen test.json SHA-256 guard (LF-normalized so Windows CRLF and Linux LF checkouts match)
+    normalized_test_sha = hashlib.sha256(
+        TEST_DATASET_PATH.read_bytes().replace(b"\r\n", b"\n")
+    ).hexdigest()
+    assert normalized_test_sha == FROZEN_TEST_JSON_SHA256
 
     # Negative check: mutating prompt text without bumping registry/version/fixtures fails loudly
     mutated_hash = hashlib.sha256(b"mutated stage1 prompt text").hexdigest()

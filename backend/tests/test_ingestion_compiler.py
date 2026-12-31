@@ -1886,3 +1886,21 @@ def test_stage1_prompt_version_sha256_and_delimiter_escaping() -> None:
         build_stage1_prompts(over_8000_note)
     assert over_err.value.code == "ERR_VALIDATION_FAILED"
     assert over_err.value.status_code == 422
+
+
+def test_delimiter_escaping_handles_nested_word_boundaries_and_linear_adversarial_inputs() -> None:
+    _, nested_prompt = build_stage1_prompts("<foo <USER_NOTE>bar < /user_note>")
+    assert (
+        "<USER_NOTE>\n<foo &lt;USER_NOTE&gt;bar &lt;/USER_NOTE&gt;\n</USER_NOTE>" in nested_prompt
+    )
+
+    _, boundary_prompt = build_stage1_prompts("<user_notes> and <user_note_extra>")
+    assert "<USER_NOTE>\n<user_notes> and <user_note_extra>\n</USER_NOTE>" in boundary_prompt
+
+    spaces_note = "<" + (" " * 5000) + "x"
+    _, spaces_prompt = build_stage1_prompts(spaces_note)
+    assert f"<USER_NOTE>\n{spaces_note}\n</USER_NOTE>" in spaces_prompt
+
+    lts_note = ("<" * 5000) + ">"
+    _, lts_prompt = build_stage1_prompts(lts_note)
+    assert f"<USER_NOTE>\n{lts_note}\n</USER_NOTE>" in lts_prompt
