@@ -33,6 +33,8 @@ MAX_EXTRACTED_CLAIMS: int = 60
 MAX_AMBIGUITY_NOTES: int = 20
 MAX_EXTRACTED_ALIASES: int = 10
 MAX_RELATION_TERM_LEN: int = 80
+MAX_PATTERN_KEY_LEN: int = 80
+MAX_SOURCE_QUOTE_LEN: int = 200
 _LEADING_POSSESSIVE_PREFIX_RE = re.compile(r"^\s*(?:my|en|enoda)\s+", re.IGNORECASE)
 _POSSESSIVE_SPLIT_RE = re.compile(
     r"^\s*(?:my\s+|en\s+|enoda\s+)?(?P<base>.+?)\s*(?:['’]s|\boda\b|\budaiya\b)\s+(?P<tail>.+?)\s*$",
@@ -245,6 +247,8 @@ class ExtractedClaim(BaseModel):
     claimKind: Literal["direct", "kinship_term"]
     directRelation: Literal["parent_of", "spouse_of", "sibling_of"] | None = None
     relationTerm: str | None = Field(default=None, max_length=MAX_RELATION_TERM_LEN)
+    patternKey: str | None = Field(default=None, max_length=MAX_PATTERN_KEY_LEN)
+    sourceQuote: str | None = Field(default=None, max_length=MAX_SOURCE_QUOTE_LEN)
     sideHint: Literal["paternal", "maternal", "unknown"] = "unknown"
     seniorityHint: Seniority = "unknown"
     birthOrderIndex: int | None = Field(default=None, ge=1, le=30)
@@ -268,6 +272,24 @@ class ExtractedClaim(BaseModel):
             value,
             MAX_RELATION_TERM_LEN,
             "relationTerm exceeds maximum length.",
+        )
+
+    @field_validator("patternKey", mode="before")
+    @classmethod
+    def _trim_pattern_key(cls, value: Any) -> Any:
+        return _trim_optional_text(
+            value,
+            MAX_PATTERN_KEY_LEN,
+            "patternKey exceeds maximum length.",
+        )
+
+    @field_validator("sourceQuote", mode="before")
+    @classmethod
+    def _trim_source_quote(cls, value: Any) -> Any:
+        return _trim_optional_text(
+            value,
+            MAX_SOURCE_QUOTE_LEN,
+            "sourceQuote exceeds maximum length.",
         )
 
     @model_validator(mode="after")

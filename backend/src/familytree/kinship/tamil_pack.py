@@ -2299,6 +2299,14 @@ REVERSE_KINSHIP_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {
     normalize_relation_term(key): candidates for key, candidates in _RAW_REVERSE_LEXICON.items()
 }
 
+KINSHIP_PATTERN_BY_KEY: dict[str, KinshipPatternCandidate] = {
+    candidate.patternKey: candidate
+    for candidates in REVERSE_KINSHIP_LEXICON.values()
+    for candidate in candidates
+}
+
+ALL_KINSHIP_PATTERN_KEYS: frozenset[str] = frozenset(KINSHIP_PATTERN_BY_KEY.keys())
+
 
 def lookup_relation_term(
     term: str,

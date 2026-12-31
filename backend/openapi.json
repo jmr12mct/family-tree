@@ -349,6 +349,18 @@
             "title": "Objectref",
             "type": "string"
           },
+          "patternKey": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patternkey"
+          },
           "relationTerm": {
             "anyOf": [
               {
@@ -380,6 +392,18 @@
             ],
             "title": "Sidehint",
             "type": "string"
+          },
+          "sourceQuote": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcequote"
           },
           "subjectRef": {
             "maxLength": 16,

@@ -5,6 +5,8 @@ from familytree.kinship.path_solver import (
     solve_primary_paths_from_ego,
 )
 from familytree.kinship.tamil_pack import (
+    ALL_KINSHIP_PATTERN_KEYS,
+    KINSHIP_PATTERN_BY_KEY,
     REVERSE_KINSHIP_LEXICON,
     KinshipPatternCandidate,
     format_kinship_path,
@@ -15,6 +17,8 @@ from familytree.kinship.tamil_pack import (
 )
 
 __all__ = [
+    "ALL_KINSHIP_PATTERN_KEYS",
+    "KINSHIP_PATTERN_BY_KEY",
     "KinshipPatternCandidate",
     "REVERSE_KINSHIP_LEXICON",
     "canonical_hop_signature",

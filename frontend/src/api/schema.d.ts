@@ -437,6 +437,8 @@ export interface components {
             directRelation?: ("parent_of" | "spouse_of" | "sibling_of") | null;
             /** Objectref */
             objectRef: string;
+            /** Patternkey */
+            patternKey?: string | null;
             /** Relationterm */
             relationTerm?: string | null;
             /**
@@ -451,6 +453,8 @@ export interface components {
              * @enum {string}
              */
             sideHint: "paternal" | "maternal" | "unknown";
+            /** Sourcequote */
+            sourceQuote?: string | null;
             /** Subjectref */
             subjectRef: string;
             /**
