@@ -17,7 +17,7 @@ Do **not** edit files or commit during this gate.
    - Active/canonical OpenSpec specs (`openspec/changes/<change>/` and `openspec/specs/`)
    - `docs/PRD.md` (user stories, release scope, owner sign-off decisions)
    - Linked GitHub Issues
-   - `AGENTS.md` invariants: `127.0.0.1` loopback bind, loopback-only Ollama (`follow_redirects=False`, `trust_env=False`), never auto-spawns `ollama serve`, zero cloud SDKs/keys in `backend/`, zero PII in logs or tests (synthetic names only), zero Demo Mode network calls, safe test defaults (e.g., `create_app(..., warmup_on_startup=False)`), and zero OpenAPI / TS / Demo Kinship contract drift.
+   - `AGENTS.md` invariants: `127.0.0.1` loopback bind, loopback-only Ollama (`follow_redirects=False`, `trust_env=False`), app code (`backend/` and `scripts/run_local.py`) never auto-spawns `ollama serve`, zero cloud SDKs/keys in `backend/`, zero PII in logs or tests (synthetic names only), zero Demo Mode network calls, safe test defaults (e.g., `create_app(..., warmup_on_startup=False)`), and zero OpenAPI / TS / Demo Kinship contract drift.
 2. Check **known FamilyTree failure patterns**:
    - **Silent error swallowing in active UI flows:** Distinguish non-blocking background boot probes (swallow silently, never show a global error banner) from active modal/user polling (must surface plain-English error + **Retry** button on failure instead of freezing in a pending state).
    - **Async races & leaked timers:** Verify `modeEpochRef`, sequence refs (`statusSeqRef` / `kinshipSeqRef`), `cancelled` flags, and `clearTimeout` cleanup on unmount, close, or entering Demo Mode.
@@ -37,7 +37,7 @@ Passing unit tests alone is **NOT** proof. Boot and exercise the real built appl
 - **NEVER touch `data/personal/personal.db`.** Always pass an isolated temp SQLite DB (`--db $env:TEMP\familytree-<slice>-proof.db` or `FAMILYTREE_DB_PATH`).
 - Use **synthetic names only** (e.g., `Alice`, `Bob`, `R. Karthik`, `"My periyappa Muthu lives in Madurai."`).
 - Do **not** edit production source files or commit to git. Put any temporary helper script under `$env:TEMP` and delete it on exit.
-- On Windows, start any local server reached by Chrome or local Ollama with `BypassSandbox: true`, and stop every temporary process/port before finishing.
+- On Windows, start any local server reached by Chrome or temporary local `ollama serve` daemon with `BypassSandbox: true` (the no-auto-spawn rule applies only to app code, not agent test runs), and stop every temporary process/port before finishing.
 
 ### Required Evidence
 1. **Live Happy-Path Proof:**
@@ -60,4 +60,5 @@ Passing unit tests alone is **NOT** proof. Boot and exercise the real built appl
 6. **Cleanup Gate:**
    - Confirm temp DB files and helper scripts under `$env:TEMP\familytree-<slice>-*` are deleted (`TEMP_COUNT=0`).
    - Confirm **0** orphaned listeners remain on temporary test ports (`LISTEN_COUNT=0`).
+   - Flag any non-blocking defect, eval gap, or polish quirk observed so the coordinator tracks it in GitHub Issues before slice closeout (never leave fixable findings only in chat).
    - Return a concise table (`Proof Item | Status | Observed Evidence`) and end with `VERDICT: PASS` or `VERDICT: FAIL`.

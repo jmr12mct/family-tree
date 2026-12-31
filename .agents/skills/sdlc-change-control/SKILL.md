@@ -42,6 +42,7 @@ For feature/behavior slices, follow **Plan + Grill → 5-role Swarm** via [`.age
 - [ ] `evals/`: `uv run python runner.py --mode replay --dataset datasets/test.json --fixtures fixtures/recorded_stage1_responses.json --fail-on-gates`
 - [ ] Regen + drift check: `backend/` (`export_openapi.py`, `export_demo_kinship.py`), `frontend/` (`npx openapi-typescript ../backend/openapi.json -o src/api/schema.d.ts`), repo root (`git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/src/demo/kinship.json`)
 - [ ] `frontend/`: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`
+- [ ] Deferred findings tracked: every unfixed defect, benchmark gap, or polish item surfaced during implementation or verification is logged in GitHub Issues (comment on the owning planned slice issue if inside its Exit Gate, or open a new issue in Future Backlog if the active milestone is scope-frozen) — never left only in chat
 - [ ] CI checks green on both `ubuntu-latest` and `windows-latest` before squash-merge
 
 ## 5. PR Body Template

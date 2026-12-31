@@ -50,9 +50,10 @@ Split by non-overlapping file ownership (e.g., `backend-dev` and `frontend-dev`)
 1. Fix every `FAIL` (and high-value UX polish) in one clean batch; re-run affected gate(s) until **all 3 return `VERDICT: PASS`**.
 2. Sync affected `openspec/specs/`, `.env.example`, `README.md`, and `docs/AI_ENGINEERING_CASE_STUDY.md` in the same PR.
 3. Archive the OpenSpec change (`openspec/changes/archive/YYYY-MM-DD-<slug>/`) and confirm `openspec validate --specs` passes.
-4. Run the full Pre-PR Verification Checklist in [sdlc-change-control](../sdlc-change-control/SKILL.md) §4.
-5. Stop all temporary daemons/servers, confirm clean temp-dir cleanup, and **kill swarm workers only after all edits are merged**.
-6. Push branch and open the PR only with owner confirmation (follow `sdlc-change-control` §5 PR template).
+4. **Track every deferred finding:** Before closing out the slice, log every unfixed defect, live eval gap, or polish quirk surfaced during implementation, benchmarks, or Phase 3 gates in GitHub Issues (comment on the owning slice issue if it fits an existing Exit Gate, or open a new Backlog issue if the active milestone is scope-frozen). Never leave a fixable finding only in chat.
+5. Run the full Pre-PR Verification Checklist in [sdlc-change-control](../sdlc-change-control/SKILL.md) §4.
+6. Stop all temporary daemons/servers, confirm clean temp-dir cleanup, and **kill swarm workers only after all edits are merged**.
+7. Push branch and open the PR only with owner confirmation (follow `sdlc-change-control` §5 PR template).
 
 ---
 
@@ -60,6 +61,7 @@ Split by non-overlapping file ownership (e.g., `backend-dev` and `frontend-dev`)
 - **PowerShell 5.1:** Never use `&&` or `||`; use `;` and check `$LASTEXITCODE`.
 - **Windows App Control (`os error 4551`):** If `uv run pyright` fails to launch `pyright.exe`, run `uv run --offline python -m pyright`.
 - **Sandbox boundaries:** On Windows, git branch/commit/push, `npm install`/`npm ci`, and local servers reached by Chrome or Ollama need `BypassSandbox: true`; keep tests, lints, builds, and hygiene checks sandboxed.
+- **Temporary local Ollama for benchmarks/proof:** The "never auto-spawns `ollama serve`" invariant applies strictly to application code (`backend/` and `scripts/run_local.py`). Agents running live eval benchmarks or `prover` checks SHOULD start a temporary `ollama serve` daemon (`BypassSandbox: true`) when needed and stop it cleanly before finishing.
 - **Swarm screenshot tool:** Swarm workers lack `invoke_subagent` (`browser`); instruct `prover` to capture CDP screenshots via headless Chrome + Node 24.
 
 ---
