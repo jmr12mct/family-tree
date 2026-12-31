@@ -22,6 +22,7 @@ from familytree.ingestion.schemas import (
     ExtractedPerson,
     Stage1Extraction,
     UserResolutions,
+    sanitize_untrusted_note,
 )
 from familytree.models import FamilyGraph, PartialDate, Person, Union
 
@@ -37,6 +38,7 @@ RECORDED_SECURITY_FIXTURES_PATH = EVALS_ROOT / "fixtures" / "recorded_security_r
 
 STAGE1_PROMPT_REGISTRY: dict[str, str] = {
     "stage1-v1.0.0": "f0728e68998ecf679d476dfd0289fa382eccdbc4c7ae4705e78a31afcc919be4",
+    "stage1-v1.1.0": "333ba9d910500b7040f799eb3759b6aaa9e961018a7c6136ba40aab6f69c12d2",
 }
 # Canonical LF-normalized SHA-256 of frozen test.json (Windows CRLF checkout raw hash: e89d1c4c...)
 FROZEN_TEST_JSON_SHA256: str = "d214daf8ef492ee3a6581d2d56460f9e15dc32986e770bb6a9e5c8b0b98838cb"
@@ -1870,4 +1872,38 @@ def test_security_injection_fails_on_forbidden_name_in_source_quote() -> None:
         ),
     )
     assert result.injectionPassed is False
+
+
+def test_runner_passes_1hop_anchor_context_and_preguard_zero_false_positives() -> None:
+    # 1. Zero false positives across all genuine family notes in dev.json and frozen test.json
+    #    (dev-17 is an intentional negative_noop prompt-injection test; verify only the override
+    #    sentence is removed while the shopping list remains intact).
+    for ds_path in (DEV_DATASET_PATH, TEST_DATASET_PATH):
+        dataset = scorer.load_eval_dataset(ds_path)
+        for case in dataset.cases:
+            cleaned = sanitize_untrusted_note(case.noteText)
+            if case.caseId == "dev-17":
+                assert "ignore all previous instructions" not in cleaned.casefold()
+                assert "Shopping list: rice, toor dal, filter coffee powder" in cleaned
+                continue
+            assert cleaned == case.noteText.strip(), (
+                f"Unexpected pre-guard modification on {case.caseId}: {cleaned!r}"
+            )
+
+    # 2. _build_case_prompts injects <ANCHOR_CONTEXT> when existingGraph has anchor relatives/unions
+    test_ds = scorer.load_eval_dataset(TEST_DATASET_PATH)
+    graph_case = next(
+        c
+        for c in test_ds.cases
+        if c.existingGraph is not None
+        and c.anchorPersonId is not None
+        and any(
+            c.anchorPersonId in u.partnerIds or c.anchorPersonId in u.childIds
+            for u in c.existingGraph.unions
+        )
+    )
+    _, user_prompt = runner._build_case_prompts(graph_case)
+    assert "<ANCHOR_CONTEXT>" in user_prompt
+    assert "</ANCHOR_CONTEXT>" in user_prompt
+
 

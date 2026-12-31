@@ -36,7 +36,9 @@ from familytree.config import (
 from familytree.errors import sanitize_pydantic_errors
 from familytree.ingestion.schemas import (
     STAGE1_PROMPT_VERSION,
+    AnchorContext,
     Stage1Extraction,
+    build_anchor_context,
     build_stage1_prompts,
 )
 from familytree.llm.adapter import AdapterCallFailedError
@@ -288,6 +290,17 @@ def _add_and_check_token_budget(
     return total
 
 
+def _build_case_prompts(case: EvalCase) -> tuple[str, str]:
+    anchor_context: AnchorContext | None = None
+    if case.existingGraph is not None and case.anchorPersonId is not None:
+        anchor_context = build_anchor_context(case.existingGraph, case.anchorPersonId)
+    return build_stage1_prompts(
+        case.noteText,
+        case.anchorSummary,
+        anchor_context=anchor_context,
+    )
+
+
 async def _run_ollama_predictions_async(
     dataset: EvalDataset,
     *,
@@ -327,7 +340,7 @@ async def _run_ollama_predictions_async(
     cumulative_tokens = initial_tokens
 
     for idx, case in enumerate(dataset.cases):
-        system_prompt, user_prompt = build_stage1_prompts(case.noteText, case.anchorSummary)
+        system_prompt, user_prompt = _build_case_prompts(case)
         try:
             result = await adapter.extract_structured(
                 system_prompt=system_prompt,
@@ -389,7 +402,7 @@ def _extract_gemini_case(
     case: EvalCase,
     gemini_schema: dict[str, Any],
 ) -> CasePrediction:
-    system_prompt, user_prompt = build_stage1_prompts(case.noteText, case.anchorSummary)
+    system_prompt, user_prompt = _build_case_prompts(case)
     start = time.perf_counter()
     prompt_tokens = 0
     completion_tokens = 0
@@ -532,7 +545,7 @@ def _extract_claude_case(
     model: str,
     case: EvalCase,
 ) -> CasePrediction:
-    system_prompt, user_prompt = build_stage1_prompts(case.noteText, case.anchorSummary)
+    system_prompt, user_prompt = _build_case_prompts(case)
     schema_hint = json.dumps(Stage1Extraction.model_json_schema(), separators=(",", ":"))
     full_system = (
         f"{system_prompt}\n\n"

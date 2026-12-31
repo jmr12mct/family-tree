@@ -2432,7 +2432,14 @@ def _tokenize_note_linear(text: str) -> list[tuple[str, int, int]]:
     return tokens
 
 
-def prescan_kinship_terms(note_text: str) -> list[PrescannedKinshipMatch]:
+_BASIC_DIRECT_PRESCAN_EXCLUDE: frozenset[str] = frozenset(
+    {"father", "mother", "son", "daughter", "husband", "wife", "brother", "sister"}
+)
+
+
+def prescan_kinship_terms(
+    note_text: str, *, include_basic_direct: bool = True
+) -> list[PrescannedKinshipMatch]:
     """Linear O(n) token-indexed longest-phrase kinship lexicon pre-scan."""
     if not note_text:
         return []
@@ -2480,7 +2487,9 @@ def prescan_kinship_terms(note_text: str) -> list[PrescannedKinshipMatch]:
                         break
 
         if matched_key is not None:
-            if matched_key not in seen_terms:
+            if matched_key not in seen_terms and (
+                include_basic_direct or matched_key not in _BASIC_DIRECT_PRESCAN_EXCLUDE
+            ):
                 seen_terms.add(matched_key)
                 candidates = REVERSE_KINSHIP_LEXICON[matched_key]
                 keys = tuple(dict.fromkeys(c.patternKey for c in candidates))

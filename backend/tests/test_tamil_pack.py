@@ -1034,3 +1034,15 @@ def test_slice5_ordinal_extractor_and_linear_prescan() -> None:
     assert prescan_kinship_terms("a" * 50_000) == []
     elapsed = time.perf_counter() - t0
     assert elapsed < 0.05
+
+    # include_basic_direct=False omits bare EN direct nouns while keeping multi-word/Tamil terms
+    filtered = prescan_kinship_terms(
+        "My son Arun, daughter Priya, father Raj, dad's mother Kamala, nadu chittapa Velu, "
+        "periya magan Senthil, uncle Ravi, and cousin Meena.",
+        include_basic_direct=False,
+    )
+    filtered_terms = [m.normalizedTerm for m in filtered]
+    for omitted in ("son", "daughter", "father", "mother", "husband", "wife", "brother", "sister"):
+        assert omitted not in filtered_terms
+    for kept in ("dad's mother", "nadu chittapa", "periya magan", "uncle", "cousin"):
+        assert kept in filtered_terms
