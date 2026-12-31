@@ -19,6 +19,8 @@ import { NoteImportModal } from "../index";
 const ALICE_ID = "11111111-1111-4111-8111-111111111111";
 const SENTHIL_R_ID = "22222222-2222-4222-8222-222222222222";
 const KAVITHA_ID = "33333333-3333-4333-8333-333333333333";
+const SAMPLE_REQUEST_ID = "11111111-1111-4111-8111-111111111111";
+const SAMPLE_PROMPT_VERSION = "stage1-v1.0.0";
 
 function makePerson(id: string, displayName: string, extra: Partial<Person> = {}): Person {
   return {
@@ -233,6 +235,8 @@ function makeProposal(overrides: Partial<ProposalResponse> = {}): ProposalRespon
       promptTokens: 200,
       completionTokens: 80,
       retryTriggered: false,
+      requestId: SAMPLE_REQUEST_ID,
+      promptVersion: SAMPLE_PROMPT_VERSION,
     },
     ...overrides,
   };
@@ -482,6 +486,8 @@ describe("NoteImportModal", () => {
           personOverrides: {},
           unionOverrides: {},
         },
+        requestId: SAMPLE_REQUEST_ID,
+        promptVersion: SAMPLE_PROMPT_VERSION,
       });
     });
   });
@@ -610,6 +616,8 @@ describe("NoteImportModal", () => {
         claimedCount: 2,
         ambiguityCount: 0,
         quarantinedCount: 1,
+        requestId: SAMPLE_REQUEST_ID,
+        promptVersion: SAMPLE_PROMPT_VERSION,
       });
       expect(onClose).toHaveBeenCalledTimes(1);
     });
@@ -1173,5 +1181,271 @@ describe("NoteImportModal", () => {
     const linkSelect = screen.getByLabelText("Link to Existing Person for Arun");
     expect(within(linkSelect).getByText("Arun (b. 1990 · Madurai)")).toBeInTheDocument();
     expect(within(linkSelect).getByText("Arun (b. 2015 · Salem)")).toBeInTheDocument();
+  });
+
+  it("forwards requestId and promptVersion on direct Approve All (#66)", async () => {
+    const client = makeMockIngestionClient();
+    const onApply = vi.fn().mockResolvedValue(undefined);
+    const proposal = makeProposal({
+      ambiguities: [],
+      unresolvedAmbiguityCount: 0,
+    });
+
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(proposal);
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={onApply}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "My aunt Kavitha" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve All" }));
+
+    await waitFor(() => {
+      expect(onApply).toHaveBeenCalledWith({
+        baseSnapshotId: proposal.baseSnapshotId,
+        extraction: proposal.extraction,
+        resolutions: {
+          anchorPersonId: ALICE_ID,
+          termChoices: {},
+          entityLinks: {},
+          skippedClaimIds: [],
+          personOverrides: {},
+          unionOverrides: {},
+        },
+        requestId: SAMPLE_REQUEST_ID,
+        promptVersion: SAMPLE_PROMPT_VERSION,
+      });
+    });
+  });
+
+  it("preserves original requestId and promptVersion across recompile when recompile returns metrics: null (#66)", async () => {
+    const client = makeMockIngestionClient();
+    const onApply = vi.fn().mockResolvedValue(undefined);
+
+    const initialProposal = makeProposal();
+    const recompiledProposal = makeProposal({
+      ambiguities: [
+        {
+          ...initialProposal.ambiguities[0],
+          selectedPatternKey: "mother_younger_sister",
+          resolved: true,
+        },
+      ],
+      unresolvedAmbiguityCount: 0,
+      metrics: null,
+    });
+
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(initialProposal);
+    vi.mocked(client.recompileIngestion).mockResolvedValueOnce(recompiledProposal);
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={onApply}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "En chithi Kavitha" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Meaning for chithi/i), {
+      target: { value: "mother_younger_sister" },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Approve All" })).toBeEnabled();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve All" }));
+
+    await waitFor(() => {
+      expect(onApply).toHaveBeenCalledWith({
+        baseSnapshotId: recompiledProposal.baseSnapshotId,
+        extraction: recompiledProposal.extraction,
+        resolutions: {
+          anchorPersonId: ALICE_ID,
+          termChoices: { c1: "mother_younger_sister" },
+          entityLinks: {},
+          skippedClaimIds: [],
+          personOverrides: {},
+          unionOverrides: {},
+        },
+        requestId: SAMPLE_REQUEST_ID,
+        promptVersion: SAMPLE_PROMPT_VERSION,
+      });
+    });
+  });
+
+  it("forwards requestId and promptVersion on Reject All (#66)", async () => {
+    const client = makeMockIngestionClient();
+    const onClose = vi.fn();
+
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(makeProposal());
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        isApplying={false}
+        client={client}
+        onApplyProposal={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "En chithi Kavitha" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Reject All" }));
+
+    await waitFor(() => {
+      expect(client.rejectIngestion).toHaveBeenCalledWith({
+        claimedCount: 2,
+        ambiguityCount: 1,
+        quarantinedCount: 1,
+        requestId: SAMPLE_REQUEST_ID,
+        promptVersion: SAMPLE_PROMPT_VERSION,
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("falls back to null requestId and promptVersion when proposal.metrics is null (#66)", async () => {
+    const client = makeMockIngestionClient();
+    const onApply = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    const proposalWithoutMetrics = makeProposal({
+      ambiguities: [],
+      unresolvedAmbiguityCount: 0,
+      metrics: null,
+    });
+
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(
+      proposalWithoutMetrics,
+    );
+
+    const { unmount } = render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={onApply}
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "My aunt Kavitha" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve All" }));
+
+    await waitFor(() => {
+      expect(onApply).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: null,
+          promptVersion: null,
+        }),
+      );
+    });
+
+    unmount();
+
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(
+      proposalWithoutMetrics,
+    );
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={onApply}
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "My aunt Kavitha" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Reject All" }));
+
+    await waitFor(() => {
+      expect(client.rejectIngestion).toHaveBeenCalledWith({
+        claimedCount: 2,
+        ambiguityCount: 0,
+        quarantinedCount: 1,
+        requestId: null,
+        promptVersion: null,
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 });
