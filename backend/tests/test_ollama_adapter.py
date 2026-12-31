@@ -834,3 +834,149 @@ def test_extract_structured_propagates_prompt_version_all_paths(tmp_path: Path) 
         assert mut_exc.value.metrics.promptVersion == "stage1-v1.0.4"
 
     asyncio.run(_run())
+
+
+def test_check_status_shares_single_probe_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import familytree.llm.ollama_adapter as adapter_mod
+
+    monkeypatch.setattr(adapter_mod, "_STATUS_PROBE_TIMEOUT_SECONDS", 0.35)
+
+    async def _run() -> None:
+        settings = Settings(db_path=tmp_path / "status_deadline.db", ollama_model="gemma4:e4b")
+        seen_read_timeouts: dict[str, float] = {}
+
+        async def slow_handler(request: httpx.Request) -> httpx.Response:
+            timeout_ext = request.extensions.get("timeout", {})
+            if isinstance(timeout_ext, dict) and isinstance(timeout_ext.get("read"), (int, float)):
+                seen_read_timeouts[request.url.path] = float(timeout_ext["read"])
+            if request.url.path == "/api/tags":
+                await asyncio.sleep(0.18)
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            if request.url.path == "/api/ps":
+                await asyncio.sleep(1.0)
+                return httpx.Response(
+                    200,
+                    json={"models": [{"name": "gemma4:e4b", "size": 5_000, "size_vram": 5_000}]},
+                )
+            return httpx.Response(404)
+
+        adapter = OllamaAdapter(settings, transport=httpx.MockTransport(slow_handler))
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        status = await adapter.check_status()
+        elapsed = loop.time() - t0
+
+        assert status.ollamaReachable is True
+        assert status.modelAvailable is True
+        assert status.modelLoaded is False
+        assert "Local AI ready" in status.guidance
+        assert elapsed < 0.65
+        assert seen_read_timeouts["/api/tags"] <= 0.35
+        assert seen_read_timeouts["/api/ps"] < 0.25
+
+        # Exhausted deadline after /api/tags skips /api/ps cleanly
+        ps_called = False
+        clock_now = 100.0
+
+        def fake_monotonic() -> float:
+            return clock_now
+
+        async def exhausting_handler(request: httpx.Request) -> httpx.Response:
+            nonlocal clock_now, ps_called
+            if request.url.path == "/api/tags":
+                clock_now += 0.40
+                return httpx.Response(200, json={"models": [{"name": "gemma4:e4b"}]})
+            if request.url.path == "/api/ps":
+                ps_called = True
+            return httpx.Response(200, json={"models": []})
+
+        monkeypatch.setattr(adapter_mod.time, "monotonic", fake_monotonic)
+        exhausted_adapter = OllamaAdapter(
+            settings, transport=httpx.MockTransport(exhausting_handler)
+        )
+        exhausted_status = await exhausted_adapter.check_status()
+        assert exhausted_status.ollamaReachable is True
+        assert exhausted_status.modelAvailable is True
+        assert exhausted_status.modelLoaded is False
+        assert ps_called is False
+
+    asyncio.run(_run())
+
+
+def test_extract_structured_shares_single_deadline_across_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import familytree.llm.ollama_adapter as adapter_mod
+
+    async def _run() -> None:
+        settings = Settings(db_path=tmp_path / "retry_deadline.db", ollama_timeout_seconds=15)
+
+        # 1. Partial budget spent in Attempt 1 -> Attempt 2 receives only remaining budget
+        clock_val = 1000.0
+        seen_timeouts: list[float] = []
+
+        def fake_monotonic() -> float:
+            return clock_val
+
+        monkeypatch.setattr(adapter_mod.time, "monotonic", fake_monotonic)
+
+        def partial_handler(request: httpx.Request) -> httpx.Response:
+            nonlocal clock_val
+            timeout_ext = request.extensions.get("timeout", {})
+            if isinstance(timeout_ext, dict) and isinstance(timeout_ext.get("read"), (int, float)):
+                seen_timeouts.append(float(timeout_ext["read"]))
+            if len(seen_timeouts) == 1:
+                clock_val += 9.5
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "role": "assistant",
+                            "content": '{"name":"Bad","count":"x"}',
+                        }
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={"message": {"role": "assistant", "content": '{"name":"Good","count":1}'}},
+            )
+
+        partial_adapter = OllamaAdapter(settings, transport=httpx.MockTransport(partial_handler))
+        res = await partial_adapter.extract_structured(
+            system_prompt="sys", user_prompt="usr", response_model=_SimpleSchema
+        )
+        assert res.parsed == _SimpleSchema(name="Good", count=1)
+        assert res.metrics.retryTriggered is True
+        assert len(seen_timeouts) == 2
+        assert seen_timeouts[0] == pytest.approx(15.0)
+        assert seen_timeouts[1] == pytest.approx(5.5)
+
+        # 2. Full budget exhausted in Attempt 1 -> clean 503 timeout, no Attempt 2
+        clock_val = 2000.0
+        call_count = 0
+
+        def exhausted_handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal clock_val, call_count
+            call_count += 1
+            clock_val += 15.0
+            return httpx.Response(
+                200,
+                json={"message": {"role": "assistant", "content": '{"name":"Bad","count":"x"}'}},
+            )
+
+        exhausted_adapter = OllamaAdapter(
+            settings, transport=httpx.MockTransport(exhausted_handler)
+        )
+        with pytest.raises(AdapterCallFailedError) as exc_info:
+            await exhausted_adapter.extract_structured(
+                system_prompt="sys", user_prompt="usr", response_model=_SimpleSchema
+            )
+        assert call_count == 1
+        assert exc_info.value.code == "ERR_OLLAMA_UNAVAILABLE"
+        assert exc_info.value.status_code == 503
+        assert exc_info.value.metrics.errorType == "timeout"
+        assert exc_info.value.metrics.retryTriggered is False
+
+    asyncio.run(_run())

@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import os
 import threading
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from familytree.config import Settings
+from familytree.config import (
+    DEFAULT_LOG_BACKUP_COUNT,
+    DEFAULT_LOG_MAX_BYTES,
+    Settings,
+)
 from familytree.llm.adapter import ExtractionCallMetrics, LlmErrorType
 
 ProposalOutcome = Literal["approved", "rejected", "stale_rejected", "undone_after_apply"]
@@ -89,9 +94,30 @@ class TelemetryOutcomeSummary(BaseModel):
     skippedMalformedLines: int = 0
 
 
+def _discover_log_files_oldest_first(path: Path) -> list[Path]:
+    """Return rotated backup files (highest numeric suffix first) followed by active file."""
+    backups: list[tuple[int, Path]] = []
+    if path.parent.exists():
+        prefix = f"{path.name}."
+        for entry in path.parent.iterdir():
+            if not entry.is_file() or not entry.name.startswith(prefix):
+                continue
+            suffix = entry.name[len(prefix) :]
+            if suffix and suffix.isascii() and suffix.isdigit():
+                index = int(suffix)
+                if index >= 1:
+                    backups.append((index, entry))
+    backups.sort(key=lambda item: item[0], reverse=True)
+    ordered = [entry for _, entry in backups]
+    if path.exists():
+        ordered.append(path)
+    return ordered
+
+
 def summarize_proposal_outcomes(log_path: Path | str) -> TelemetryOutcomeSummary:
     path = Path(log_path)
-    if not path.exists():
+    log_files = _discover_log_files_oldest_first(path)
+    if not log_files:
         return TelemetryOutcomeSummary()
 
     approved = 0
@@ -101,31 +127,32 @@ def summarize_proposal_outcomes(log_path: Path | str) -> TelemetryOutcomeSummary
     skipped_malformed = 0
     buckets: dict[str, list[int]] = {}
 
-    with path.open("r", encoding="utf-8") as fh:
-        for raw_line in fh:
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                event = ProposalOutcomeEvent.model_validate_json(line)
-            except (ValidationError, ValueError):
-                skipped_malformed += 1
-                continue
+    for log_file in log_files:
+        with log_file.open("r", encoding="utf-8") as fh:
+            for raw_line in fh:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    event = ProposalOutcomeEvent.model_validate_json(line)
+                except (ValidationError, ValueError):
+                    skipped_malformed += 1
+                    continue
 
-            version_key = event.promptVersion or "unknown"
-            counts = buckets.setdefault(version_key, [0, 0, 0, 0])
-            if event.outcome == "approved":
-                approved += 1
-                counts[0] += 1
-            elif event.outcome == "rejected":
-                rejected += 1
-                counts[1] += 1
-            elif event.outcome == "stale_rejected":
-                stale_rejected += 1
-                counts[2] += 1
-            elif event.outcome == "undone_after_apply":
-                undone_after_apply += 1
-                counts[3] += 1
+                version_key = event.promptVersion or "unknown"
+                counts = buckets.setdefault(version_key, [0, 0, 0, 0])
+                if event.outcome == "approved":
+                    approved += 1
+                    counts[0] += 1
+                elif event.outcome == "rejected":
+                    rejected += 1
+                    counts[1] += 1
+                elif event.outcome == "stale_rejected":
+                    stale_rejected += 1
+                    counts[2] += 1
+                elif event.outcome == "undone_after_apply":
+                    undone_after_apply += 1
+                    counts[3] += 1
 
     by_version: dict[str, PromptVersionOutcomeSummary] = {}
     for version_key in sorted(buckets):
@@ -150,8 +177,20 @@ def summarize_proposal_outcomes(log_path: Path | str) -> TelemetryOutcomeSummary
 
 
 class TelemetryLogger:
-    def __init__(self, log_dir: Path | str) -> None:
+    def __init__(
+        self,
+        log_dir: Path | str,
+        *,
+        max_bytes: int = DEFAULT_LOG_MAX_BYTES,
+        backup_count: int = DEFAULT_LOG_BACKUP_COUNT,
+    ) -> None:
+        if isinstance(max_bytes, bool) or max_bytes < 1024:
+            raise ValueError("max_bytes must be an integer >= 1024.")
+        if isinstance(backup_count, bool) or not (0 <= backup_count <= 20):
+            raise ValueError("backup_count must be an integer between 0 and 20.")
         self.log_dir: Path = Path(log_dir)
+        self.max_bytes: int = max_bytes
+        self.backup_count: int = backup_count
         self._lock: threading.Lock = threading.Lock()
 
     @property
@@ -162,12 +201,29 @@ class TelemetryLogger:
     def outcome_log_path(self) -> Path:
         return self.log_dir / "proposal_outcomes.jsonl"
 
+    def _rotate_file(self, path: Path) -> None:
+        oldest = path.with_name(f"{path.name}.{self.backup_count}")
+        oldest.unlink(missing_ok=True)
+        for idx in range(self.backup_count - 1, 0, -1):
+            src = path.with_name(f"{path.name}.{idx}")
+            dst = path.with_name(f"{path.name}.{idx + 1}")
+            if src.exists():
+                os.replace(src, dst)
+        if path.exists():
+            os.replace(path, path.with_name(f"{path.name}.1"))
+
     def _append_line(self, path: Path, line: str) -> None:
+        encoded = (line + "\n").encode("utf-8")
         with self._lock:
             self.log_dir.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8", newline="\n") as fh:
-                fh.write(line)
-                fh.write("\n")
+            write_mode = "ab"
+            if path.exists() and path.stat().st_size + len(encoded) > self.max_bytes:
+                if self.backup_count == 0:
+                    write_mode = "wb"
+                else:
+                    self._rotate_file(path)
+            with path.open(write_mode) as fh:
+                fh.write(encoded)
 
     def record_llm_call(self, event: LlmCallTelemetry) -> None:
         self._append_line(self.llm_log_path, event.model_dump_json())
