@@ -334,11 +334,13 @@ class OllamaAdapter:
         system_prompt: str,
         user_prompt: str,
         response_model: type[TModel],
+        prompt_version: str = "unknown",
     ) -> ExtractionResult[TModel]:
         request_id = str(uuid4())
         if self._lock.locked():
             busy_metrics = ExtractionCallMetrics(
                 requestId=request_id,
+                promptVersion=prompt_version,
                 model=self._model,
                 latencyMs=0.0,
                 promptTokens=None,
@@ -370,6 +372,7 @@ class OllamaAdapter:
                 latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
                 return ExtractionCallMetrics(
                     requestId=request_id,
+                    promptVersion=prompt_version,
                     model=self._model,
                     latencyMs=latency_ms,
                     promptTokens=prompt_tokens_total if has_prompt_tokens else None,

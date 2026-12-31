@@ -4,6 +4,7 @@ import datetime
 import sqlite3
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from familytree.errors import AppError
@@ -28,9 +29,19 @@ CREATE TABLE IF NOT EXISTS graph_snapshots (
     schema_version INTEGER NOT NULL,
     action_type TEXT NOT NULL,
     graph_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    request_id TEXT,
+    prompt_version TEXT
 );
 """
+
+
+@dataclass(frozen=True)
+class PoppedSnapshotMetadata:
+    snapshot_id: int
+    action_type: str
+    request_id: str | None
+    prompt_version: str | None
 
 
 def _utc_now_iso() -> str:
@@ -64,6 +75,14 @@ class SnapshotStore:
                 conn.execute("BEGIN IMMEDIATE;")
                 in_tx = True
                 conn.execute(_CREATE_TABLE_SQL)
+                existing_cols = {
+                    str(col["name"])
+                    for col in conn.execute("PRAGMA table_info(graph_snapshots);").fetchall()
+                }
+                if "request_id" not in existing_cols:
+                    conn.execute("ALTER TABLE graph_snapshots ADD COLUMN request_id TEXT;")
+                if "prompt_version" not in existing_cols:
+                    conn.execute("ALTER TABLE graph_snapshots ADD COLUMN prompt_version TEXT;")
                 row = conn.execute("SELECT COUNT(*) AS cnt FROM graph_snapshots;").fetchone()
                 count = int(row["cnt"]) if row is not None else 0
                 if count == 0:
@@ -154,6 +173,8 @@ class SnapshotStore:
         action_type: ActionType,
         mutator: Callable[[FamilyGraph], MutationResult],
         expected_snapshot_id: int | None = None,
+        request_id: str | None = None,
+        prompt_version: str | None = None,
     ) -> GraphMutationResponse:
         with self._lock:
             conn = self._connect()
@@ -173,14 +194,21 @@ class SnapshotStore:
                 cursor = conn.execute(
                     """
                     INSERT INTO graph_snapshots (
-                        schema_version, action_type, graph_json, created_at
-                    ) VALUES (?, ?, ?, ?);
+                        schema_version,
+                        action_type,
+                        graph_json,
+                        created_at,
+                        request_id,
+                        prompt_version
+                    ) VALUES (?, ?, ?, ?, ?, ?);
                     """,
                     (
                         canonical.schemaVersion,
                         action_type,
                         canonical.model_dump_json(),
                         _utc_now_iso(),
+                        request_id,
+                        prompt_version,
                     ),
                 )
                 new_id_raw = cursor.lastrowid
@@ -215,7 +243,11 @@ class SnapshotStore:
             affected=result.affected,
         )
 
-    def undo(self) -> GraphMutationResponse:
+    def undo(
+        self,
+        *,
+        on_before_delete: Callable[[PoppedSnapshotMetadata], None] | None = None,
+    ) -> GraphMutationResponse:
         with self._lock:
             conn = self._connect()
             in_tx = False
@@ -230,11 +262,39 @@ class SnapshotStore:
                         "Already at the initial baseline snapshot; nothing to undo.",
                         409,
                     )
+                head_row = conn.execute(
+                    """
+                    SELECT id, action_type, request_id, prompt_version
+                    FROM graph_snapshots
+                    ORDER BY id DESC
+                    LIMIT 1;
+                    """
+                ).fetchone()
+                if head_row is None:
+                    raise AppError(
+                        "ERR_INTERNAL_ERROR",
+                        "Snapshot store is uninitialized.",
+                        500,
+                    )
+                meta = PoppedSnapshotMetadata(
+                    snapshot_id=int(head_row["id"]),
+                    action_type=str(head_row["action_type"]),
+                    request_id=(
+                        str(head_row["request_id"])
+                        if head_row["request_id"] is not None
+                        else None
+                    ),
+                    prompt_version=(
+                        str(head_row["prompt_version"])
+                        if head_row["prompt_version"] is not None
+                        else None
+                    ),
+                )
+                if on_before_delete is not None:
+                    on_before_delete(meta)
                 conn.execute(
-                    """
-                    DELETE FROM graph_snapshots
-                    WHERE id = (SELECT MAX(id) FROM graph_snapshots);
-                    """
+                    "DELETE FROM graph_snapshots WHERE id = ?;",
+                    (meta.snapshot_id,),
                 )
                 new_snapshot_id, restored_graph, total_after = self._load_head_row(conn)
                 conn.execute("COMMIT;")
