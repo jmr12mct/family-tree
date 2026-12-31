@@ -19,6 +19,28 @@ from familytree.models import (
 
 SideHint = Literal["paternal", "maternal", "affinal", "direct", "unknown"]
 QuerySideHint = Literal["paternal", "maternal", "unknown"]
+TamilOrdinalModifier = Literal["periya", "nadu", "chinna", "kadaisi"]
+
+_TAMIL_ORDINAL_PREFIX_MAP: dict[str, TamilOrdinalModifier] = {
+    "periya": "periya",
+    "elder": "periya",
+    "eldest": "periya",
+    "oldest": "periya",
+    "nadu": "nadu",
+    "middle": "nadu",
+    "chinna": "chinna",
+    "younger": "chinna",
+    "kadaisi": "kadaisi",
+    "youngest": "kadaisi",
+}
+
+
+class PrescannedKinshipMatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    surfacePhrase: str
+    normalizedTerm: str
+    patternKeys: tuple[str, ...]
 
 
 class KinshipPatternCandidate(BaseModel):
@@ -2024,8 +2046,10 @@ _RAW_REVERSE_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {
     "periyapa": (_C_FATHER_ELDER_BROTHER, _C_MOTHER_ELDER_SISTER_HUSBAND),
     "periappa": (_C_FATHER_ELDER_BROTHER, _C_MOTHER_ELDER_SISTER_HUSBAND),
     "chithappa": (_C_FATHER_YOUNGER_BROTHER, _C_MOTHER_YOUNGER_SISTER_HUSBAND),
+    "chithapa": (_C_FATHER_YOUNGER_BROTHER, _C_MOTHER_YOUNGER_SISTER_HUSBAND),
     "chitappa": (_C_FATHER_YOUNGER_BROTHER, _C_MOTHER_YOUNGER_SISTER_HUSBAND),
     "chittappa": (_C_FATHER_YOUNGER_BROTHER, _C_MOTHER_YOUNGER_SISTER_HUSBAND),
+    "chittapa": (_C_FATHER_YOUNGER_BROTHER, _C_MOTHER_YOUNGER_SISTER_HUSBAND),
     "sithappa": (_C_FATHER_YOUNGER_BROTHER, _C_MOTHER_YOUNGER_SISTER_HUSBAND),
     "sitappa": (_C_FATHER_YOUNGER_BROTHER, _C_MOTHER_YOUNGER_SISTER_HUSBAND),
     "periyamma": (_C_MOTHER_ELDER_SISTER, _C_FATHER_ELDER_BROTHER_WIFE),
@@ -2157,9 +2181,13 @@ _RAW_REVERSE_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {
     "father's sister's husband": (_C_FATHER_SISTER_HUSBAND,),
     "mother's brother's wife": (_C_MOTHER_BROTHER_WIFE,),
     "father's father": (_C_PATERNAL_GRANDFATHER,),
+    "dad's father": (_C_PATERNAL_GRANDFATHER,),
     "mother's father": (_C_MATERNAL_GRANDFATHER,),
+    "mom's father": (_C_MATERNAL_GRANDFATHER,),
     "father's mother": (_C_PATERNAL_GRANDMOTHER,),
+    "dad's mother": (_C_PATERNAL_GRANDMOTHER,),
     "mother's mother": (_C_MATERNAL_GRANDMOTHER,),
+    "mom's mother": (_C_MATERNAL_GRANDMOTHER,),
     "son's son": (_C_SONS_SON,),
     "daughter's son": (_C_DAUGHTERS_SON,),
     "son's daughter": (_C_SONS_DAUGHTER,),
@@ -2295,9 +2323,56 @@ _RAW_REVERSE_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {
     "daughter's daughter's daughter": (_C_DAUGHTERS_DAUGHTERS_DAUGHTER,),
 }
 
+_ORDINAL_MODIFIER_WORDS: tuple[str, ...] = (
+    "periya",
+    "elder",
+    "nadu",
+    "middle",
+    "chinna",
+    "younger",
+    "kadaisi",
+    "youngest",
+)
+
+_ORDINAL_BASE_TERMS: tuple[str, ...] = (
+    # Aunts and uncles (preserve both paternal & maternal candidates when side is unstated)
+    "chittapa",
+    "chithapa",
+    "chithappa",
+    "chitappa",
+    "chittappa",
+    "sithappa",
+    "chithi",
+    "chitti",
+    "sithi",
+    "periyappa",
+    "periyapa",
+    "periappa",
+    "periyamma",
+    "periyama",
+    # Direct siblings and children
+    "anna",
+    "annan",
+    "akka",
+    "aka",
+    "thambi",
+    "tambi",
+    "thangai",
+    "thangachi",
+    "magan",
+    "magal",
+)
+
 REVERSE_KINSHIP_LEXICON: dict[str, tuple[KinshipPatternCandidate, ...]] = {
     normalize_relation_term(key): candidates for key, candidates in _RAW_REVERSE_LEXICON.items()
 }
+
+for _mod in _ORDINAL_MODIFIER_WORDS:
+    for _base in _ORDINAL_BASE_TERMS:
+        _base_norm = normalize_relation_term(_base)
+        _combined = f"{_mod} {_base_norm}"
+        if _combined not in REVERSE_KINSHIP_LEXICON and _base_norm in REVERSE_KINSHIP_LEXICON:
+            REVERSE_KINSHIP_LEXICON[_combined] = REVERSE_KINSHIP_LEXICON[_base_norm]
 
 KINSHIP_PATTERN_BY_KEY: dict[str, KinshipPatternCandidate] = {
     candidate.patternKey: candidate
@@ -2306,6 +2381,122 @@ KINSHIP_PATTERN_BY_KEY: dict[str, KinshipPatternCandidate] = {
 }
 
 ALL_KINSHIP_PATTERN_KEYS: frozenset[str] = frozenset(KINSHIP_PATTERN_BY_KEY.keys())
+
+_LEXICON_BY_FIRST_TOKEN: dict[str, list[tuple[tuple[str, ...], str]]] = {}
+for _lex_key in REVERSE_KINSHIP_LEXICON:
+    _parts = tuple(_lex_key.split())
+    if _parts:
+        _LEXICON_BY_FIRST_TOKEN.setdefault(_parts[0], []).append((_parts, _lex_key))
+for _bucket in _LEXICON_BY_FIRST_TOKEN.values():
+    _bucket.sort(key=lambda item: (-len(item[0]), item[1]))
+
+
+def extract_tamil_ordinal_modifier(term: str) -> TamilOrdinalModifier | None:
+    """Extract canonical Tamil birth-order ordinal modifier in linear O(n) time."""
+    tokens = normalize_relation_term(term).split()
+    if len(tokens) < 2:
+        return None
+    return _TAMIL_ORDINAL_PREFIX_MAP.get(tokens[0])
+
+
+def _tokenize_note_linear(text: str) -> list[tuple[str, int, int]]:
+    """Single-pass O(n) tokenizer preserving internal apostrophes (e.g. dad's)."""
+    tokens: list[tuple[str, int, int]] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch.isalnum():
+            start = i
+            chars: list[str] = [ch.lower()]
+            i += 1
+            while i < n:
+                cur = text[i]
+                if cur in ("’", "‘"):
+                    cur_norm = "'"
+                else:
+                    cur_norm = cur
+                if cur_norm.isalnum() or cur_norm == "'":
+                    chars.append(cur_norm.lower())
+                    i += 1
+                else:
+                    break
+            end = i
+            while chars and chars[-1] == "'":
+                chars.pop()
+                end -= 1
+            if chars:
+                tokens.append(("".join(chars), start, end))
+        else:
+            i += 1
+    return tokens
+
+
+def prescan_kinship_terms(note_text: str) -> list[PrescannedKinshipMatch]:
+    """Linear O(n) token-indexed longest-phrase kinship lexicon pre-scan."""
+    if not note_text:
+        return []
+    tokens = _tokenize_note_linear(note_text)
+    if not tokens:
+        return []
+
+    matches: list[PrescannedKinshipMatch] = []
+    seen_terms: set[str] = set()
+    num_tokens = len(tokens)
+    idx = 0
+
+    while idx < num_tokens:
+        tok = tokens[idx][0]
+        matched_len = 0
+        matched_key: str | None = None
+        matched_end_char = tokens[idx][2]
+
+        bucket = _LEXICON_BY_FIRST_TOKEN.get(tok)
+        if bucket is not None:
+            for phrase_tokens, lex_key in bucket:
+                p_len = len(phrase_tokens)
+                if idx + p_len > num_tokens:
+                    continue
+                is_match = True
+                for offset in range(1, p_len):
+                    if tokens[idx + offset][0] != phrase_tokens[offset]:
+                        is_match = False
+                        break
+                if is_match:
+                    matched_len = p_len
+                    matched_key = lex_key
+                    matched_end_char = tokens[idx + p_len - 1][2]
+                    break
+
+        if matched_key is None and len(tok) > 2 and tok.endswith("'s"):
+            stem = tok[:-2]
+            stem_bucket = _LEXICON_BY_FIRST_TOKEN.get(stem)
+            if stem_bucket is not None:
+                for phrase_tokens, lex_key in stem_bucket:
+                    if len(phrase_tokens) == 1:
+                        matched_len = 1
+                        matched_key = lex_key
+                        matched_end_char = tokens[idx][2] - 2
+                        break
+
+        if matched_key is not None:
+            if matched_key not in seen_terms:
+                seen_terms.add(matched_key)
+                candidates = REVERSE_KINSHIP_LEXICON[matched_key]
+                keys = tuple(dict.fromkeys(c.patternKey for c in candidates))
+                surface = note_text[tokens[idx][1] : matched_end_char]
+                matches.append(
+                    PrescannedKinshipMatch(
+                        surfacePhrase=surface,
+                        normalizedTerm=matched_key,
+                        patternKeys=keys,
+                    )
+                )
+            idx += matched_len
+        else:
+            idx += 1
+
+    return matches
 
 
 def lookup_relation_term(
