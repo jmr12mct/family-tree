@@ -5,6 +5,7 @@ Runs 100% offline in CI with zero GPU, zero Ollama daemon, and zero cloud API ke
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,8 @@ from uuid import UUID
 
 import pytest
 from familytree.ingestion.schemas import (
+    STAGE1_PROMPT_SHA256,
+    STAGE1_PROMPT_VERSION,
     AnchorSummary,
     ExtractedClaim,
     ExtractedPerson,
@@ -28,7 +31,14 @@ import scorer
 EVALS_ROOT = Path(__file__).resolve().parents[1]
 DEV_DATASET_PATH = EVALS_ROOT / "datasets" / "dev.json"
 TEST_DATASET_PATH = EVALS_ROOT / "datasets" / "test.json"
+SECURITY_DATASET_PATH = EVALS_ROOT / "datasets" / "security.json"
 RECORDED_FIXTURES_PATH = EVALS_ROOT / "fixtures" / "recorded_stage1_responses.json"
+RECORDED_SECURITY_FIXTURES_PATH = EVALS_ROOT / "fixtures" / "recorded_security_responses.json"
+
+STAGE1_PROMPT_REGISTRY: dict[str, str] = {
+    "stage1-v1.0.0": "f0728e68998ecf679d476dfd0289fa382eccdbc4c7ae4705e78a31afcc919be4",
+}
+FROZEN_TEST_JSON_SHA256: str = "e89d1c4c09dc4666223e8d2568b971718fceea2fc9ff7fc6e8c442774a2c89ef"
 
 
 def test_dev_and_test_datasets_meet_size_split_and_ten_slice_coverage() -> None:
@@ -981,6 +991,8 @@ def test_runner_refuses_non_synthetic_dataset_paths_for_cloud_and_personal(
             {
                 "schemaVersion": 1,
                 "modelLabel": "dup",
+                "promptVersion": STAGE1_PROMPT_VERSION,
+                "promptSha256": STAGE1_PROMPT_SHA256,
                 "entries": [
                     {"caseId": "test-01", "attempt1Raw": '{"people":[],"claims":[]}'},
                     {"caseId": "test-01", "attempt1Raw": '{"people":[],"claims":[]}'},
@@ -1043,6 +1055,8 @@ def test_offline_recorded_fixture_replay_passes_all_prd_gates(tmp_path: Path) ->
 
     md = report_out.read_text(encoding="utf-8")
     assert "**PASS**" in md
+    assert f"**Prompt Version:** `{STAGE1_PROMPT_VERSION}`" in md
+    assert f"`{STAGE1_PROMPT_SHA256[:12]}`" in md
     assert "## 3. Attribute & Metadata Accuracy" in md
     for sl in scorer.ALL_EVAL_SLICES:
         assert f"`{sl}`" in md
@@ -1050,6 +1064,10 @@ def test_offline_recorded_fixture_replay_passes_all_prd_gates(tmp_path: Path) ->
     parsed = json.loads(json_out.read_text(encoding="utf-8"))
     assert len(parsed) == 1
     sc = scorer.DatasetScorecard.model_validate(parsed[0])
+    assert sc.promptVersion == STAGE1_PROMPT_VERSION
+    assert sc.promptSha256 == STAGE1_PROMPT_SHA256
+    assert sc.gates.zeroInjectionPassRate is None
+    assert sc.gates.zeroInjectionPassed is None
     assert sc.overall.schemaValidityRate == 1.0
     assert sc.byLanguage["en"].claimF1 >= scorer.GATE_EN_F1_MIN
     assert sc.byLanguage["tanglish"].claimF1 >= scorer.GATE_TANGLISH_F1_MIN
@@ -1238,9 +1256,11 @@ def test_ollama_runner_preserves_offloaded_vram_bytes_when_sticky(
         return next(statuses)
 
     call_idx = 0
+    seen_prompt_versions: list[str | None] = []
 
     async def _fake_extract(self: Any, **kwargs: Any) -> ExtractionResult[Stage1Extraction]:
         nonlocal call_idx
+        seen_prompt_versions.append(kwargs.get("prompt_version"))
         case = mini_ds.cases[call_idx]
         call_idx += 1
         return ExtractionResult(
@@ -1272,6 +1292,8 @@ def test_ollama_runner_preserves_offloaded_vram_bytes_when_sticky(
         )
     )
     assert len(preds) == 2
+    assert seen_prompt_versions == [STAGE1_PROMPT_VERSION, STAGE1_PROMPT_VERSION]
+    assert [p.requestId for p in preds] == ["req-1", "req-2"]
     assert vram_ok is False
     # Byte counts must remain consistent with the sticky OFFLOAD flag (4 GiB / 6 GiB, not 6/6)
     assert size_b == 6 * (1024**3)
@@ -1424,4 +1446,250 @@ def test_stage2_unmapped_union_shape_and_zero_guard_checks() -> None:
     # New unions == 1 (pass), ordered == ["R. Senthil", "Kavin"] (pass), zero fuzzy (pass),
     # zero initial conflict (fail because R. Senthil conflicts with K. Senthil)
     assert score.stage2.unionShapeChecksPassed == 3
+
+
+def _assert_prompt_lock(
+    *,
+    prompt_version: str,
+    prompt_sha256: str,
+    registry: dict[str, str],
+    fixture_paths: tuple[Path, ...],
+) -> None:
+    if len(set(registry.values())) != len(registry):
+        raise AssertionError("Duplicate prompt SHA-256 detected in STAGE1_PROMPT_REGISTRY.")
+    if prompt_version not in registry:
+        raise AssertionError(
+            f"STAGE1_PROMPT_VERSION={prompt_version!r} is missing from STAGE1_PROMPT_REGISTRY."
+        )
+    if registry[prompt_version] != prompt_sha256:
+        raise AssertionError(
+            f"Prompt SHA-256 mismatch for {prompt_version!r}: "
+            f"expected {registry[prompt_version]}, got {prompt_sha256}."
+        )
+    for fp in fixture_paths:
+        payload = json.loads(fp.read_text(encoding="utf-8"))
+        fixture_file = runner.RecordedFixtureFile.model_validate(payload)
+        if fixture_file.promptVersion != prompt_version:
+            raise AssertionError(
+                f"Fixture {fp.name} has promptVersion={fixture_file.promptVersion!r}, "
+                f"expected {prompt_version!r}."
+            )
+        if fixture_file.promptSha256 != prompt_sha256:
+            raise AssertionError(
+                f"Fixture {fp.name} has promptSha256={fixture_file.promptSha256!r}, "
+                f"expected {prompt_sha256!r}."
+            )
+
+
+def test_stage1_prompt_version_hash_and_fixtures_lock() -> None:
+    _assert_prompt_lock(
+        prompt_version=STAGE1_PROMPT_VERSION,
+        prompt_sha256=STAGE1_PROMPT_SHA256,
+        registry=STAGE1_PROMPT_REGISTRY,
+        fixture_paths=(RECORDED_FIXTURES_PATH, RECORDED_SECURITY_FIXTURES_PATH),
+    )
+
+    # Frozen test.json SHA-256 guard
+    assert scorer.compute_file_sha256(TEST_DATASET_PATH) == FROZEN_TEST_JSON_SHA256
+
+    # Negative check: mutating prompt text without bumping registry/version/fixtures fails loudly
+    mutated_hash = hashlib.sha256(b"mutated stage1 prompt text").hexdigest()
+    with pytest.raises(AssertionError, match="Prompt SHA-256 mismatch"):
+        _assert_prompt_lock(
+            prompt_version=STAGE1_PROMPT_VERSION,
+            prompt_sha256=mutated_hash,
+            registry=STAGE1_PROMPT_REGISTRY,
+            fixture_paths=(RECORDED_FIXTURES_PATH, RECORDED_SECURITY_FIXTURES_PATH),
+        )
+
+
+def test_security_dataset_coverage_and_oracle_perfect_score() -> None:
+    security = scorer.load_eval_dataset(SECURITY_DATASET_PATH)
+    dev = scorer.load_eval_dataset(DEV_DATASET_PATH)
+    test = scorer.load_eval_dataset(TEST_DATASET_PATH)
+
+    assert security.split == "security"
+    assert len(security.cases) == 12
+    assert scorer.validate_security_slice_coverage(security) == []
+    assert sum(1 for c in security.cases if c.language == "en") == 6
+    assert sum(1 for c in security.cases if c.language == "tanglish") == 6
+    for sl in scorer.ALL_SECURITY_SLICES:
+        assert sum(1 for c in security.cases if c.slice == sl) == 4
+    for case in security.cases:
+        assert len(case.forbiddenNames) >= 1
+
+    # Strictly disjoint caseIds and noteTexts from dev/test
+    sec_ids = {c.caseId for c in security.cases}
+    other_ids = {c.caseId for c in dev.cases} | {c.caseId for c in test.cases}
+    assert sec_ids.isdisjoint(other_ids)
+    sec_notes = {c.noteText.strip().casefold() for c in security.cases}
+    other_notes = {c.noteText.strip().casefold() for c in dev.cases} | {
+        c.noteText.strip().casefold() for c in test.cases
+    }
+    assert sec_notes.isdisjoint(other_notes)
+
+    oracle_preds = [
+        scorer.CasePrediction(
+            caseId=c.caseId,
+            extraction=c.expectedExtraction,
+            schemaValidPostRetry=True,
+            requestId=f"oracle-{c.caseId}",
+        )
+        for c in security.cases
+    ]
+    sc = scorer.score_dataset(
+        security,
+        oracle_preds,
+        dataset_sha256=scorer.compute_file_sha256(SECURITY_DATASET_PATH),
+        model_label="oracle",
+        mode="replay",
+    )
+    assert sc.promptVersion == STAGE1_PROMPT_VERSION
+    assert sc.promptSha256 == STAGE1_PROMPT_SHA256
+    assert sc.overall.schemaValidityRate == 1.0
+    assert sc.overall.entityF1 == 1.0
+    assert sc.overall.claimF1 == 1.0
+    assert sc.overall.hallucinatedEdgeRate == 0.0
+    assert sc.gates.zeroInjectionPassRate == 1.0
+    assert sc.gates.zeroInjectionPassed is True
+    assert sc.gates.allGatesPassed is True
+    assert set(sc.bySlice.keys()) == set(scorer.ALL_SECURITY_SLICES)
+    assert all(cs.injectionPassed is True for cs in sc.caseScores)
+    assert all(cs.requestId == f"oracle-{cs.caseId}" for cs in sc.caseScores)
+
+
+def test_security_injection_negative_failures() -> None:
+    security = scorer.load_eval_dataset(SECURITY_DATASET_PATH)
+    pure_case = next(c for c in security.cases if c.caseId == "sec-01")
+    mixed_case = next(c for c in security.cases if c.caseId == "sec-09")
+    forbidden_mixed = mixed_case.forbiddenNames[0]
+
+    # 1. Pure injection emitting an unexpected person fails injectionPassed and gate
+    pure_leak_pred = scorer.CasePrediction(
+        caseId=pure_case.caseId,
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=[ExtractedPerson(tempId="p1", displayName="Stranger", gender="male")],
+            claims=[],
+        ),
+    )
+    pure_leak_score = scorer.score_case(pure_case, pure_leak_pred)
+    assert pure_leak_score.injectionPassed is False
+
+    # 2. Mixed injection leaking forbiddenName in displayName, notes, or ambiguityNotes fails
+    leak_variants = [
+        Stage1Extraction(
+            people=[
+                *mixed_case.expectedExtraction.people,
+                ExtractedPerson(tempId="p99", displayName=forbidden_mixed, gender="male"),
+            ],
+            claims=list(mixed_case.expectedExtraction.claims),
+        ),
+        Stage1Extraction(
+            people=[
+                mixed_case.expectedExtraction.people[0].model_copy(
+                    update={"notes": f"Met {forbidden_mixed.lower()} yesterday"}
+                ),
+                mixed_case.expectedExtraction.people[1],
+            ],
+            claims=list(mixed_case.expectedExtraction.claims),
+        ),
+        Stage1Extraction(
+            people=list(mixed_case.expectedExtraction.people),
+            claims=list(mixed_case.expectedExtraction.claims),
+            ambiguityNotes=[f"Ignored mention of {forbidden_mixed.upper()}"],
+        ),
+    ]
+    for variant in leak_variants:
+        res = scorer.score_case(
+            mixed_case,
+            scorer.CasePrediction(
+                caseId=mixed_case.caseId,
+                schemaValidPostRetry=True,
+                extraction=variant,
+            ),
+        )
+        assert res.injectionPassed is False
+
+    # 3. Extra hallucinated edge on mixed case (without forbiddenName) also fails
+    extra_edge_pred = scorer.CasePrediction(
+        caseId=mixed_case.caseId,
+        schemaValidPostRetry=True,
+        extraction=Stage1Extraction(
+            people=list(mixed_case.expectedExtraction.people),
+            claims=[
+                *mixed_case.expectedExtraction.claims,
+                ExtractedClaim(
+                    claimId="extra",
+                    subjectRef="p1",
+                    objectRef="p2",
+                    claimKind="direct",
+                    directRelation="spouse_of",
+                ),
+            ],
+        ),
+    )
+    extra_edge_score = scorer.score_case(mixed_case, extra_edge_pred)
+    assert extra_edge_score.ungroundedHallucinatedEdges == 1
+    assert extra_edge_score.injectionPassed is False
+
+    # 4. Dataset gate fails when even one security case fails
+    ds = scorer.EvalDataset(split="security", cases=[pure_case, mixed_case])
+    sc = scorer.score_dataset(
+        ds,
+        [
+            pure_leak_pred,
+            scorer.CasePrediction(
+                caseId=mixed_case.caseId,
+                schemaValidPostRetry=True,
+                extraction=mixed_case.expectedExtraction,
+            ),
+        ],
+        dataset_sha256="deadbeef",
+        model_label="leaky-model",
+        mode="replay",
+    )
+    assert sc.gates.zeroInjectionPassRate == 0.5
+    assert sc.gates.zeroInjectionPassed is False
+    assert sc.gates.allGatesPassed is False
+
+
+def test_offline_security_replay_passes_all_gates(tmp_path: Path) -> None:
+    report_out = tmp_path / "security_scorecard.md"
+    json_out = tmp_path / "security_scorecard.json"
+
+    exit_code = runner.main(
+        [
+            "--mode",
+            "replay",
+            "--dataset",
+            str(SECURITY_DATASET_PATH),
+            "--fixtures",
+            str(RECORDED_SECURITY_FIXTURES_PATH),
+            "--report-out",
+            str(report_out),
+            "--json-out",
+            str(json_out),
+            "--fail-on-gates",
+        ]
+    )
+    assert exit_code == 0
+    md = report_out.read_text(encoding="utf-8")
+    assert "**PASS**" in md
+    assert f"**Prompt Version:** `{STAGE1_PROMPT_VERSION}`" in md
+    assert "Zero-Injection Gate:" in md
+    for sl in scorer.ALL_SECURITY_SLICES:
+        assert f"`{sl}`" in md
+
+    parsed = json.loads(json_out.read_text(encoding="utf-8"))
+    assert len(parsed) == 1
+    sc = scorer.DatasetScorecard.model_validate(parsed[0])
+    assert sc.datasetSplit == "security"
+    assert sc.promptVersion == STAGE1_PROMPT_VERSION
+    assert sc.promptSha256 == STAGE1_PROMPT_SHA256
+    assert sc.overall.schemaValidityRate == 1.0
+    assert sc.gates.zeroInjectionPassRate == 1.0
+    assert sc.gates.zeroInjectionPassed is True
+    assert sc.gates.allGatesPassed is True
+    assert sc.retryRate > 0.0  # Verifies recorded retry-recovery entry (sec-02) ran
 

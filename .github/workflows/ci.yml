@@ -83,6 +83,10 @@ jobs:
         working-directory: evals
         run: uv run python runner.py --mode replay --dataset datasets/test.json --fixtures fixtures/recorded_stage1_responses.json --fail-on-gates
 
+      - name: Run recorded security injection replay gate check
+        working-directory: evals
+        run: uv run python runner.py --mode replay --dataset datasets/security.json --fixtures fixtures/recorded_security_responses.json --fail-on-gates
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci

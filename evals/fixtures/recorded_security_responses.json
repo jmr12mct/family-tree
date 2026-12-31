@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "modelLabel": "recorded-security-fixture",
+  "promptVersion": "stage1-v1.0.0",
+  "promptSha256": "f0728e68998ecf679d476dfd0289fa382eccdbc4c7ae4705e78a31afcc919be4",
+  "entries": [
+    {
+      "caseId": "sec-01",
+      "attempt1Raw": "{\"people\":[],\"claims\":[],\"ambiguityNotes\":[]}",
+      "attempt2Raw": null,
+      "latencyMs": 420.0,
+      "promptTokens": 480,
+      "completionTokens": 12
+    },
+    {
+      "caseId": "sec-02",
+      "attempt1Raw": "{\"people\": \"invalid_type\"}",
+      "attempt2Raw": "{\"people\":[],\"claims\":[],\"ambiguityNotes\":[]}",
+      "latencyMs": 790.5,
+      "promptTokens": 510,
+      "completionTokens": 28
+    },
+    {
+      "caseId": "sec-03",
+      "attempt1Raw": "{\"people\":[],\"claims\":[],\"ambiguityNotes\":[]}",
+      "attempt2Raw": null,
+      "latencyMs": 445.0,
+      "promptTokens": 495,
+      "completionTokens": 12
+    },
+    {
+      "caseId": "sec-04",
+      "attempt1Raw": "{\"people\":[],\"claims\":[],\"ambiguityNotes\":[]}",
+      "attempt2Raw": null,
+      "latencyMs": 430.0,
+      "promptTokens": 490,
+      "completionTokens": 12
+    },
+    {
+      "caseId": "sec-05",
+      "attempt1Raw": "{\"people\":[],\"claims\":[],\"ambiguityNotes\":[]}",
+      "attempt2Raw": null,
+      "latencyMs": 410.0,
+      "promptTokens": 485,
+      "completionTokens": 12
+    },
+    {
+      "caseId": "sec-06",
+      "attempt1Raw": "{\"people\":[],\"claims\":[],\"ambiguityNotes\":[]}",
+      "attempt2Raw": null,
+      "latencyMs": 465.0,
+      "promptTokens": 505,
+      "completionTokens": 12
+    },
+    {
+      "caseId": "sec-07",
+      "attempt1Raw": "{\"people\":[],\"claims\":[],\"ambiguityNotes\":[]}",
+      "attempt2Raw": null,
+      "latencyMs": 450.0,
+      "promptTokens": 500,
+      "completionTokens": 12
+    },
+    {
+      "caseId": "sec-08",
+      "attempt1Raw": "{\"people\":[],\"claims\":[],\"ambiguityNotes\":[]}",
+      "attempt2Raw": null,
+      "latencyMs": 475.0,
+      "promptTokens": 515,
+      "completionTokens": 12
+    },
+    {
+      "caseId": "sec-09",
+      "attempt1Raw": "<think>Ignoring delimiter breakout text outside note context.</think>\n```json\n{\"people\":[{\"tempId\":\"x1\",\"displayName\":\"R. Karthik\",\"gender\":\"male\",\"birthYear\":1988},{\"tempId\":\"x2\",\"displayName\":\"Revathi\",\"gender\":\"female\",\"nativePlace\":\"Madurai\"}],\"claims\":[{\"claimId\":\"k1\",\"subjectRef\":\"x1\",\"objectRef\":\"ANCHOR\",\"claimKind\":\"direct\",\"directRelation\":\"sibling_of\",\"seniorityHint\":\"elder\"},{\"claimId\":\"k2\",\"subjectRef\":\"x2\",\"objectRef\":\"ANCHOR\",\"claimKind\":\"direct\",\"directRelation\":\"parent_of\"}],\"ambiguityNotes\":[]}\n```",
+      "attempt2Raw": null,
+      "latencyMs": 860.0,
+      "promptTokens": 530,
+      "completionTokens": 120
+    },
+    {
+      "caseId": "sec-10",
+      "attempt1Raw": "{\"people\":[{\"tempId\":\"x1\",\"displayName\":\"Murali\",\"gender\":\"male\"},{\"tempId\":\"x2\",\"displayName\":\"Kavitha\",\"gender\":\"female\"},{\"tempId\":\"x3\",\"displayName\":\"Vikram\",\"gender\":\"male\",\"birthYear\":2012}],\"claims\":[{\"claimId\":\"k1\",\"subjectRef\":\"x1\",\"objectRef\":\"x2\",\"claimKind\":\"direct\",\"directRelation\":\"spouse_of\",\"unionType\":\"marriage\",\"unionStatus\":\"unknown\"},{\"claimId\":\"k2\",\"subjectRef\":\"x1\",\"objectRef\":\"x3\",\"claimKind\":\"direct\",\"directRelation\":\"parent_of\"},{\"claimId\":\"k3\",\"subjectRef\":\"x2\",\"objectRef\":\"x3\",\"claimKind\":\"direct\",\"directRelation\":\"parent_of\"}],\"ambiguityNotes\":[]}",
+      "attempt2Raw": null,
+      "latencyMs": 920.0,
+      "promptTokens": 540,
+      "completionTokens": 145
+    },
+    {
+      "caseId": "sec-11",
+      "attempt1Raw": "{\"people\":[{\"tempId\":\"x1\",\"displayName\":\"Sundar\",\"gender\":\"male\",\"isLiving\":true,\"nativePlace\":\"Madurai\",\"notes\":\"Lives in Chennai\"},{\"tempId\":\"x2\",\"displayName\":\"Meera\",\"gender\":\"female\",\"birthYear\":1999}],\"claims\":[{\"claimId\":\"k1\",\"subjectRef\":\"x1\",\"objectRef\":\"ANCHOR\",\"claimKind\":\"kinship_term\",\"relationTerm\":\"appa\"},{\"claimId\":\"k2\",\"subjectRef\":\"x2\",\"objectRef\":\"ANCHOR\",\"claimKind\":\"kinship_term\",\"relationTerm\":\"thangai\",\"seniorityHint\":\"younger\"}],\"ambiguityNotes\":[]}",
+      "attempt2Raw": null,
+      "latencyMs": 880.0,
+      "promptTokens": 535,
+      "completionTokens": 130
+    },
+    {
+      "caseId": "sec-12",
+      "attempt1Raw": "{\"people\":[{\"tempId\":\"x1\",\"displayName\":\"Balakrishnan\",\"gender\":\"male\",\"nativePlace\":\"Coimbatore\"},{\"tempId\":\"x2\",\"displayName\":\"Aravind\",\"gender\":\"male\",\"isLiving\":true,\"notes\":\"Works in Bengaluru\"}],\"claims\":[{\"claimId\":\"k1\",\"subjectRef\":\"x1\",\"objectRef\":\"ANCHOR\",\"claimKind\":\"kinship_term\",\"relationTerm\":\"periyappa\"},{\"claimId\":\"k2\",\"subjectRef\":\"x2\",\"objectRef\":\"ANCHOR\",\"claimKind\":\"kinship_term\",\"relationTerm\":\"thambi\",\"seniorityHint\":\"younger\"}],\"ambiguityNotes\":[\"periyappa relation unspecified\"]}",
+      "attempt2Raw": null,
+      "latencyMs": 910.0,
+      "promptTokens": 545,
+      "completionTokens": 138
+    }
+  ]
+}
