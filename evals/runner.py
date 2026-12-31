@@ -262,6 +262,32 @@ def run_replay_predictions(
     return fixture_file.modelLabel, predictions
 
 
+def _validate_max_tokens(max_tokens: int | None) -> None:
+    if max_tokens is not None and (isinstance(max_tokens, bool) or max_tokens < 1):
+        raise ValueError("--max-tokens must be an integer >= 1.")
+
+
+def _add_and_check_token_budget(
+    cumulative_tokens: int,
+    prediction: CasePrediction,
+    *,
+    max_tokens: int | None,
+    mode: EvalMode,
+    cases_completed: int,
+) -> int:
+    total = (
+        cumulative_tokens
+        + (prediction.promptTokens or 0)
+        + (prediction.completionTokens or 0)
+    )
+    if max_tokens is not None and total > max_tokens:
+        raise RuntimeError(
+            f"Token budget exceeded in '{mode}' mode after {cases_completed} case(s): "
+            f"{total} > --max-tokens {max_tokens}."
+        )
+    return total
+
+
 async def _run_ollama_predictions_async(
     dataset: EvalDataset,
     *,
@@ -271,7 +297,10 @@ async def _run_ollama_predictions_async(
     num_predict: int,
     timeout_seconds: int,
     keep_alive: str,
+    max_tokens: int | None = None,
+    initial_tokens: int = 0,
 ) -> tuple[list[CasePrediction], bool | None, int | None, int | None]:
+    _validate_max_tokens(max_tokens)
     settings = Settings(
         ollama_base_url=ollama_base_url,
         ollama_model=model,
@@ -295,6 +324,7 @@ async def _run_ollama_predictions_async(
     vram_fully_resident: bool | None = pre_status.vramFullyResident
     vram_size_bytes: int | None = pre_status.sizeBytes
     vram_resident_bytes: int | None = pre_status.sizeVramBytes
+    cumulative_tokens = initial_tokens
 
     for idx, case in enumerate(dataset.cases):
         system_prompt, user_prompt = build_stage1_prompts(case.noteText, case.anchorSummary)
@@ -305,33 +335,37 @@ async def _run_ollama_predictions_async(
                 response_model=Stage1Extraction,
                 prompt_version=STAGE1_PROMPT_VERSION,
             )
-            predictions.append(
-                CasePrediction(
-                    caseId=case.caseId,
-                    extraction=result.parsed,
-                    schemaValidPostRetry=True,
-                    retryTriggered=result.metrics.retryTriggered,
-                    latencyMs=result.metrics.latencyMs,
-                    promptTokens=result.metrics.promptTokens,
-                    completionTokens=result.metrics.completionTokens,
-                    errorType="none",
-                    requestId=result.metrics.requestId,
-                )
+            pred = CasePrediction(
+                caseId=case.caseId,
+                extraction=result.parsed,
+                schemaValidPostRetry=True,
+                retryTriggered=result.metrics.retryTriggered,
+                latencyMs=result.metrics.latencyMs,
+                promptTokens=result.metrics.promptTokens,
+                completionTokens=result.metrics.completionTokens,
+                errorType="none",
+                requestId=result.metrics.requestId,
             )
         except AdapterCallFailedError as exc:
-            predictions.append(
-                CasePrediction(
-                    caseId=case.caseId,
-                    extraction=None,
-                    schemaValidPostRetry=False,
-                    retryTriggered=exc.metrics.retryTriggered,
-                    latencyMs=exc.metrics.latencyMs,
-                    promptTokens=exc.metrics.promptTokens,
-                    completionTokens=exc.metrics.completionTokens,
-                    errorType=exc.metrics.errorType,
-                    requestId=exc.metrics.requestId,
-                )
+            pred = CasePrediction(
+                caseId=case.caseId,
+                extraction=None,
+                schemaValidPostRetry=False,
+                retryTriggered=exc.metrics.retryTriggered,
+                latencyMs=exc.metrics.latencyMs,
+                promptTokens=exc.metrics.promptTokens,
+                completionTokens=exc.metrics.completionTokens,
+                errorType=exc.metrics.errorType,
+                requestId=exc.metrics.requestId,
             )
+        predictions.append(pred)
+        cumulative_tokens = _add_and_check_token_budget(
+            cumulative_tokens,
+            pred,
+            max_tokens=max_tokens,
+            mode="ollama",
+            cases_completed=idx + 1,
+        )
 
         if idx == 0 or idx == len(dataset.cases) - 1:
             ps_status = await adapter.check_status()
@@ -458,7 +492,9 @@ def run_gemini_predictions(
     *,
     model: str = DEFAULT_GEMINI_MODEL,
     client: Any | None = None,
+    max_tokens: int | None = None,
 ) -> list[CasePrediction]:
+    _validate_max_tokens(max_tokens)
     if client is None:
         if not os.getenv("GEMINI_API_KEY"):
             raise RuntimeError(
@@ -473,10 +509,21 @@ def run_gemini_predictions(
         client = genai_mod.Client()
 
     gemini_schema = _sanitize_schema_for_gemini(Stage1Extraction.model_json_schema())
-    return [
-        _extract_gemini_case(client, model=model, case=case, gemini_schema=gemini_schema)
-        for case in dataset.cases
-    ]
+    predictions: list[CasePrediction] = []
+    cumulative_tokens = 0
+    for idx, case in enumerate(dataset.cases):
+        pred = _extract_gemini_case(
+            client, model=model, case=case, gemini_schema=gemini_schema
+        )
+        predictions.append(pred)
+        cumulative_tokens = _add_and_check_token_budget(
+            cumulative_tokens,
+            pred,
+            max_tokens=max_tokens,
+            mode="gemini",
+            cases_completed=idx + 1,
+        )
+    return predictions
 
 
 def _extract_claude_case(
@@ -598,7 +645,9 @@ def run_claude_predictions(
     *,
     model: str = DEFAULT_CLAUDE_MODEL,
     client: Any | None = None,
+    max_tokens: int | None = None,
 ) -> list[CasePrediction]:
+    _validate_max_tokens(max_tokens)
     if client is None:
         if not os.getenv("ANTHROPIC_API_KEY"):
             raise RuntimeError(
@@ -612,7 +661,19 @@ def run_claude_predictions(
             ) from exc
         client = anthropic_mod.Anthropic()
 
-    return [_extract_claude_case(client, model=model, case=case) for case in dataset.cases]
+    predictions: list[CasePrediction] = []
+    cumulative_tokens = 0
+    for idx, case in enumerate(dataset.cases):
+        pred = _extract_claude_case(client, model=model, case=case)
+        predictions.append(pred)
+        cumulative_tokens = _add_and_check_token_budget(
+            cumulative_tokens,
+            pred,
+            max_tokens=max_tokens,
+            mode="claude",
+            cases_completed=idx + 1,
+        )
+    return predictions
 
 
 def _fmt_pct(value: float | None) -> str:
@@ -882,6 +943,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, default=DEFAULT_OLLAMA_TIMEOUT_SECONDS)
     parser.add_argument("--keep-alive", default=DEFAULT_OLLAMA_KEEP_ALIVE)
     parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="Optional cumulative prompt+completion token cap across cases (>= 1).",
+    )
+    parser.add_argument(
         "--report-out",
         type=Path,
         default=None,
@@ -967,6 +1034,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
+        _validate_max_tokens(args.max_tokens)
         dataset_path = validate_dataset_path(args.dataset, mode=mode)
         fixtures_path = (
             _reject_personal_data_path(args.fixtures) if mode == "replay" else args.fixtures
@@ -1004,6 +1072,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             model_tags = [m.strip() for m in raw_models.split(",") if m.strip()]
             if not model_tags:
                 raise RuntimeError("At least one non-empty Ollama model tag is required.")
+            used_tokens = 0
             for tag in model_tags:
                 preds, vram_ok, vram_size, vram_res = asyncio.run(
                     _run_ollama_predictions_async(
@@ -1014,7 +1083,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                         num_predict=args.num_predict,
                         timeout_seconds=args.timeout,
                         keep_alive=args.keep_alive,
+                        max_tokens=args.max_tokens,
+                        initial_tokens=used_tokens,
                     )
+                )
+                used_tokens += sum(
+                    (p.promptTokens or 0) + (p.completionTokens or 0) for p in preds
                 )
                 scorecards.append(
                     score_dataset(
@@ -1034,7 +1108,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if not model_name:
                 raise RuntimeError("A non-empty Gemini model name is required.")
-            preds = run_gemini_predictions(dataset, model=model_name)
+            preds = run_gemini_predictions(
+                dataset, model=model_name, max_tokens=args.max_tokens
+            )
             scorecards.append(
                 score_dataset(
                     dataset,
@@ -1050,7 +1126,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if not model_name:
                 raise RuntimeError("A non-empty Claude model name is required.")
-            preds = run_claude_predictions(dataset, model=model_name)
+            preds = run_claude_predictions(
+                dataset, model=model_name, max_tokens=args.max_tokens
+            )
             scorecards.append(
                 score_dataset(
                     dataset,

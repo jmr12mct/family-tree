@@ -155,11 +155,19 @@ class OllamaAdapter:
                 await task
         self._warming_up = False
 
-    async def _probe_tags_model_available(self, client: httpx.AsyncClient) -> bool | None:
+    async def _probe_tags_model_available(
+        self, client: httpx.AsyncClient, *, timeout_seconds: float | None = None
+    ) -> bool | None:
         """Return True/False if /api/tags responded validly, or None if unreachable/invalid."""
         try:
-            tags_resp = await client.get("/api/tags")
-        except (httpx.RequestError, httpx.TimeoutException):
+            if timeout_seconds is None:
+                tags_resp = await client.get("/api/tags")
+            else:
+                tags_resp = await asyncio.wait_for(
+                    client.get("/api/tags", timeout=httpx.Timeout(timeout_seconds)),
+                    timeout=timeout_seconds,
+                )
+        except (httpx.RequestError, httpx.TimeoutException, TimeoutError):
             return None
 
         if tags_resp.status_code != 200:
@@ -180,11 +188,17 @@ class OllamaAdapter:
         )
 
     async def _probe_ps_entry(
-        self, client: httpx.AsyncClient
+        self, client: httpx.AsyncClient, *, timeout_seconds: float | None = None
     ) -> tuple[bool, dict[str, Any] | None]:
         """Return (ps_ok, matched_entry_or_none) from /api/ps."""
         try:
-            ps_resp = await client.get("/api/ps")
+            if timeout_seconds is None:
+                ps_resp = await client.get("/api/ps")
+            else:
+                ps_resp = await asyncio.wait_for(
+                    client.get("/api/ps", timeout=httpx.Timeout(timeout_seconds)),
+                    timeout=timeout_seconds,
+                )
             if ps_resp.status_code != 200:
                 return False, None
             ps_payload = ps_resp.json()
@@ -201,7 +215,7 @@ class OllamaAdapter:
                 None,
             )
             return True, matched_ps
-        except (httpx.RequestError, httpx.TimeoutException, ValueError, TypeError):
+        except (httpx.RequestError, httpx.TimeoutException, TimeoutError, ValueError, TypeError):
             return False, None
 
     async def _run_warmup(self) -> None:
@@ -262,10 +276,16 @@ class OllamaAdapter:
             guidance="Local Ollama is not running. Start Ollama and click Retry.",
         )
 
+        deadline = time.monotonic() + _STATUS_PROBE_TIMEOUT_SECONDS
         async with self._build_client(
             validated_url, timeout_seconds=_STATUS_PROBE_TIMEOUT_SECONDS
         ) as client:
-            model_available = await self._probe_tags_model_available(client)
+            tags_remaining = deadline - time.monotonic()
+            if tags_remaining <= 0:
+                return offline_status
+            model_available = await self._probe_tags_model_available(
+                client, timeout_seconds=tags_remaining
+            )
             if model_available is None:
                 return offline_status
 
@@ -275,31 +295,35 @@ class OllamaAdapter:
             size_vram_bytes: int | None = None
             warnings: list[WarningItem] = []
 
-            ps_ok, matched_ps = await self._probe_ps_entry(client)
-            if ps_ok and matched_ps is not None:
-                raw_size = matched_ps.get("size")
-                raw_vram = matched_ps.get("size_vram")
-                if (
-                    _is_valid_non_bool_int(raw_size)
-                    and _is_valid_non_bool_int(raw_vram)
-                    and raw_size > 0
-                ):
-                    model_loaded = True
-                    size_bytes = raw_size
-                    size_vram_bytes = raw_vram
-                    if raw_vram < raw_size:
-                        vram_fully_resident = False
-                        warnings.append(
-                            WarningItem(
-                                code="WARN_VRAM_OFFLOAD",
-                                message=(
-                                    "Configured model is partially offloaded to "
-                                    "system RAM; extraction may run slower."
-                                ),
+            ps_remaining = deadline - time.monotonic()
+            if ps_remaining > 0:
+                ps_ok, matched_ps = await self._probe_ps_entry(
+                    client, timeout_seconds=ps_remaining
+                )
+                if ps_ok and matched_ps is not None:
+                    raw_size = matched_ps.get("size")
+                    raw_vram = matched_ps.get("size_vram")
+                    if (
+                        _is_valid_non_bool_int(raw_size)
+                        and _is_valid_non_bool_int(raw_vram)
+                        and raw_size > 0
+                    ):
+                        model_loaded = True
+                        size_bytes = raw_size
+                        size_vram_bytes = raw_vram
+                        if raw_vram < raw_size:
+                            vram_fully_resident = False
+                            warnings.append(
+                                WarningItem(
+                                    code="WARN_VRAM_OFFLOAD",
+                                    message=(
+                                        "Configured model is partially offloaded to "
+                                        "system RAM; extraction may run slower."
+                                    ),
+                                )
                             )
-                        )
-                    else:
-                        vram_fully_resident = True
+                        else:
+                            vram_fully_resident = True
 
         is_warming_up = self._warming_up and model_available and not model_loaded
 
@@ -358,6 +382,7 @@ class OllamaAdapter:
 
         async with self._lock:
             start = time.perf_counter()
+            deadline = time.monotonic() + self._timeout_seconds
             prompt_tokens_total = 0
             completion_tokens_total = 0
             has_prompt_tokens = False
@@ -382,6 +407,14 @@ class OllamaAdapter:
                     errorType=error_type,
                 )
 
+            def _make_timeout_error() -> AdapterCallFailedError:
+                return AdapterCallFailedError(
+                    "ERR_OLLAMA_UNAVAILABLE",
+                    "Local Ollama request timed out; you can continue editing manually.",
+                    503,
+                    metrics=_make_metrics(schema_valid=False, error_type="timeout"),
+                )
+
             try:
                 validated_url = validate_ollama_base_url(self._base_url)
             except AppError as exc:
@@ -400,6 +433,10 @@ class OllamaAdapter:
                 nonlocal prompt_tokens_total, completion_tokens_total
                 nonlocal has_prompt_tokens, has_completion_tokens
 
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _make_timeout_error()
+
                 payload: dict[str, Any] = {
                     "model": self._model,
                     "stream": False,
@@ -414,14 +451,16 @@ class OllamaAdapter:
                     "messages": messages,
                 }
                 try:
-                    resp = await client.post("/api/chat", json=payload)
-                except httpx.TimeoutException as exc:
-                    raise AdapterCallFailedError(
-                        "ERR_OLLAMA_UNAVAILABLE",
-                        "Local Ollama request timed out; you can continue editing manually.",
-                        503,
-                        metrics=_make_metrics(schema_valid=False, error_type="timeout"),
-                    ) from exc
+                    resp = await asyncio.wait_for(
+                        client.post(
+                            "/api/chat",
+                            json=payload,
+                            timeout=httpx.Timeout(remaining),
+                        ),
+                        timeout=remaining,
+                    )
+                except (httpx.TimeoutException, TimeoutError) as exc:
+                    raise _make_timeout_error() from exc
                 except httpx.RequestError as exc:
                     raise AdapterCallFailedError(
                         "ERR_OLLAMA_UNAVAILABLE",
@@ -514,6 +553,9 @@ class OllamaAdapter:
                         parsed=parsed,
                         metrics=_make_metrics(schema_valid=True, error_type="none"),
                     )
+
+                if deadline - time.monotonic() <= 0:
+                    raise _make_timeout_error()
 
                 retry_triggered = True
                 compact_errors = _format_compact_errors(details)

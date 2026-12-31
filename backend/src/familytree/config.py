@@ -27,6 +27,8 @@ DEFAULT_OLLAMA_TIMEOUT_SECONDS: int = 75
 DEFAULT_OLLAMA_KEEP_ALIVE: str = "5m"
 DEFAULT_OLLAMA_WARMUP_ON_STARTUP: bool = True
 DEFAULT_LOG_DIR: Path = Path("logs")
+DEFAULT_LOG_MAX_BYTES: int = 5 * 1024 * 1024  # 5 MiB
+DEFAULT_LOG_BACKUP_COUNT: int = 3
 
 _KEEP_ALIVE_RE = re.compile(r"^(0|-1|\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))$")
 
@@ -196,6 +198,8 @@ class Settings:
     ollama_keep_alive: str = DEFAULT_OLLAMA_KEEP_ALIVE
     ollama_warmup_on_startup: bool = DEFAULT_OLLAMA_WARMUP_ON_STARTUP
     log_dir: Path = DEFAULT_LOG_DIR
+    log_max_bytes: int = DEFAULT_LOG_MAX_BYTES
+    log_backup_count: int = DEFAULT_LOG_BACKUP_COUNT
     static_dir: Path | None = None
 
     def __post_init__(self) -> None:
@@ -247,6 +251,11 @@ class Settings:
             raise ValueError("log_dir must not be empty.")
         object.__setattr__(self, "log_dir", resolved_log_dir)
 
+        if isinstance(self.log_max_bytes, bool) or self.log_max_bytes < 1024:
+            raise ValueError("log_max_bytes must be an integer >= 1024.")
+        if isinstance(self.log_backup_count, bool) or not (0 <= self.log_backup_count <= 20):
+            raise ValueError("log_backup_count must be an integer between 0 and 20.")
+
         if self.static_dir is not None:
             if isinstance(self.static_dir, str) and not self.static_dir.strip():
                 raise ValueError("static_dir must not be empty when provided.")
@@ -284,6 +293,10 @@ class Settings:
             "FAMILYTREE_OLLAMA_WARMUP_ON_STARTUP", DEFAULT_OLLAMA_WARMUP_ON_STARTUP
         )
         log_dir = Path(os.getenv("FAMILYTREE_LOG_DIR", str(DEFAULT_LOG_DIR)))
+        log_max_bytes = _parse_env_int("FAMILYTREE_LOG_MAX_BYTES", DEFAULT_LOG_MAX_BYTES)
+        log_backup_count = _parse_env_int(
+            "FAMILYTREE_LOG_BACKUP_COUNT", DEFAULT_LOG_BACKUP_COUNT
+        )
         raw_static_dir = os.getenv("FAMILYTREE_STATIC_DIR")
         static_dir = (
             Path(raw_static_dir.strip())
@@ -304,5 +317,7 @@ class Settings:
             ollama_keep_alive=ollama_keep_alive,
             ollama_warmup_on_startup=ollama_warmup_on_startup,
             log_dir=log_dir,
+            log_max_bytes=log_max_bytes,
+            log_backup_count=log_backup_count,
             static_dir=static_dir,
         )

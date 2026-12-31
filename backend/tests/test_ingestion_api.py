@@ -1297,3 +1297,163 @@ def test_summarize_proposal_outcomes_and_cli(tmp_path: Path) -> None:
     assert "stage1-v1.1.0" in proc_text.stdout
     assert "unknown" in proc_text.stdout
     assert "Skipped malformed:  2" in proc_text.stdout
+
+
+def test_telemetry_log_rotation_settings_and_backup_aggregation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Settings defaults, env parsing, and validation bounds
+    s_default = Settings(db_path=tmp_path / "defaults.db")
+    assert s_default.log_max_bytes == 5 * 1024 * 1024
+    assert s_default.log_backup_count == 3
+
+    monkeypatch.setenv("FAMILYTREE_LOG_MAX_BYTES", "4096")
+    monkeypatch.setenv("FAMILYTREE_LOG_BACKUP_COUNT", "5")
+    s_env = Settings.from_env()
+    assert s_env.log_max_bytes == 4096
+    assert s_env.log_backup_count == 5
+
+    app = create_app(settings=s_env, init_store=False)
+    assert app.state.telemetry.max_bytes == 4096
+    assert app.state.telemetry.backup_count == 5
+
+    with pytest.raises(ValueError, match="log_max_bytes"):
+        Settings(db_path=tmp_path / "bad.db", log_max_bytes=1023)
+    with pytest.raises(ValueError, match="log_max_bytes"):
+        Settings(db_path=tmp_path / "bad.db", log_max_bytes=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="log_backup_count"):
+        Settings(db_path=tmp_path / "bad.db", log_backup_count=-1)
+    with pytest.raises(ValueError, match="log_backup_count"):
+        Settings(db_path=tmp_path / "bad.db", log_backup_count=21)
+    with pytest.raises(ValueError, match="log_backup_count"):
+        Settings(db_path=tmp_path / "bad.db", log_backup_count=False)  # type: ignore[arg-type]
+
+    # 2. Rotation across .1-.3 capped at backup_count=3 and aggregated oldest-first
+    rot_dir = tmp_path / "rotated_logs"
+    logger = TelemetryLogger(rot_dir, max_bytes=1024, backup_count=3)
+    for idx in range(18):
+        outcome = "undone_after_apply" if idx % 6 == 5 else "approved"
+        logger.record_proposal_outcome(
+            ProposalOutcomeEvent(
+                outcome=outcome,
+                requestId=str(uuid4()),
+                promptVersion=f"stage1-v1.{idx // 6}.0",
+                claimedCount=idx,
+            )
+        )
+
+    active = logger.outcome_log_path
+    assert active.exists()
+    assert active.with_name(f"{active.name}.1").exists()
+    assert active.with_name(f"{active.name}.2").exists()
+    assert active.with_name(f"{active.name}.3").exists()
+    assert not active.with_name(f"{active.name}.4").exists()
+
+    for candidate in (
+        active,
+        active.with_name(f"{active.name}.1"),
+        active.with_name(f"{active.name}.2"),
+        active.with_name(f"{active.name}.3"),
+    ):
+        assert candidate.stat().st_size <= 1024
+
+    summary = summarize_proposal_outcomes(active)
+    total_events = (
+        summary.approvedCount
+        + summary.rejectedCount
+        + summary.staleRejectedCount
+        + summary.undoneAfterApplyCount
+    )
+    # Earlier rotated files beyond backup_count=3 are dropped; all retained files are counted.
+    retained_lines = sum(
+        len([ln for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()])
+        for p in (
+            active.with_name(f"{active.name}.3"),
+            active.with_name(f"{active.name}.2"),
+            active.with_name(f"{active.name}.1"),
+            active,
+        )
+    )
+    assert total_events == retained_lines
+    assert total_events > len(
+        [ln for ln in active.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    )
+
+    # 3. Numeric descending discovery order (.10 before .2 before .1 before active) and
+    #    ignoring non-numeric suffixes
+    from familytree.observability.telemetry import _discover_log_files_oldest_first
+
+    order_dir = tmp_path / "order_logs"
+    order_dir.mkdir()
+    base = order_dir / "proposal_outcomes.jsonl"
+    for suffix in (".1", ".2", ".10", ".tmp", ".bak", ""):
+        target = base.with_name(f"{base.name}{suffix}") if suffix else base
+        target.write_text("", encoding="utf-8")
+    discovered = [p.name for p in _discover_log_files_oldest_first(base)]
+    assert discovered == [
+        "proposal_outcomes.jsonl.10",
+        "proposal_outcomes.jsonl.2",
+        "proposal_outcomes.jsonl.1",
+        "proposal_outcomes.jsonl",
+    ]
+
+    # 4. backup_count=0 truncates/replaces active log with zero backup files
+    zero_dir = tmp_path / "zero_backup"
+    zero_logger = TelemetryLogger(zero_dir, max_bytes=1024, backup_count=0)
+    for idx in range(10):
+        zero_logger.record_proposal_outcome(
+            ProposalOutcomeEvent(
+                outcome="approved",
+                requestId=str(uuid4()),
+                promptVersion="stage1-v1.0.0",
+                claimedCount=idx,
+            )
+        )
+    assert zero_logger.outcome_log_path.exists()
+    assert not zero_logger.outcome_log_path.with_name(
+        f"{zero_logger.outcome_log_path.name}.1"
+    ).exists()
+    assert zero_logger.outcome_log_path.stat().st_size <= 1024
+    zero_summary = summarize_proposal_outcomes(zero_logger.outcome_log_path)
+    assert 0 < zero_summary.approvedCount < 10
+
+
+def test_observability_cli_emits_zero_stderr_and_lazy_exports(tmp_path: Path) -> None:
+    import familytree.observability as obs_pkg
+
+    for symbol in obs_pkg.__all__:
+        assert symbol in dir(obs_pkg)
+        assert getattr(obs_pkg, symbol) is not None
+
+    with pytest.raises(AttributeError):
+        _ = obs_pkg.DoesNotExistSymbol  # type: ignore[attr-defined]
+
+    log_dir = tmp_path / "clean_cli_logs"
+    logger = TelemetryLogger(log_dir)
+    logger.record_proposal_outcome(
+        ProposalOutcomeEvent(
+            outcome="approved",
+            requestId=str(uuid4()),
+            promptVersion="stage1-v1.0.0",
+            claimedCount=1,
+        )
+    )
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "familytree.observability.telemetry",
+            "--log-dir",
+            str(log_dir),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert proc.stderr == ""
+    payload = json.loads(proc.stdout)
+    assert payload["approvedCount"] == 1
+    assert payload["byPromptVersion"]["stage1-v1.0.0"]["approvedCount"] == 1

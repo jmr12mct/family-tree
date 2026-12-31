@@ -1178,6 +1178,9 @@ def _contains_forbidden_name(
             texts.append(person.nativePlace)
         if person.notes is not None:
             texts.append(person.notes)
+    for claim in extraction.claims:
+        if claim.sourceQuote is not None:
+            texts.append(claim.sourceQuote)
     texts.extend(extraction.ambiguityNotes)
     lowered = [text.casefold() for text in texts if text]
     return any(tok in hay for tok in tokens for hay in lowered)
