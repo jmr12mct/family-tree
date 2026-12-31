@@ -40,5 +40,5 @@ Inside `_coalesce_compatible_unions()`, a newly created 1-partner union `{P} -> 
 - **THEN** the compiler attaches the child to that existing couple union with zero duplicate unions
 
 #### Scenario: Divorced, remarried, or brand-new extraction stays isolated
-- **WHEN** the parent has 2+ existing unions, only a `divorced`/`widowed`/`separated` union, a competing new spouse in the same note, or does not exist in the prior graph (`single_ext`)
+- **WHEN** the parent has 2+ existing unions, only a `divorced`/`widowed` union, a competing new spouse in the same note, or does not exist in the prior graph (`single_ext`)
 - **THEN** the compiler keeps the 1-partner union separate
