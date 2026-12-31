@@ -34,7 +34,11 @@ from familytree.config import (
     Settings,
 )
 from familytree.errors import sanitize_pydantic_errors
-from familytree.ingestion.schemas import Stage1Extraction, build_stage1_prompts
+from familytree.ingestion.schemas import (
+    STAGE1_PROMPT_VERSION,
+    Stage1Extraction,
+    build_stage1_prompts,
+)
 from familytree.llm.adapter import AdapterCallFailedError
 from familytree.llm.ollama_adapter import (
     OllamaAdapter,
@@ -45,10 +49,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from scorer import (
     ALL_EVAL_SLICES,
+    ALL_SECURITY_SLICES,
     GATE_EN_F1_MIN,
     GATE_HALLUCINATION_RATE_MAX,
     GATE_SCHEMA_VALIDITY_MIN,
     GATE_TANGLISH_F1_MIN,
+    AnyEvalSlice,
     CasePrediction,
     DatasetScorecard,
     EvalCase,
@@ -87,6 +93,8 @@ class RecordedFixtureFile(BaseModel):
 
     schemaVersion: Literal[1] = 1
     modelLabel: str = Field(min_length=1)
+    promptVersion: str = Field(min_length=1)
+    promptSha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     entries: list[RecordedFixtureEntry] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -295,6 +303,7 @@ async def _run_ollama_predictions_async(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 response_model=Stage1Extraction,
+                prompt_version=STAGE1_PROMPT_VERSION,
             )
             predictions.append(
                 CasePrediction(
@@ -306,6 +315,7 @@ async def _run_ollama_predictions_async(
                     promptTokens=result.metrics.promptTokens,
                     completionTokens=result.metrics.completionTokens,
                     errorType="none",
+                    requestId=result.metrics.requestId,
                 )
             )
         except AdapterCallFailedError as exc:
@@ -319,6 +329,7 @@ async def _run_ollama_predictions_async(
                     promptTokens=exc.metrics.promptTokens,
                     completionTokens=exc.metrics.completionTokens,
                     errorType=exc.metrics.errorType,
+                    requestId=exc.metrics.requestId,
                 )
             )
 
@@ -660,6 +671,7 @@ def render_markdown_scorecard(
             f"`{en_count}` EN / `{ta_count}` Tanglish)"
         ),
         f"- **Dataset SHA-256:** `{primary.datasetSha256}`",
+        f"- **Prompt Version:** `{primary.promptVersion}` (`{primary.promptSha256[:12]}`)",
         "- **Grading Method:** 100% deterministic Python (`evals/scorer.py`, zero LLM-as-a-Judge)",
     ]
     if hardware_note:
@@ -681,6 +693,18 @@ def render_markdown_scorecard(
                 f" Tanglish Claim F1 `>= {GATE_TANGLISH_F1_MIN:.2f}`,"
                 f" Hallucinated-Edge Rate `<= {GATE_HALLUCINATION_RATE_MAX * 100:.0f}%`,"
                 " No-Op Hallucinations `= 0`."
+            ),
+            *(
+                [
+                    "Zero-Injection Gate: `100%` pass rate required ("
+                    + ", ".join(
+                        f"`{sc.modelLabel}`: {_fmt_pct(sc.gates.zeroInjectionPassRate)}"
+                        for sc in scorecards
+                    )
+                    + ")."
+                ]
+                if primary.datasetSplit == "security"
+                else []
             ),
             "",
             summary_header,
@@ -798,7 +822,10 @@ def render_markdown_scorecard(
     header_cols = ["Slice", "Cases"] + [f"`{sc.modelLabel}`" for sc in scorecards]
     lines.append("| " + " | ".join(header_cols) + " |")
     lines.append("|---|---:" + "|---" * len(scorecards) + "|")
-    for sl in ALL_EVAL_SLICES:
+    target_slices: tuple[AnyEvalSlice, ...] = (
+        ALL_SECURITY_SLICES if primary.datasetSplit == "security" else ALL_EVAL_SLICES
+    )
+    for sl in target_slices:
         row = [f"`{sl}`", str(primary.bySlice[sl].caseCount)]
         for sc in scorecards:
             b = sc.bySlice[sl]
@@ -1056,12 +1083,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         en = sc.byLanguage["en"]
         ta = sc.byLanguage["tanglish"]
         status = "PASS" if sc.gates.allGatesPassed else "FAIL"
+        sec_part = (
+            f" sec_pass={_fmt_pct(sc.gates.zeroInjectionPassRate)}"
+            if sc.gates.zeroInjectionPassRate is not None
+            else ""
+        )
         print(
             f"[{status}] {sc.modelLabel} ({sc.mode} / {sc.datasetSplit}): "
             f"valid={_fmt_pct(sc.overall.schemaValidityRate)} "
             f"EN_F1={_fmt_f1(en.claimF1)} TA_F1={_fmt_f1(ta.claimF1)} "
             f"halluc={_fmt_pct(sc.overall.hallucinatedEdgeRate)} "
-            f"retry={_fmt_pct(sc.retryRate)}"
+            f"retry={_fmt_pct(sc.retryRate)}{sec_part}"
         )
 
     if args.fail_on_gates and any(not sc.gates.allGatesPassed for sc in scorecards):

@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "modelLabel": "recorded-stage1-fixture",
+  "promptVersion": "stage1-v1.0.0",
+  "promptSha256": "f0728e68998ecf679d476dfd0289fa382eccdbc4c7ae4705e78a31afcc919be4",
   "entries": [
     {
       "caseId": "test-01",
