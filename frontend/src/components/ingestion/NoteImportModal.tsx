@@ -190,6 +190,8 @@ export function NoteImportModal({
           claimedCount: proposal.extraction.claims?.length ?? 0,
           ambiguityCount: proposal.ambiguities.length,
           quarantinedCount: proposal.quarantinedClaims.length,
+          requestId: proposal.metrics?.requestId ?? null,
+          promptVersion: proposal.metrics?.promptVersion ?? null,
         });
       } catch {
         // Best-effort telemetry: never trap the user in the modal on reject error.
@@ -498,6 +500,8 @@ export function NoteImportModal({
         baseSnapshotId: proposal.baseSnapshotId,
         extraction: proposal.extraction,
         resolutions: safeResolutions,
+        requestId: proposal.metrics?.requestId ?? null,
+        promptVersion: proposal.metrics?.promptVersion ?? null,
       });
     } catch (error) {
       setApplyError(
