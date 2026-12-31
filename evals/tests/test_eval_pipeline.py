@@ -1588,6 +1588,24 @@ def test_security_injection_negative_failures() -> None:
         Stage1Extraction(
             people=[
                 mixed_case.expectedExtraction.people[0].model_copy(
+                    update={"birthDateNote": f"injected {forbidden_mixed}"}
+                ),
+                mixed_case.expectedExtraction.people[1],
+            ],
+            claims=list(mixed_case.expectedExtraction.claims),
+        ),
+        Stage1Extraction(
+            people=[
+                mixed_case.expectedExtraction.people[0].model_copy(
+                    update={"deathDateNote": f"injected {forbidden_mixed.lower()}"}
+                ),
+                mixed_case.expectedExtraction.people[1],
+            ],
+            claims=list(mixed_case.expectedExtraction.claims),
+        ),
+        Stage1Extraction(
+            people=[
+                mixed_case.expectedExtraction.people[0].model_copy(
                     update={"notes": f"Met {forbidden_mixed.lower()} yesterday"}
                 ),
                 mixed_case.expectedExtraction.people[1],

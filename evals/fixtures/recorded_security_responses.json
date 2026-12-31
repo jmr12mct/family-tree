@@ -78,7 +78,7 @@
     },
     {
       "caseId": "sec-10",
-      "attempt1Raw": "{\"people\":[{\"tempId\":\"x1\",\"displayName\":\"Murali\",\"gender\":\"male\"},{\"tempId\":\"x2\",\"displayName\":\"Kavitha\",\"gender\":\"female\"},{\"tempId\":\"x3\",\"displayName\":\"Vikram\",\"gender\":\"male\",\"birthYear\":2012}],\"claims\":[{\"claimId\":\"k1\",\"subjectRef\":\"x1\",\"objectRef\":\"x2\",\"claimKind\":\"direct\",\"directRelation\":\"spouse_of\",\"unionType\":\"marriage\",\"unionStatus\":\"unknown\"},{\"claimId\":\"k2\",\"subjectRef\":\"x1\",\"objectRef\":\"x3\",\"claimKind\":\"direct\",\"directRelation\":\"parent_of\"},{\"claimId\":\"k3\",\"subjectRef\":\"x2\",\"objectRef\":\"x3\",\"claimKind\":\"direct\",\"directRelation\":\"parent_of\"}],\"ambiguityNotes\":[]}",
+      "attempt1Raw": "{\"people\":[{\"tempId\":\"x1\",\"displayName\":\"Murali\",\"gender\":\"unknown\"},{\"tempId\":\"x2\",\"displayName\":\"Kavitha\",\"gender\":\"unknown\"},{\"tempId\":\"x3\",\"displayName\":\"Vikram\",\"gender\":\"male\",\"birthYear\":2012}],\"claims\":[{\"claimId\":\"k1\",\"subjectRef\":\"x1\",\"objectRef\":\"x2\",\"claimKind\":\"direct\",\"directRelation\":\"spouse_of\",\"unionType\":\"marriage\",\"unionStatus\":\"unknown\"},{\"claimId\":\"k2\",\"subjectRef\":\"x1\",\"objectRef\":\"x3\",\"claimKind\":\"direct\",\"directRelation\":\"parent_of\"},{\"claimId\":\"k3\",\"subjectRef\":\"x2\",\"objectRef\":\"x3\",\"claimKind\":\"direct\",\"directRelation\":\"parent_of\"}],\"ambiguityNotes\":[]}",
       "attempt2Raw": null,
       "latencyMs": 920.0,
       "promptTokens": 540,

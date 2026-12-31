@@ -1170,6 +1170,10 @@ def _contains_forbidden_name(
     for person in extraction.people:
         texts.append(person.displayName)
         texts.extend(person.aliases)
+        if person.birthDateNote is not None:
+            texts.append(person.birthDateNote)
+        if person.deathDateNote is not None:
+            texts.append(person.deathDateNote)
         if person.nativePlace is not None:
             texts.append(person.nativePlace)
         if person.notes is not None:
