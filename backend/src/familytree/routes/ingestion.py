@@ -8,6 +8,7 @@ from familytree.errors import AppError, ErrorResponse
 from familytree.graph_engine import MutationResult
 from familytree.ingestion import (
     STAGE1_PROMPT_VERSION,
+    AnchorContext,
     AnchorSummary,
     ExtractionMetricsSummary,
     IngestionApplyRequest,
@@ -19,6 +20,7 @@ from familytree.ingestion import (
     ProposalResponse,
     Stage1Extraction,
     UserResolutions,
+    build_anchor_context,
     build_stage1_prompts,
     compile_for_apply,
     compile_ingestion_proposal,
@@ -76,6 +78,7 @@ async def extract_from_notes(
 ) -> ProposalResponse:
     head_state = store.get_head_state()
     anchor_summary: AnchorSummary | None = None
+    anchor_context: AnchorContext | None = None
     if payload.anchorPersonId is not None:
         anchor_person = next(
             (p for p in head_state.graph.people if p.id == payload.anchorPersonId),
@@ -87,8 +90,13 @@ async def extract_from_notes(
             displayName=anchor_person.displayName,
             gender=anchor_person.gender,
         )
+        anchor_context = build_anchor_context(head_state.graph, payload.anchorPersonId)
 
-    system_prompt, user_prompt = build_stage1_prompts(payload.noteText, anchor_summary)
+    system_prompt, user_prompt = build_stage1_prompts(
+        payload.noteText,
+        anchor_summary,
+        anchor_context,
+    )
 
     try:
         extraction_result = await adapter.extract_structured(

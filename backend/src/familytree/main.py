@@ -65,7 +65,11 @@ def create_app(
     )
     app.state.settings = resolved_settings
     app.state.llm_adapter = OllamaAdapter(resolved_settings)
-    app.state.telemetry = TelemetryLogger(resolved_settings.log_dir)
+    app.state.telemetry = TelemetryLogger(
+        resolved_settings.log_dir,
+        max_bytes=resolved_settings.log_max_bytes,
+        backup_count=resolved_settings.log_backup_count,
+    )
     if init_store:
         app.state.store = SnapshotStore(resolved_settings.db_path)
 

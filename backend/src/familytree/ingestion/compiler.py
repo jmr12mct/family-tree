@@ -18,6 +18,7 @@ from familytree.ingestion.fuzzy_match import find_fuzzy_matches_and_conflicts
 from familytree.ingestion.schemas import (
     AmbiguityCandidate,
     AmbiguityItem,
+    ExtractedClaim,
     ExtractedPerson,
     FieldOverwriteItem,
     ProposalDiffSummary,
@@ -29,8 +30,11 @@ from familytree.ingestion.schemas import (
     UserResolutions,
 )
 from familytree.kinship import (
+    KINSHIP_PATTERN_BY_KEY,
     REVERSE_KINSHIP_LEXICON,
     KinshipPatternCandidate,
+    TamilOrdinalModifier,
+    extract_tamil_ordinal_modifier,
     lookup_relation_term,
     normalize_relation_term,
 )
@@ -49,6 +53,32 @@ from familytree.models import (
     default_placeholder_name,
     normalize_aliases,
 )
+
+_ORDINAL_RANK_MAP: dict[TamilOrdinalModifier | None, int] = {
+    "periya": 0,
+    None: 1,
+    "nadu": 2,
+    "chinna": 3,
+    "kadaisi": 4,
+}
+
+_GENERIC_BARE_EN_SIBLING_TERMS: frozenset[str] = frozenset(
+    {
+        "elder brother",
+        "younger brother",
+        "elder sister",
+        "younger sister",
+    }
+)
+
+
+def _extract_claim_ordinal_mod(claim: ExtractedClaim) -> TamilOrdinalModifier | None:
+    if claim.claimKind != "kinship_term" or not claim.relationTerm:
+        return None
+    norm = normalize_relation_term(claim.relationTerm)
+    if norm in _GENERIC_BARE_EN_SIBLING_TERMS:
+        return None
+    return extract_tamil_ordinal_modifier(claim.relationTerm)
 
 
 def _spouse_placeholder_name(gender: Gender) -> str:
@@ -253,6 +283,30 @@ def _compile_internal(
     union_creation_seq: dict[UUID, int] = {}
     next_union_seq = 0
     child_order_hints: dict[UUID, tuple[int | None, Seniority]] = {}
+    child_ordinal_mod_hints: dict[UUID, TamilOrdinalModifier] = {}
+    sibling_ordinal_hints: dict[
+        UUID, dict[UUID, tuple[UUID, Literal["elder", "younger"], int, int]]
+    ] = {}
+    next_sibling_ordinal_seq = 0
+
+    def _remap_person_id_in_hints(old_id: UUID, new_id: UUID) -> None:
+        old_hint = child_order_hints.pop(old_id, None)
+        if old_hint is not None:
+            _record_child_order_hint(new_id, old_hint[0], old_hint[1])
+        old_mod = child_ordinal_mod_hints.pop(old_id, None)
+        if old_mod is not None and new_id not in child_ordinal_mod_hints:
+            child_ordinal_mod_hints[new_id] = old_mod
+        for u_map in sibling_ordinal_hints.values():
+            remapped: dict[UUID, tuple[UUID, Literal["elder", "younger"], int, int]] = {}
+            for cid, (anc_id, side, rank, seq) in u_map.items():
+                new_cid = new_id if cid == old_id else cid
+                new_anc = new_id if anc_id == old_id else anc_id
+                if new_cid == new_anc:
+                    continue
+                if new_cid not in remapped or (remapped[new_cid][2] == 1 and rank != 1):
+                    remapped[new_cid] = (new_anc, side, rank, seq)
+            u_map.clear()
+            u_map.update(remapped)
 
     def _assign_unique_origin_key(person_id: UUID, base_key: str) -> None:
         used = set(person_origin_key.values())
@@ -282,7 +336,10 @@ def _compile_internal(
         child_id: UUID,
         birth_order_index: int | None,
         seniority_hint: Seniority,
+        ordinal_mod: TamilOrdinalModifier | None = None,
     ) -> None:
+        if ordinal_mod is not None:
+            child_ordinal_mod_hints[child_id] = ordinal_mod
         if birth_order_index is None and seniority_hint == "unknown":
             return
         prev_idx, prev_sen = child_order_hints.get(child_id, (None, "unknown"))
@@ -298,38 +355,121 @@ def _compile_internal(
         child_order_hints[child_id] = (merged_idx, merged_sen)
 
     def _sort_union_children(union: Union) -> Union:
+        has_birth_index = any(
+            child_order_hints.get(cid, (None, "unknown"))[0] is not None
+            for cid in union.childIds
+        )
+        u_sib_hints = sibling_ordinal_hints.get(union.id)
+        if u_sib_hints and not has_birth_index:
+            child_set = set(union.childIds)
+            anchor_counts: dict[UUID, list[int]] = {}
+            for cid, (anc_id, _side, _rank, seq) in u_sib_hints.items():
+                if cid in child_set and anc_id in child_set and cid != anc_id:
+                    entry = anchor_counts.get(anc_id)
+                    if entry is None:
+                        anchor_counts[anc_id] = [1, seq]
+                    else:
+                        entry[0] += 1
+                        if seq < entry[1]:
+                            entry[1] = seq
+            if anchor_counts:
+                primary_anchor = min(
+                    anchor_counts.items(),
+                    key=lambda item: (-item[1][0], item[1][1], str(item[0])),
+                )[0]
+                elder_items: list[tuple[int, int, str, UUID]] = []
+                younger_items: list[tuple[int, int, str, UUID]] = []
+                anchored_ids: set[UUID] = {primary_anchor}
+                for cid in union.childIds:
+                    if cid == primary_anchor:
+                        continue
+                    hint = u_sib_hints.get(cid)
+                    if hint is None or hint[0] != primary_anchor:
+                        continue
+                    _anc, side, ord_rank, seq = hint
+                    anchored_ids.add(cid)
+                    if side == "elder":
+                        elder_items.append((ord_rank, seq, str(cid), cid))
+                    else:
+                        younger_items.append((ord_rank, seq, str(cid), cid))
+                elder_items.sort()
+                younger_items.sort()
+                other_ids = [cid for cid in union.childIds if cid not in anchored_ids]
+                sorted_children = (
+                    [item[3] for item in elder_items]
+                    + [primary_anchor]
+                    + [item[3] for item in younger_items]
+                    + other_ids
+                )
+                birth_order_known = union.birthOrderKnown or len(sorted_children) >= 2
+                return union.model_copy(
+                    update={
+                        "childIds": sorted_children,
+                        "birthOrderKnown": birth_order_known,
+                    }
+                )
+
         has_explicit_cues = False
+        has_child_ordinal = False
         for cid in union.childIds:
             hint = child_order_hints.get(cid)
             if hint is not None and (hint[0] is not None or hint[1] != "unknown"):
                 has_explicit_cues = True
-                break
+            if cid in child_ordinal_mod_hints:
+                has_explicit_cues = True
+                has_child_ordinal = True
         if not has_explicit_cues:
             return union
 
         ranked: list[tuple[float, int, UUID]] = []
-        any_birth_index = False
         any_seniority = False
         for pos, cid in enumerate(union.childIds):
             b_idx, sen = child_order_hints.get(cid, (None, "unknown"))
+            ord_mod = child_ordinal_mod_hints.get(cid)
             if b_idx is not None:
-                any_birth_index = True
                 rank = float(b_idx)
-            elif sen == "elder":
-                any_seniority = True
-                rank = 0.5
-            elif sen == "younger":
-                any_seniority = True
-                rank = 200.0
+            elif not has_birth_index and has_child_ordinal:
+                if ord_mod == "periya":
+                    rank = 0.0
+                elif ord_mod == "nadu":
+                    rank = 2.0
+                elif ord_mod == "chinna":
+                    rank = 3.0
+                elif ord_mod == "kadaisi":
+                    rank = 4.0
+                elif sen == "elder":
+                    any_seniority = True
+                    rank = 0.5
+                elif sen == "younger":
+                    any_seniority = True
+                    rank = 5.0
+                else:
+                    rank = 1.0
             else:
-                rank = 100.0
+                if ord_mod == "periya":
+                    rank = 0.2
+                elif sen == "elder":
+                    any_seniority = True
+                    rank = 0.5
+                elif ord_mod == "nadu":
+                    rank = 50.0
+                elif ord_mod == "chinna":
+                    rank = 150.0
+                elif sen == "younger":
+                    any_seniority = True
+                    rank = 200.0
+                elif ord_mod == "kadaisi":
+                    rank = 250.0
+                else:
+                    rank = 100.0
             ranked.append((rank, pos, cid))
 
         ranked.sort(key=lambda item: (item[0], item[1]))
         sorted_children = [item[2] for item in ranked]
         birth_order_known = (
             union.birthOrderKnown
-            or any_birth_index
+            or has_birth_index
+            or has_child_ordinal
             or (len(sorted_children) >= 2 and any_seniority)
         )
         return union.model_copy(
@@ -867,9 +1007,7 @@ def _compile_internal(
         src_origin = person_origin_key.pop(source_id, None)
         if placeholder_id not in existing_people_by_id and src_origin is not None:
             person_origin_key[placeholder_id] = src_origin
-        src_hint = child_order_hints.pop(source_id, None)
-        if src_hint is not None:
-            _record_child_order_hint(placeholder_id, src_hint[0], src_hint[1])
+        _remap_person_id_in_hints(source_id, placeholder_id)
         working_people.pop(source_id, None)
         return placeholder_id
 
@@ -881,8 +1019,14 @@ def _compile_internal(
         union_type: UnionType = "unknown",
         birth_order_index: int | None = None,
         child_seniority: Seniority = "unknown",
+        child_ordinal_mod: TamilOrdinalModifier | None = None,
     ) -> None:
-        _record_child_order_hint(child_id, birth_order_index, child_seniority)
+        _record_child_order_hint(
+            child_id,
+            birth_order_index,
+            child_seniority,
+            ordinal_mod=child_ordinal_mod,
+        )
         parent_union = _find_parent_union(child_id)
         if parent_union is None:
             new_u = _sort_union_children(
@@ -958,9 +1102,7 @@ def _compile_internal(
                             }
                         )
                     )
-                    slot_hint = child_order_hints.pop(slot_id, None)
-                    if slot_hint is not None:
-                        _record_child_order_hint(parent_id, slot_hint[0], slot_hint[1])
+                    _remap_person_id_in_hints(slot_id, parent_id)
                     person_origin_key.pop(slot_id, None)
                     working_people.pop(slot_id, None)
                     return
@@ -1021,9 +1163,7 @@ def _compile_internal(
                 for tid, mapped_uid in list(materialized_by_temp_id.items()):
                     if mapped_uid == slot_id:
                         materialized_by_temp_id[tid] = parent_id
-                slot_hint = child_order_hints.pop(slot_id, None)
-                if slot_hint is not None:
-                    _record_child_order_hint(parent_id, slot_hint[0], slot_hint[1])
+                _remap_person_id_in_hints(slot_id, parent_id)
                 person_origin_key.pop(slot_id, None)
                 working_people.pop(slot_id, None)
                 return
@@ -1097,7 +1237,85 @@ def _compile_internal(
         )
         _register_new_union(new_u)
 
-    def _coalesce_compatible_unions() -> None:
+    def _coalesce_compatible_unions(*, absorb_solo_into_existing: bool = False) -> None:
+        if absorb_solo_into_existing:
+            existing_unions_for_partner: dict[UUID, list[Union]] = {}
+            for ex_u in existing_unions_by_id.values():
+                for pid in ex_u.partnerIds:
+                    existing_unions_for_partner.setdefault(pid, []).append(ex_u)
+
+            new_two_partner_people: set[UUID] = set()
+            for u in working_unions.values():
+                if u.id not in existing_unions_by_id and len(u.partnerIds) == 2:
+                    new_two_partner_people.update(u.partnerIds)
+
+            solo_ids = [
+                uid
+                for uid, u in sorted(
+                    working_unions.items(),
+                    key=lambda item: union_creation_seq.get(item[0], 0),
+                )
+                if uid not in existing_unions_by_id
+                and len(u.partnerIds) == 1
+                and len(u.childIds) >= 1
+            ]
+            for solo_id in solo_ids:
+                solo = working_unions.get(solo_id)
+                if solo is None or len(solo.partnerIds) != 1:
+                    continue
+                parent_id = solo.partnerIds[0]
+                if parent_id not in existing_people_by_id:
+                    continue
+                ex_list = existing_unions_for_partner.get(parent_id)
+                if ex_list is None or len(ex_list) != 1:
+                    continue
+                target_orig = ex_list[0]
+                target = working_unions.get(target_orig.id)
+                if target is None or len(target.partnerIds) != 2:
+                    continue
+                if target.unionStatus not in ("active", "unknown"):
+                    continue
+                if parent_id in new_two_partner_people:
+                    continue
+                if not _values_compatible(target.unionStatus, solo.unionStatus):
+                    continue
+                if not _values_compatible(target.unionType, solo.unionType):
+                    continue
+
+                merged_children = list(target.childIds)
+                for cid in solo.childIds:
+                    if cid not in merged_children:
+                        merged_children.append(cid)
+                solo_sib_hints = sibling_ordinal_hints.pop(solo.id, None)
+                if solo_sib_hints:
+                    dest_hints = sibling_ordinal_hints.setdefault(target.id, {})
+                    for cid, h_val in solo_sib_hints.items():
+                        if cid not in dest_hints or (dest_hints[cid][2] == 1 and h_val[2] != 1):
+                            dest_hints[cid] = h_val
+                working_unions[target.id] = _sort_union_children(
+                    target.model_copy(
+                        update={
+                            "childIds": merged_children,
+                            "unionStatus": _merge_union_status(
+                                target.unionStatus, solo.unionStatus
+                            ),
+                            "unionType": _merge_union_type(target.unionType, solo.unionType),
+                            "birthOrderKnown": target.birthOrderKnown or solo.birthOrderKnown,
+                            "startDate": (
+                                target.startDate
+                                if target.startDate is not None
+                                else solo.startDate
+                            ),
+                            "endDate": (
+                                target.endDate if target.endDate is not None else solo.endDate
+                            ),
+                            "notes": target.notes if target.notes is not None else solo.notes,
+                        }
+                    )
+                )
+                working_unions.pop(solo.id, None)
+                union_creation_seq.pop(solo.id, None)
+
         groups: dict[frozenset[UUID], list[Union]] = {}
         for union in working_unions.values():
             if len(union.partnerIds) != 2:
@@ -1144,6 +1362,12 @@ def _compile_internal(
                 for cid in incoming.childIds:
                     if cid not in merged_children:
                         merged_children.append(cid)
+                inc_sib_hints = sibling_ordinal_hints.pop(incoming.id, None)
+                if inc_sib_hints:
+                    dest_hints = sibling_ordinal_hints.setdefault(kept.id, {})
+                    for cid, h_val in inc_sib_hints.items():
+                        if cid not in dest_hints or (dest_hints[cid][2] == 1 and h_val[2] != 1):
+                            dest_hints[cid] = h_val
                 merged = _sort_union_children(
                     kept.model_copy(
                         update={
@@ -1173,7 +1397,10 @@ def _compile_internal(
         other_sib_id: UUID,
         *,
         seniority_of_other: Seniority,
+        ordinal_mod: TamilOrdinalModifier | None = None,
+        record_ordinal: bool = False,
     ) -> None:
+        nonlocal next_sibling_ordinal_seq
         if anchor_sib_id == other_sib_id:
             return
         u_anchor = _find_parent_union(anchor_sib_id)
@@ -1226,9 +1453,23 @@ def _compile_internal(
             if other_sib_id not in child_ids:
                 child_ids.append(other_sib_id)
 
-        working_unions[parent_union.id] = parent_union.model_copy(
+        if record_ordinal and seniority_of_other in ("elder", "younger"):
+            ord_rank = _ORDINAL_RANK_MAP[ordinal_mod]
+            u_map = sibling_ordinal_hints.setdefault(parent_union.id, {})
+            existing_entry = u_map.get(other_sib_id)
+            if existing_entry is None or existing_entry[2] == 1 or ord_rank != 1:
+                next_sibling_ordinal_seq += 1
+                u_map[other_sib_id] = (
+                    anchor_sib_id,
+                    seniority_of_other,
+                    ord_rank,
+                    next_sibling_ordinal_seq,
+                )
+
+        updated_union = parent_union.model_copy(
             update={"childIds": child_ids, "birthOrderKnown": birth_order_known}
         )
+        working_unions[parent_union.id] = _sort_union_children(updated_union)
 
     def _resolve_or_create_up_bridge(curr_id: UUID, hop_gender: Gender) -> UUID:
         parent_union = _find_parent_union(curr_id)
@@ -1317,10 +1558,16 @@ def _compile_internal(
         return new_spouse.id
 
     def _resolve_or_create_sibling_bridge(
-        curr_id: UUID, hop_gender: Gender, hop_seniority: Seniority
+        curr_id: UUID,
+        hop_gender: Gender,
+        hop_seniority: Seniority,
+        *,
+        ordinal_mod: TamilOrdinalModifier | None = None,
     ) -> UUID:
         parent_union = _find_parent_union(curr_id)
+        desired_rank = _ORDINAL_RANK_MAP[ordinal_mod]
         if parent_union is not None:
+            u_sib_hints = sibling_ordinal_hints.get(parent_union.id, {})
             for cid in parent_union.childIds:
                 if cid == curr_id:
                     continue
@@ -1336,12 +1583,25 @@ def _compile_internal(
                         continue
                     if hop_seniority == "younger" and sib_idx < curr_idx:
                         continue
+                existing_ord = u_sib_hints.get(cid)
+                if (
+                    existing_ord is not None
+                    and hop_seniority in ("elder", "younger")
+                    and existing_ord[2] != desired_rank
+                ):
+                    continue
                 if hop_gender in ("male", "female") and sib.gender == "unknown":
                     working_people[cid] = sib.model_copy(update={"gender": hop_gender})
                 if cid in existing_people_by_id:
                     reused_placeholder_ids.add(cid)
                 if hop_seniority in ("elder", "younger"):
-                    _link_siblings(curr_id, cid, seniority_of_other=hop_seniority)
+                    _link_siblings(
+                        curr_id,
+                        cid,
+                        seniority_of_other=hop_seniority,
+                        ordinal_mod=ordinal_mod,
+                        record_ordinal=True,
+                    )
                 return cid
 
         new_sib = Person(
@@ -1355,7 +1615,13 @@ def _compile_internal(
         _assign_unique_origin_key(
             new_sib.id, f"ph:sibling:{curr_origin}:{hop_gender}:{hop_seniority}"
         )
-        _link_siblings(curr_id, new_sib.id, seniority_of_other=hop_seniority)
+        _link_siblings(
+            curr_id,
+            new_sib.id,
+            seniority_of_other=hop_seniority,
+            ordinal_mod=ordinal_mod,
+            record_ordinal=(hop_seniority in ("elder", "younger")),
+        )
         return new_sib.id
 
     def _resolve_or_create_down_bridge(curr_id: UUID, hop_gender: Gender) -> UUID:
@@ -1422,96 +1688,136 @@ def _compile_internal(
         if claim.claimKind == "kinship_term":
             term = claim.relationTerm or ""
             norm_term = normalize_relation_term(term)
-            if norm_term not in REVERSE_KINSHIP_LEXICON:
-                quarantined_claims.append(
-                    QuarantinedClaimItem(
-                        claimId=claim.claimId,
-                        reasonCode="WARN_UNMAPPED_KINSHIP_TERM",
-                        reason="Kinship term is not in the supported vocabulary.",
-                        warningCode="WARN_UNMAPPED_KINSHIP_TERM",
-                    )
-                )
-                quarantine_warnings.append(
-                    WarningItem(
-                        code="WARN_UNMAPPED_KINSHIP_TERM",
-                        message="A kinship term could not be mapped to a known tree pattern.",
-                    )
-                )
-                continue
-
             subject_gender = _effective_gender_for_ref(claim.subjectRef)
-            candidates = lookup_relation_term(
-                term,
-                side_hint=claim.sideHint,
-                seniority_hint=claim.seniorityHint,
-                target_gender=subject_gender,
-            )
-            if not candidates and claim.sideHint != "unknown":
+            if norm_term not in REVERSE_KINSHIP_LEXICON:
+                advisory = (
+                    KINSHIP_PATTERN_BY_KEY.get(claim.patternKey)
+                    if claim.patternKey is not None
+                    else None
+                )
+                if advisory is not None:
+                    gender_ok = (
+                        subject_gender not in ("male", "female")
+                        or advisory.targetGender == subject_gender
+                    )
+                    side_ok = claim.sideHint == "unknown" or advisory.side == claim.sideHint
+                    if gender_ok and side_ok:
+                        if claim.claimId in skipped_set:
+                            continue
+                        chosen_candidate = advisory
+                    else:
+                        quarantined_claims.append(
+                            QuarantinedClaimItem(
+                                claimId=claim.claimId,
+                                reasonCode="WARN_CLAIM_QUARANTINED",
+                                reason=(
+                                    "Advisory patternKey conflicts with extracted person "
+                                    "attributes."
+                                ),
+                                warningCode="WARN_CLAIM_QUARANTINED",
+                            )
+                        )
+                        quarantine_warnings.append(
+                            WarningItem(
+                                code="WARN_CLAIM_QUARANTINED",
+                                message=(
+                                    "Claim could not be applied due to conflicting relationship "
+                                    "hints."
+                                ),
+                            )
+                        )
+                        continue
+                else:
+                    quarantined_claims.append(
+                        QuarantinedClaimItem(
+                            claimId=claim.claimId,
+                            reasonCode="WARN_UNMAPPED_KINSHIP_TERM",
+                            reason="Kinship term is not in the supported vocabulary.",
+                            warningCode="WARN_UNMAPPED_KINSHIP_TERM",
+                        )
+                    )
+                    quarantine_warnings.append(
+                        WarningItem(
+                            code="WARN_UNMAPPED_KINSHIP_TERM",
+                            message="A kinship term could not be mapped to a known tree pattern.",
+                        )
+                    )
+                    continue
+            else:
                 candidates = lookup_relation_term(
                     term,
-                    side_hint="unknown",
+                    side_hint=claim.sideHint,
                     seniority_hint=claim.seniorityHint,
                     target_gender=subject_gender,
                 )
+                if not candidates and claim.sideHint != "unknown":
+                    candidates = lookup_relation_term(
+                        term,
+                        side_hint="unknown",
+                        seniority_hint=claim.seniorityHint,
+                        target_gender=subject_gender,
+                    )
 
-            if not candidates:
-                quarantined_claims.append(
-                    QuarantinedClaimItem(
-                        claimId=claim.claimId,
-                        reasonCode="WARN_CLAIM_QUARANTINED",
-                        reason="Kinship term conflicts with extracted person attributes.",
-                        warningCode="WARN_CLAIM_QUARANTINED",
+                if not candidates:
+                    quarantined_claims.append(
+                        QuarantinedClaimItem(
+                            claimId=claim.claimId,
+                            reasonCode="WARN_CLAIM_QUARANTINED",
+                            reason="Kinship term conflicts with extracted person attributes.",
+                            warningCode="WARN_CLAIM_QUARANTINED",
+                        )
                     )
-                )
-                quarantine_warnings.append(
-                    WarningItem(
-                        code="WARN_CLAIM_QUARANTINED",
-                        message="Claim could not be applied due to conflicting relationship hints.",
+                    quarantine_warnings.append(
+                        WarningItem(
+                            code="WARN_CLAIM_QUARANTINED",
+                            message=(
+                                "Claim could not be applied due to conflicting relationship hints."
+                            ),
+                        )
                     )
-                )
-                continue
+                    continue
 
-            if len(candidates) > 1:
-                valid_keys = {c.patternKey for c in candidates}
-                raw_selected = resolutions.termChoices.get(claim.claimId)
-                selected_key = raw_selected if raw_selected in valid_keys else None
-                is_skipped = claim.claimId in skipped_set
-                resolved = is_skipped or (selected_key is not None)
-                ambiguities.append(
-                    AmbiguityItem(
-                        claimId=claim.claimId,
-                        relationTerm=term,
-                        subjectRef=claim.subjectRef,
-                        subjectName=_display_name_for_ref(claim.subjectRef),
-                        objectRef=claim.objectRef,
-                        objectName=_display_name_for_ref(claim.objectRef),
-                        candidates=[
-                            AmbiguityCandidate(
-                                patternKey=c.patternKey,
-                                englishLabel=c.englishLabel,
-                                taLabel=c.taLabel,
-                                side=c.side,
-                                seniority=c.seniority,
-                                targetGender=c.targetGender,
-                            )
-                            for c in candidates
-                        ],
-                        selectedPatternKey=selected_key,
-                        isSkipped=is_skipped,
-                        resolved=resolved,
+                if len(candidates) > 1:
+                    valid_keys = {c.patternKey for c in candidates}
+                    raw_selected = resolutions.termChoices.get(claim.claimId)
+                    selected_key = raw_selected if raw_selected in valid_keys else None
+                    is_skipped = claim.claimId in skipped_set
+                    resolved = is_skipped or (selected_key is not None)
+                    ambiguities.append(
+                        AmbiguityItem(
+                            claimId=claim.claimId,
+                            relationTerm=term,
+                            subjectRef=claim.subjectRef,
+                            subjectName=_display_name_for_ref(claim.subjectRef),
+                            objectRef=claim.objectRef,
+                            objectName=_display_name_for_ref(claim.objectRef),
+                            candidates=[
+                                AmbiguityCandidate(
+                                    patternKey=c.patternKey,
+                                    englishLabel=c.englishLabel,
+                                    taLabel=c.taLabel,
+                                    side=c.side,
+                                    seniority=c.seniority,
+                                    targetGender=c.targetGender,
+                                )
+                                for c in candidates
+                            ],
+                            selectedPatternKey=selected_key,
+                            isSkipped=is_skipped,
+                            resolved=resolved,
+                        )
                     )
-                )
-                if not resolved:
-                    unresolved_ambiguity_count += 1
-                    continue
-                if is_skipped:
-                    continue
-                assert selected_key is not None
-                chosen_candidate = next(c for c in candidates if c.patternKey == selected_key)
-            else:
-                if claim.claimId in skipped_set:
-                    continue
-                chosen_candidate = candidates[0]
+                    if not resolved:
+                        unresolved_ambiguity_count += 1
+                        continue
+                    if is_skipped:
+                        continue
+                    assert selected_key is not None
+                    chosen_candidate = next(c for c in candidates if c.patternKey == selected_key)
+                else:
+                    if claim.claimId in skipped_set:
+                        continue
+                    chosen_candidate = candidates[0]
         else:
             if claim.claimId in skipped_set:
                 continue
@@ -1532,6 +1838,9 @@ def _compile_internal(
         snap_union_seq = dict(union_creation_seq)
         snap_next_union_seq = next_union_seq
         snap_child_order = dict(child_order_hints)
+        snap_child_ordinal_mod = dict(child_ordinal_mod_hints)
+        snap_sibling_ordinal = {uid: dict(m) for uid, m in sibling_ordinal_hints.items()}
+        snap_next_sib_ord_seq = next_sibling_ordinal_seq
         snap_overwrites_len = len(field_overwrites)
         snap_overwrite_warns_len = len(overwrite_warnings)
         snap_scalar_warns_len = len(scalar_warnings)
@@ -1584,6 +1893,7 @@ def _compile_internal(
 
                 eff_kinship_union_type = claim.unionType
                 norm_kinship = normalize_relation_term(claim.relationTerm or "")
+                claim_ordinal_mod = _extract_claim_ordinal_mod(claim)
                 curr_id = object_id
                 hops = chosen_candidate.hops
                 for idx, (edge_type, hop_gender, hop_seniority) in enumerate(hops):
@@ -1604,6 +1914,7 @@ def _compile_internal(
                                 union_type=eff_kinship_union_type,
                                 birth_order_index=claim.birthOrderIndex,
                                 child_seniority=claim.seniorityHint,
+                                child_ordinal_mod=claim_ordinal_mod,
                             )
                         elif edge_type == "spouse":
                             spouse_u_type = (
@@ -1624,7 +1935,13 @@ def _compile_internal(
                                 if hop_seniority != "unknown"
                                 else claim.seniorityHint
                             )
-                            _link_siblings(curr_id, subject_id, seniority_of_other=eff_sen)
+                            _link_siblings(
+                                curr_id,
+                                subject_id,
+                                seniority_of_other=eff_sen,
+                                ordinal_mod=claim_ordinal_mod,
+                                record_ordinal=(eff_sen in ("elder", "younger")),
+                            )
                         curr_id = subject_id
                     else:
                         if edge_type == "up":
@@ -1633,7 +1950,10 @@ def _compile_internal(
                             curr_id = _resolve_or_create_spouse_bridge(curr_id, hop_gender)
                         elif edge_type == "sibling":
                             curr_id = _resolve_or_create_sibling_bridge(
-                                curr_id, hop_gender, hop_seniority
+                                curr_id,
+                                hop_gender,
+                                hop_seniority,
+                                ordinal_mod=claim_ordinal_mod,
                             )
                         elif edge_type == "down":
                             curr_id = _resolve_or_create_down_bridge(curr_id, hop_gender)
@@ -1657,6 +1977,9 @@ def _compile_internal(
             union_creation_seq = snap_union_seq
             next_union_seq = snap_next_union_seq
             child_order_hints = snap_child_order
+            child_ordinal_mod_hints = snap_child_ordinal_mod
+            sibling_ordinal_hints = snap_sibling_ordinal
+            next_sibling_ordinal_seq = snap_next_sib_ord_seq
             del field_overwrites[snap_overwrites_len:]
             del overwrite_warnings[snap_overwrite_warns_len:]
             del scalar_warnings[snap_scalar_warns_len:]
@@ -1686,7 +2009,7 @@ def _compile_internal(
             continue
         _materialize_extracted_person(ext)
 
-    _coalesce_compatible_unions()
+    _coalesce_compatible_unions(absorb_solo_into_existing=True)
 
     union_key_by_id: dict[UUID, str] = {}
     new_unions_by_base_key: dict[str, list[Union]] = {}

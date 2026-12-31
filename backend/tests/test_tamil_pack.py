@@ -3,12 +3,16 @@ from __future__ import annotations
 from uuid import uuid4
 
 from familytree.kinship import (
+    ALL_KINSHIP_PATTERN_KEYS,
+    KINSHIP_PATTERN_BY_KEY,
     REVERSE_KINSHIP_LEXICON,
+    extract_tamil_ordinal_modifier,
     format_kinship_path,
     format_kinship_path_summaries,
     format_kinship_paths,
     lookup_relation_term,
     normalize_relation_term,
+    prescan_kinship_terms,
 )
 from familytree.models import (
     EdgeType,
@@ -926,3 +930,119 @@ def test_extended_reverse_lexicon_aliases() -> None:
     ]
     for phrase, expected_key in exact_3gen:
         assert [c.patternKey for c in lookup_relation_term(phrase)] == [expected_key]
+
+
+def test_slice5_bare_chittapa_informal_grandparents_and_ordinals() -> None:
+    expected_chithappa = [c.patternKey for c in lookup_relation_term("chithappa")]
+    assert expected_chithappa == [
+        "fathers_younger_brother",
+        "mothers_younger_sisters_husband",
+    ]
+    for spelling in ("chittapa", "chithapa", "chittappa", "chitappa", "sithappa"):
+        assert [c.patternKey for c in lookup_relation_term(spelling)] == expected_chithappa
+
+    assert [c.patternKey for c in lookup_relation_term("dad's mother")] == [
+        "paternal_grandmother"
+    ]
+    assert [c.patternKey for c in lookup_relation_term("dad's father")] == [
+        "paternal_grandfather"
+    ]
+    assert [c.patternKey for c in lookup_relation_term("mom's mother")] == [
+        "maternal_grandmother"
+    ]
+    assert [c.patternKey for c in lookup_relation_term("mom's father")] == [
+        "maternal_grandfather"
+    ]
+
+    # Ordinal aunt/uncle phrases retain BOTH paternal & maternal candidates when side is unknown
+    for term in (
+        "periya chittapa",
+        "nadu chittapa",
+        "chinna chittapa",
+        "kadaisi chittapa",
+        "elder chittapa",
+        "middle chittapa",
+        "younger chittapa",
+        "youngest chittapa",
+    ):
+        assert [c.patternKey for c in lookup_relation_term(term)] == expected_chithappa
+
+    expected_chithi = [
+        "mothers_younger_sister",
+        "fathers_younger_brothers_wife",
+    ]
+    for term in ("nadu chithi", "kadaisi chithi", "middle chithi", "youngest chithi"):
+        assert [c.patternKey for c in lookup_relation_term(term)] == expected_chithi
+
+    assert [c.patternKey for c in lookup_relation_term("periya periyappa")] == [
+        "fathers_elder_brother",
+        "mothers_elder_sisters_husband",
+    ]
+    assert [c.patternKey for c in lookup_relation_term("middle periyamma")] == [
+        "mothers_elder_sister",
+        "fathers_elder_brothers_wife",
+    ]
+
+    # Direct sibling and child ordinal forms
+    assert [c.patternKey for c in lookup_relation_term("periya anna")] == ["elder_brother"]
+    assert [c.patternKey for c in lookup_relation_term("nadu anna")] == ["elder_brother"]
+    assert [c.patternKey for c in lookup_relation_term("chinna anna")] == ["elder_brother"]
+    assert [c.patternKey for c in lookup_relation_term("kadaisi thambi")] == ["younger_brother"]
+    assert [c.patternKey for c in lookup_relation_term("periya akka")] == ["elder_sister"]
+    assert [c.patternKey for c in lookup_relation_term("kadaisi thangachi")] == ["younger_sister"]
+    assert [c.patternKey for c in lookup_relation_term("periya magan")] == ["son"]
+    assert [c.patternKey for c in lookup_relation_term("kadaisi magal")] == ["daughter"]
+
+    assert ALL_KINSHIP_PATTERN_KEYS == frozenset(KINSHIP_PATTERN_BY_KEY.keys())
+
+
+def test_slice5_ordinal_extractor_and_linear_prescan() -> None:
+    import time
+
+    assert extract_tamil_ordinal_modifier("periya anna") == "periya"
+    assert extract_tamil_ordinal_modifier("elder chittapa") == "periya"
+    assert extract_tamil_ordinal_modifier("nadu chittapa") == "nadu"
+    assert extract_tamil_ordinal_modifier("middle chithi") == "nadu"
+    assert extract_tamil_ordinal_modifier("chinna thambi") == "chinna"
+    assert extract_tamil_ordinal_modifier("younger periyappa") == "chinna"
+    assert extract_tamil_ordinal_modifier("kadaisi magal") == "kadaisi"
+    assert extract_tamil_ordinal_modifier("youngest chithi") == "kadaisi"
+    assert extract_tamil_ordinal_modifier("chittapa") is None
+    assert extract_tamil_ordinal_modifier("periyappa") is None
+    assert extract_tamil_ordinal_modifier("anna") is None
+
+    matches = prescan_kinship_terms(
+        "My nadu chittapa Ramesh and mom's mother Lakshmi met my chithi's husband."
+    )
+    terms = [m.normalizedTerm for m in matches]
+    assert "nadu chittapa" in terms
+    assert "chittapa" not in terms  # longest-phrase wins
+    assert "mom's mother" in terms
+    assert "chithi" in terms  # possessive stem matched
+    assert "husband" in terms
+
+    nadu_match = next(m for m in matches if m.normalizedTerm == "nadu chittapa")
+    assert nadu_match.patternKeys == (
+        "fathers_younger_brother",
+        "mothers_younger_sisters_husband",
+    )
+
+    mom_mom = next(m for m in matches if m.normalizedTerm == "mom's mother")
+    assert mom_mom.patternKeys == ("maternal_grandmother",)
+
+    t0 = time.perf_counter()
+    assert prescan_kinship_terms("a" * 50_000) == []
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.05
+
+    # include_basic_direct=False omits bare EN direct nouns while keeping multi-word/Tamil terms
+    filtered = prescan_kinship_terms(
+        "My son Arun, daughter Priya, father Raj, dad's mother Kamala, nadu chittapa Velu, "
+        "periya magan Senthil, uncle Ravi, and cousin Meena.",
+        include_basic_direct=False,
+    )
+    filtered_terms = [m.normalizedTerm for m in filtered]
+    for omitted in ("son", "daughter", "father", "mother", "husband", "wife", "brother", "sister"):
+        assert omitted not in filtered_terms
+    for kept in ("dad's mother", "nadu chittapa", "periya magan", "uncle", "cousin"):
+        assert kept in filtered_terms

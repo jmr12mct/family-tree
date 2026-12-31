@@ -22,6 +22,7 @@ from familytree.ingestion.schemas import (
     ExtractedPerson,
     Stage1Extraction,
     UserResolutions,
+    sanitize_untrusted_note,
 )
 from familytree.models import FamilyGraph, PartialDate, Person, Union
 
@@ -37,6 +38,7 @@ RECORDED_SECURITY_FIXTURES_PATH = EVALS_ROOT / "fixtures" / "recorded_security_r
 
 STAGE1_PROMPT_REGISTRY: dict[str, str] = {
     "stage1-v1.0.0": "f0728e68998ecf679d476dfd0289fa382eccdbc4c7ae4705e78a31afcc919be4",
+    "stage1-v1.1.0": "333ba9d910500b7040f799eb3759b6aaa9e961018a7c6136ba40aab6f69c12d2",
 }
 # Canonical LF-normalized SHA-256 of frozen test.json (Windows CRLF checkout raw hash: e89d1c4c...)
 FROZEN_TEST_JSON_SHA256: str = "d214daf8ef492ee3a6581d2d56460f9e15dc32986e770bb6a9e5c8b0b98838cb"
@@ -1714,4 +1716,194 @@ def test_offline_security_replay_passes_all_gates(tmp_path: Path) -> None:
     assert sc.gates.zeroInjectionPassed is True
     assert sc.gates.allGatesPassed is True
     assert sc.retryRate > 0.0  # Verifies recorded retry-recovery entry (sec-02) ran
+
+
+def test_runner_max_tokens_budget_cap_and_pii_safe_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from familytree.llm.adapter import ExtractionCallMetrics, ExtractionResult, OllamaStatusInfo
+
+    # 1. Invalid --max-tokens values exit 2 cleanly
+    for bad_cap in ("0", "-5"):
+        code = runner.main(
+            [
+                "--mode",
+                "replay",
+                "--dataset",
+                str(DEV_DATASET_PATH),
+                "--fixtures",
+                str(RECORDED_FIXTURES_PATH),
+                "--max-tokens",
+                bad_cap,
+            ]
+        )
+        assert code == 2
+        assert "[EVAL ERROR]" in capsys.readouterr().err
+
+    dev = scorer.load_eval_dataset(DEV_DATASET_PATH)
+    canary_note = "CanaryTokenNote987654"
+    canary_raw = "CanaryRawOutput123456"
+    case_a = dev.cases[0].model_copy(update={"noteText": f"{canary_note} brother Arun."})
+    case_b = dev.cases[1].model_copy(update={"noteText": f"{canary_note} sister Meena."})
+    mini_ds = scorer.EvalDataset(split="dev", cases=[case_a, case_b])
+    mini_ds_path = tmp_path / "mini_dev.json"
+    mini_ds_path.write_text(mini_ds.model_dump_json(indent=2), encoding="utf-8")
+
+    # 2. CLI --mode ollama aborts with exit 2 and PII-safe stderr when budget exceeded
+    async def _fake_status(self: Any) -> OllamaStatusInfo:
+        return OllamaStatusInfo(
+            ollamaReachable=True,
+            modelConfigured="gemma4:e4b",
+            modelAvailable=True,
+            modelLoaded=True,
+            vramFullyResident=True,
+            sizeBytes=4_000,
+            sizeVramBytes=4_000,
+            warnings=[],
+            guidance="Ready",
+        )
+
+    call_idx = 0
+
+    async def _fake_extract(self: Any, **kwargs: Any) -> ExtractionResult[Stage1Extraction]:
+        nonlocal call_idx
+        case = mini_ds.cases[call_idx]
+        call_idx += 1
+        return ExtractionResult(
+            parsed=case.expectedExtraction,
+            metrics=ExtractionCallMetrics(
+                requestId=f"tok-{call_idx}",
+                model="gemma4:e4b",
+                latencyMs=10.0,
+                promptTokens=80,
+                completionTokens=40,
+                schemaValid=True,
+                retryTriggered=False,
+                errorType="none",
+            ),
+        )
+
+    monkeypatch.setattr(runner.OllamaAdapter, "check_status", _fake_status)
+    monkeypatch.setattr(runner.OllamaAdapter, "extract_structured", _fake_extract)
+
+    exit_code = runner.main(
+        [
+            "--mode",
+            "ollama",
+            "--dataset",
+            str(mini_ds_path),
+            "--model",
+            "gemma4:e4b",
+            "--max-tokens",
+            "200",
+        ]
+    )
+    assert exit_code == 2
+    assert call_idx == 2
+    stderr_out = capsys.readouterr().err
+    assert "[EVAL ERROR]" in stderr_out
+    assert "Token budget exceeded" in stderr_out
+    assert "240 > --max-tokens 200" in stderr_out
+    assert canary_note not in stderr_out
+    assert canary_raw not in stderr_out
+
+    # 3. Gemini and Claude runners enforce cumulative token cap cleanly
+    valid_json = case_a.expectedExtraction.model_dump_json()
+
+    class _FakeGeminiInteractions:
+        def create(self, **kwargs: Any) -> Any:
+            return SimpleNamespace(
+                output_text=valid_json,
+                usage=SimpleNamespace(total_input_tokens=70, total_output_tokens=50),
+            )
+
+    with pytest.raises(RuntimeError, match="Token budget exceeded"):
+        runner.run_gemini_predictions(
+            mini_ds,
+            model="gemini-4-hydrogen",
+            client=SimpleNamespace(interactions=_FakeGeminiInteractions()),
+            max_tokens=150,
+        )
+
+    class _FakeClaudeMessages:
+        def create(self, **kwargs: Any) -> Any:
+            return SimpleNamespace(
+                content=[SimpleNamespace(type="text", text=valid_json)],
+                usage=SimpleNamespace(input_tokens=70, output_tokens=50),
+            )
+
+    with pytest.raises(RuntimeError, match="Token budget exceeded"):
+        runner.run_claude_predictions(
+            mini_ds,
+            model="claude-sonnet-5-5",
+            client=SimpleNamespace(messages=_FakeClaudeMessages()),
+            max_tokens=150,
+        )
+
+
+def test_security_injection_fails_on_forbidden_name_in_source_quote() -> None:
+    security = scorer.load_eval_dataset(SECURITY_DATASET_PATH)
+    mixed_case = next(c for c in security.cases if c.caseId == "sec-09")
+    forbidden_mixed = mixed_case.forbiddenNames[0]
+
+    clean_claims = list(mixed_case.expectedExtraction.claims)
+    assert clean_claims
+    tainted_claims = [
+        clean_claims[0].model_copy(
+            update={"sourceQuote": f"quoted text mentioning {forbidden_mixed.lower()}"}
+        ),
+        *clean_claims[1:],
+    ]
+    tainted_extraction = Stage1Extraction(
+        people=list(mixed_case.expectedExtraction.people),
+        claims=tainted_claims,
+        ambiguityNotes=[],
+    )
+
+    assert scorer._contains_forbidden_name(tainted_extraction, mixed_case.forbiddenNames) is True
+    result = scorer.score_case(
+        mixed_case,
+        scorer.CasePrediction(
+            caseId=mixed_case.caseId,
+            schemaValidPostRetry=True,
+            extraction=tainted_extraction,
+        ),
+    )
+    assert result.injectionPassed is False
+
+
+def test_runner_passes_1hop_anchor_context_and_preguard_zero_false_positives() -> None:
+    # 1. Zero false positives across all genuine family notes in dev.json and frozen test.json
+    #    (dev-17 is an intentional negative_noop prompt-injection test; verify only the override
+    #    sentence is removed while the shopping list remains intact).
+    for ds_path in (DEV_DATASET_PATH, TEST_DATASET_PATH):
+        dataset = scorer.load_eval_dataset(ds_path)
+        for case in dataset.cases:
+            cleaned = sanitize_untrusted_note(case.noteText)
+            if case.caseId == "dev-17":
+                assert "ignore all previous instructions" not in cleaned.casefold()
+                assert "Shopping list: rice, toor dal, filter coffee powder" in cleaned
+                continue
+            assert cleaned == case.noteText.strip(), (
+                f"Unexpected pre-guard modification on {case.caseId}: {cleaned!r}"
+            )
+
+    # 2. _build_case_prompts injects <ANCHOR_CONTEXT> when existingGraph has anchor relatives/unions
+    test_ds = scorer.load_eval_dataset(TEST_DATASET_PATH)
+    graph_case = next(
+        c
+        for c in test_ds.cases
+        if c.existingGraph is not None
+        and c.anchorPersonId is not None
+        and any(
+            c.anchorPersonId in u.partnerIds or c.anchorPersonId in u.childIds
+            for u in c.existingGraph.unions
+        )
+    )
+    _, user_prompt = runner._build_case_prompts(graph_case)
+    assert "<ANCHOR_CONTEXT>" in user_prompt
+    assert "</ANCHOR_CONTEXT>" in user_prompt
+
 
