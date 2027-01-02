@@ -45,6 +45,10 @@ Passing unit tests alone is **NOT** proof. Boot and exercise the real built appl
    - Capture exact HTTP status codes, JSON payloads, and wall-clock timings proving the end-to-end behavior (e.g., immediate non-blocking `/api/health`, live state transitions on `/api/ingestion/status`, real DB write/Undo snapshot).
 2. **Repeatability Rule (No Lucky Single Runs):**
    - For GPU/Ollama, cold-start, or timing-sensitive paths, run **at least 2 consecutive cycles** (e.g., unload → cold reload twice) so intermittent crashes (such as Ollama `0.40.25` `0xc0000409`) cannot hide behind one lucky pass.
+2b. **Mandatory Real-LLM Proof Before Pushing (AI / Ingestion / Adapter / Observability Slices):**
+   - Mocked unit tests and offline-Ollama (`503`) probes are **not** enough for any change touching prompts, extraction, compiler, adapter, or AI telemetry/OTel tracing.
+   - Run **at least 2 consecutive live cycles** against the real configured local Ollama model (`gemma4:e4b`) on an isolated temp DB + temp `FAMILYTREE_LOG_DIR` (start a temporary `ollama serve` daemon with `BypassSandbox: true` if offline, and stop it before finishing; on Windows RTX 5050 + Ollama `0.40.25`, if `cuda_v12` + `FA=1` hits `0xc0000409`, switch the temporary daemon to `OLLAMA_FLASH_ATTENTION=0` with KV cache / LLM library unset).
+   - Verify real `200 OK` extraction latency/tokens, real DB apply + 1-click Undo, emitted non-PII `logs/*.jsonl` records (including `otel_genai.jsonl`), and `0` PII hits across all log files.
 3. **Real Browser UI Screenshots:**
    - Save full-window `1280×900` PNGs under your own `<appData>/brain/<conversation id>/` directory.
    - Swarm workers do **not** have `invoke_subagent` (`browser`), so drive headless Google Chrome over CDP from Node 24 (when running as coordinator or standalone agent, the `browser` subagent works too).
@@ -62,3 +66,4 @@ Passing unit tests alone is **NOT** proof. Boot and exercise the real built appl
    - Confirm **0** orphaned listeners remain on temporary test ports (`LISTEN_COUNT=0`).
    - Flag any non-blocking defect, eval gap, or polish quirk observed so the coordinator tracks it in GitHub Issues before slice closeout (never leave fixable findings only in chat).
    - Return a concise table (`Proof Item | Status | Observed Evidence`) and end with `VERDICT: PASS` or `VERDICT: FAIL`.
+   - **Present Proof Before Asking to Push:** The coordinator's closeout message to the user MUST include the concrete Proof table (exact HTTP statuses, timings, token/log counts, and negative/Demo Mode checks) plus clickable `file://` links to the verified screenshots—never summarize proof as a single `"PASS"` cell.

@@ -53,7 +53,7 @@ Split by non-overlapping file ownership (e.g., `backend-dev` and `frontend-dev`)
 4. **Track every deferred finding:** Before closing out the slice, log every unfixed defect, live eval gap, or polish quirk surfaced during implementation, benchmarks, or Phase 3 gates in GitHub Issues (comment on the owning slice issue if it fits an existing Exit Gate, or open a new Backlog issue if the active milestone is scope-frozen). Never leave a fixable finding only in chat.
 5. Run the full Pre-PR Verification Checklist in [sdlc-change-control](../sdlc-change-control/SKILL.md) §4.
 6. Stop all temporary daemons/servers, confirm clean temp-dir cleanup, and **kill swarm workers only after all edits are merged**.
-7. Push branch and open the PR only with owner confirmation (follow `sdlc-change-control` §5 PR template).
+7. Present the full live Prove-It-Works table (including real local-Ollama proof on any AI/ingestion/observability slice) and clickable `file://` screenshot links, then push branch and open the PR only with owner confirmation (follow `sdlc-change-control` §5 PR template).
 
 ---
 
