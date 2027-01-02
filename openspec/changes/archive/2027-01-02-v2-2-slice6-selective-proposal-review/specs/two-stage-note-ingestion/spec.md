@@ -11,6 +11,10 @@ The ingestion review contract and Diff Preview UI SHALL allow users to selective
 - **WHEN** an unlinked `isPlaceholderHint=true` bridge person (e.g., `"Anchor's Chithi"` in `"my chithi's husband Ramesh"`) has both bridge `kinship_term` claim(s) and downstream claim(s), and all downstream claims are skipped (directly or via unchecking `"Ramesh"`)
 - **THEN** Stage 2 MUST cascade the skip to the bridge claim(s), omit the placeholder from the materialized proposal, and unblock any ambiguity on the bridge term, while leaving unlinked placeholders with zero downstream claims (e.g., `"My chithi visited"`) and explicitly linked placeholders untouched
 
+#### Scenario: Cascade skipped unlinked bridge placeholder to all downstream claims
+- **WHEN** an unlinked `isPlaceholderHint=true` bridge person has all of its bridge `kinship_term` claims skipped (`subjectRef == ext.tempId`)
+- **THEN** Stage 2 MUST cascade the skip to all downstream claims referencing that placeholder (both `direct` and `kinship_term` claims, including multi-hop chains via fixed-point iteration), matching `selectionHelpers.ts`, while leaving explicitly linked placeholders (`tempId` in `entityLinks`) unaffected
+
 #### Scenario: Exclude claimed people whose links are all skipped without floating orphans
 - **WHEN** a proposed person has one or more claims in `extraction.claims` and all of those claims are skipped by the user (or quarantined by safety checks)
 - **THEN** Stage 2 MUST NOT materialize an unlinked orphan person card, and the UI MUST show plain-English status text on that person's row (`"Not added because all links are skipped"` or `"Not added (relationship skipped by safety check)"`); standalone people with zero claims in `extraction.claims` remain directly toggleable via their checkbox (including suppressing materialization when also listed in `entityLinks`)
