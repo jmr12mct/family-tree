@@ -13,6 +13,7 @@ import {
 } from "../../api/client";
 import { formatApiErrorMessage } from "../../state/workspaceHelpers";
 import { DiffPreviewPanel } from "./DiffPreviewPanel";
+import { hasMaterialDiffChanges } from "./selectionHelpers";
 
 export interface NoteImportModalProps {
   isOpen: boolean;
@@ -41,6 +42,7 @@ function emptyResolutions(anchorPersonId: string | null = null): UserResolutions
     termChoices: {},
     entityLinks: {},
     skippedClaimIds: [],
+    skippedPersonTempIds: [],
     personOverrides: {},
     unionOverrides: {},
   };
@@ -479,10 +481,39 @@ export function NoteImportModal({
     });
   };
 
+  const handleTogglePerson = (tempId: string, included: boolean) => {
+    const current = resolutions.skippedPersonTempIds ?? [];
+    const nextSkippedPeople = included
+      ? current.filter((id) => id !== tempId)
+      : current.includes(tempId)
+        ? current
+        : [...current, tempId];
+
+    void runRecompile({
+      ...resolutions,
+      skippedPersonTempIds: nextSkippedPeople,
+    });
+  };
+
+  const handleToggleClaim = (claimId: string, included: boolean) => {
+    const current = resolutions.skippedClaimIds ?? [];
+    const nextSkippedClaims = included
+      ? current.filter((id) => id !== claimId)
+      : current.includes(claimId)
+        ? current
+        : [...current, claimId];
+
+    void runRecompile({
+      ...resolutions,
+      skippedClaimIds: nextSkippedClaims,
+    });
+  };
+
   const handleApproveAll = async () => {
     if (
       !proposal ||
       proposal.unresolvedAmbiguityCount > 0 ||
+      !hasMaterialDiffChanges(proposal.diff) ||
       isRecompiling ||
       isApplying ||
       isExtracting
@@ -690,6 +721,8 @@ export function NoteImportModal({
             isRecompiling={isRecompiling}
             isApplying={isApplying}
             onSelectAmbiguity={handleSelectAmbiguity}
+            onTogglePerson={handleTogglePerson}
+            onToggleClaim={handleToggleClaim}
             onChangeEntityLink={handleChangeEntityLink}
             onChangePersonOverride={handleChangePersonOverride}
             onChangeUnionOverride={handleChangeUnionOverride}

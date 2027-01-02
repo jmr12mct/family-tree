@@ -16,6 +16,11 @@ import {
   formatPersonDisambiguator,
   formatPersonOptionText,
 } from "../../utils/personDisplay";
+import {
+  computeSelectionState,
+  formatExtractedPersonHint,
+  getPrimaryActionLabel,
+} from "./selectionHelpers";
 
 export interface DiffPreviewPanelProps {
   proposal: ProposalResponse;
@@ -24,6 +29,8 @@ export interface DiffPreviewPanelProps {
   isRecompiling: boolean;
   isApplying: boolean;
   onSelectAmbiguity: (claimId: string, selection: string) => void;
+  onTogglePerson: (tempId: string, included: boolean) => void;
+  onToggleClaim: (claimId: string, included: boolean) => void;
   onChangeEntityLink: (tempId: string, existingPersonId: string | null) => void;
   onChangePersonOverride: (tempId: string, patch: PersonInlineOverride) => void;
   onChangeUnionOverride: (unionKey: string, patch: UnionInlineOverride) => void;
@@ -85,31 +92,6 @@ function ambiguitySelectValue(item: AmbiguityItem): string {
   return item.selectedPatternKey ?? "";
 }
 
-function formatExtractedHint(person: ExtractedPerson): string {
-  const parts: string[] = [];
-  if (person.gender !== "unknown") {
-    parts.push(person.gender);
-  }
-  if (person.isLiving === true) {
-    parts.push("Living");
-  } else if (person.isLiving === false) {
-    parts.push("Deceased");
-  }
-  if (person.birthYear != null) {
-    parts.push(`b. ${person.birthYear}`);
-  }
-  if (person.nativePlace) {
-    parts.push(person.nativePlace);
-  }
-  if (person.notes) {
-    const trimmed = person.notes.trim();
-    if (trimmed) {
-      parts.push(trimmed.length > 40 ? `${trimmed.slice(0, 37)}...` : trimmed);
-    }
-  }
-  return parts.join(" · ");
-}
-
 interface FormattedMemberList {
   labels: string[];
   hasExistingVsNewCollision: boolean;
@@ -127,7 +109,7 @@ function formatProposedExtraHint(
   if (proposed.tempId) {
     const ext = extractedByTempId.get(proposed.tempId);
     if (ext) {
-      const hint = formatExtractedHint(ext);
+      const hint = formatExtractedPersonHint(ext);
       if (hint) {
         return hint;
       }
@@ -213,14 +195,24 @@ export function DiffPreviewPanel({
   isRecompiling,
   isApplying,
   onSelectAmbiguity,
+  onTogglePerson,
+  onToggleClaim,
   onChangeEntityLink,
   onChangePersonOverride,
   onChangeUnionOverride,
   onApproveAll,
   onRejectAll,
 }: DiffPreviewPanelProps) {
+  const selectionState = computeSelectionState(
+    proposal,
+    resolutions,
+    existingPeople,
+  );
   const extractedPeople = (proposal.extraction.people ?? []).filter(
     (person) => !person.isPlaceholderHint,
+  );
+  const contextPeople = proposal.diff.people.filter(
+    (person) => person.action === "anchor" || person.isPlaceholder,
   );
   const linkableExistingPeople = existingPeople.filter(
     (person) => !person.isPlaceholder,
@@ -256,8 +248,18 @@ export function DiffPreviewPanel({
     list.sort((a, b) => b.similarity - a.similarity);
   }
 
+  const showEmptyApplyHint =
+    !selectionState.hasSelectedChanges &&
+    proposal.unresolvedAmbiguityCount === 0;
   const approveDisabled =
-    proposal.unresolvedAmbiguityCount > 0 || isRecompiling || isApplying;
+    proposal.unresolvedAmbiguityCount > 0 ||
+    !selectionState.hasSelectedChanges ||
+    isRecompiling ||
+    isApplying;
+  const primaryActionLabel = getPrimaryActionLabel(
+    isApplying,
+    selectionState.hasPartialExclusion,
+  );
 
   return (
     <div className="ft-diff-preview" data-testid="diff-preview-panel">
@@ -275,8 +277,7 @@ export function DiffPreviewPanel({
           ) : null}
           {proposal.diff.reusedPlaceholderCount > 0 ? (
             <span className="ft-badge">
-              {proposal.diff.reusedPlaceholderCount} placeholder{" "}
-              {proposal.diff.reusedPlaceholderCount === 1 ? "filled" : "filled"}
+              {proposal.diff.reusedPlaceholderCount} placeholder filled
             </span>
           ) : null}
           <span className="ft-badge">
@@ -321,13 +322,30 @@ export function DiffPreviewPanel({
           <ul className="ft-ingestion-list">
             {proposal.ambiguities.map((item) => {
               const selectId = `ambiguity-select-${item.claimId}`;
+              const sourceQuote =
+                selectionState.sourceQuoteByClaimId.get(item.claimId) ?? null;
+              const dependentReason =
+                selectionState.dependentSkippedReasons.get(item.claimId) ??
+                null;
+              const isCardSkipped = Boolean(dependentReason) || item.isSkipped;
               return (
-                <li key={item.claimId} className="ft-ambiguity-card">
+                <li
+                  key={item.claimId}
+                  className={`ft-ambiguity-card${isCardSkipped ? " is-skipped" : ""}`}
+                >
                   <div className="ft-ambiguity-prompt">
                     <strong>{item.subjectName}</strong> as{" "}
                     <em>&ldquo;{item.relationTerm}&rdquo;</em> of{" "}
                     <strong>{item.objectName}</strong>
+                    {dependentReason ? (
+                      <span className="ft-badge">Skipped</span>
+                    ) : null}
                   </div>
+                  {sourceQuote ? (
+                    <blockquote className="ft-source-quote">
+                      &ldquo;{sourceQuote}&rdquo;
+                    </blockquote>
+                  ) : null}
                   <div className="ft-field">
                     <label htmlFor={selectId}>
                       Meaning for {item.relationTerm} ({item.subjectName} &rarr;{" "}
@@ -335,8 +353,14 @@ export function DiffPreviewPanel({
                     </label>
                     <select
                       id={selectId}
-                      value={ambiguitySelectValue(item)}
-                      disabled={isRecompiling || isApplying}
+                      value={
+                        dependentReason
+                          ? SKIP_CLAIM_VALUE
+                          : ambiguitySelectValue(item)
+                      }
+                      disabled={
+                        isRecompiling || isApplying || dependentReason !== null
+                      }
                       onChange={(event) =>
                         onSelectAmbiguity(item.claimId, event.target.value)
                       }
@@ -353,6 +377,9 @@ export function DiffPreviewPanel({
                       <option value={SKIP_CLAIM_VALUE}>Skip this claim</option>
                     </select>
                   </div>
+                  {dependentReason ? (
+                    <p className="ft-skip-reason">{dependentReason}</p>
+                  ) : null}
                 </li>
               );
             })}
@@ -419,17 +446,25 @@ export function DiffPreviewPanel({
               const currentLink =
                 resolutions.entityLinks?.[extPerson.tempId] ?? "";
               const selectId = `entity-link-${extPerson.tempId}`;
-              const hint = formatExtractedHint(extPerson);
+              const hint = formatExtractedPersonHint(extPerson);
               const topSuggestion = suggestions[0];
+              const isPersonSkipped = selectionState.skippedPersonSet.has(
+                extPerson.tempId,
+              );
 
               return (
-                <li key={extPerson.tempId} className="ft-entity-link-row">
+                <li
+                  key={extPerson.tempId}
+                  className={`ft-entity-link-row${isPersonSkipped ? " is-skipped" : ""}`}
+                >
                   <div className="ft-entity-link-info">
                     <strong>{extPerson.displayName}</strong>
                     {hint ? (
                       <span className="ft-candidate-meta"> ({hint})</span>
                     ) : null}
-                    {topSuggestion ? (
+                    {isPersonSkipped ? (
+                      <span className="ft-badge">Skipped</span>
+                    ) : topSuggestion ? (
                       <span className="ft-badge ft-badge-warning">
                         Possible match: {topSuggestion.candidateDisplayName} (
                         {Math.round(topSuggestion.similarity * 100)}%)
@@ -443,7 +478,7 @@ export function DiffPreviewPanel({
                     <select
                       id={selectId}
                       value={currentLink}
-                      disabled={isRecompiling || isApplying}
+                      disabled={isRecompiling || isApplying || isPersonSkipped}
                       onChange={(event) =>
                         onChangeEntityLink(
                           extPerson.tempId,
@@ -516,16 +551,27 @@ export function DiffPreviewPanel({
         >
           <h4>Skipped Claims (Safety Check)</h4>
           <ul className="ft-ingestion-list">
-            {proposal.quarantinedClaims.map((claim) => (
-              <li key={claim.claimId} className="ft-quarantine-card">
-                <span className="ft-badge ft-badge-warning">
-                  {claim.warningCode === "WARN_UNMAPPED_KINSHIP_TERM"
-                    ? "Unrecognized term"
-                    : "Safety check"}
-                </span>{" "}
-                <span>{claim.reason}</span>
-              </li>
-            ))}
+            {proposal.quarantinedClaims.map((claim) => {
+              const sourceQuote =
+                selectionState.sourceQuoteByClaimId.get(claim.claimId) ?? null;
+              return (
+                <li key={claim.claimId} className="ft-quarantine-card">
+                  <div>
+                    <span className="ft-badge ft-badge-warning">
+                      {claim.warningCode === "WARN_UNMAPPED_KINSHIP_TERM"
+                        ? "Unrecognized term"
+                        : "Safety check"}
+                    </span>{" "}
+                    <span>{claim.reason}</span>
+                  </div>
+                  {sourceQuote ? (
+                    <blockquote className="ft-source-quote">
+                      &ldquo;{sourceQuote}&rdquo;
+                    </blockquote>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </section>
       ) : null}
@@ -545,226 +591,334 @@ export function DiffPreviewPanel({
 
       <section
         className="ft-ingestion-section"
-        aria-label="Proposed People and Unions"
+        data-testid="proposed-people-section"
+        aria-label="Proposed People"
       >
-        <h4>People &amp; Unions in This Proposal</h4>
-        {proposal.diff.people.length === 0 && proposal.diff.unions.length === 0 ? (
-          <p className="ft-helper-text">
-            No changes will be written to your tree from the remaining claims.
-          </p>
+        <h4>Proposed People</h4>
+        {selectionState.personRows.length === 0 && contextPeople.length === 0 ? (
+          <p className="ft-helper-text">No people proposed in this note.</p>
         ) : (
-          <div className="ft-diff-entities-grid">
-            {proposal.diff.people.length > 0 ? (
-              <ul className="ft-ingestion-list">
-                {proposal.diff.people.map((p) => {
-                  const livingVal = livingValueFromBool(p.isLiving);
-                  const personTempId = p.tempId;
-                  const editable =
-                    !p.isPlaceholder && personTempId != null && p.action !== "anchor";
-                  return (
-                    <li
-                      key={`${p.personId}-${p.action}`}
-                      className="ft-diff-person-row"
-                    >
-                      <div className="ft-diff-row-summary">
-                        <span className="ft-badge">
-                          {PERSON_ACTION_LABELS[p.action]}
-                        </span>{" "}
-                        <strong>{p.displayName}</strong>
-                        {p.isPlaceholder ? (
-                          <span className="ft-candidate-meta"> (placeholder)</span>
-                        ) : null}
-                        <span className="ft-candidate-meta">
-                          {" "}
-                          · {GENDER_LABELS[p.gender]} · {LIVING_LABELS[livingVal]}
-                        </span>
-                      </div>
-                      {editable ? (
-                        <div className="ft-inline-controls">
-                          <label className="ft-inline-control-label">
-                            <span>Gender</span>
-                            <select
-                              aria-label={`Gender for ${p.displayName}`}
-                              value={
-                                resolutions.personOverrides?.[personTempId]?.gender ??
-                                p.gender
-                              }
-                              disabled={isRecompiling || isApplying}
-                              onChange={(event) => {
-                                onChangePersonOverride(personTempId, {
-                                  gender: event.target.value as Gender,
-                                });
-                              }}
-                            >
-                              <option value="unknown">Unknown</option>
-                              <option value="female">Female</option>
-                              <option value="male">Male</option>
-                              <option value="non_binary">Non-binary</option>
-                            </select>
-                          </label>
-                          <label className="ft-inline-control-label">
-                            <span>Status</span>
-                            <select
-                              aria-label={`Living status for ${p.displayName}`}
-                              value={
-                                resolutions.personOverrides?.[personTempId]
-                                  ?.isLiving ?? livingVal
-                              }
-                              disabled={isRecompiling || isApplying}
-                              onChange={(event) => {
-                                onChangePersonOverride(personTempId, {
-                                  isLiving: event.target.value as
-                                    | "living"
-                                    | "deceased"
-                                    | "unknown",
-                                });
-                              }}
-                            >
-                              <option value="unknown">Unknown</option>
-                              <option value="living">Living</option>
-                              <option value="deceased">Deceased</option>
-                            </select>
-                          </label>
-                        </div>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-            {proposal.diff.unions.length > 0 ? (
-              <ul className="ft-ingestion-list">
-                {proposal.diff.unions.map((u) => {
-                  const partnersFormatted = formatUnionMemberList(
-                    u.partnerIds,
-                    u.partnerNames,
-                    existingById,
-                    proposedPersonById,
-                    extractedByTempId,
-                  );
-                  const childrenFormatted = formatUnionMemberList(
-                    u.childIds,
-                    u.childNames,
-                    existingById,
-                    proposedPersonById,
-                    extractedByTempId,
-                  );
-                  const hasExistingVsNewCollision =
-                    partnersFormatted.hasExistingVsNewCollision ||
-                    childrenFormatted.hasExistingVsNewCollision;
-                  const unionLabel = `${partnersFormatted.labels.join(" + ") || "Partners"}${
-                    childrenFormatted.labels.length > 0
-                      ? ` → ${childrenFormatted.labels.join(", ")}`
-                      : ""
-                  }`;
-                  const currentType =
-                    resolutions.unionOverrides?.[u.unionKey]?.unionType ??
-                    u.unionType;
-                  const currentStatus =
-                    resolutions.unionOverrides?.[u.unionKey]?.unionStatus ??
-                    u.unionStatus;
-                  const showShortcut =
-                    currentType === "unknown" || currentStatus === "unknown";
+          <ul className="ft-ingestion-list">
+            {selectionState.personRows.map((row) => {
+              const summary = row.materializedSummary;
+              const livingVal = livingValueFromBool(summary?.isLiving);
+              const editable =
+                row.isChecked &&
+                summary !== null &&
+                !summary.isPlaceholder &&
+                summary.action !== "anchor";
+              const badgeLabel = !row.isChecked
+                ? "Skipped"
+                : summary !== null
+                  ? PERSON_ACTION_LABELS[summary.action]
+                  : row.excludedReason
+                    ? "Not added"
+                    : null;
 
-                  return (
-                    <li
-                      key={u.unionKey || `${u.unionId}-${u.action}`}
-                      className="ft-diff-union-row"
-                    >
-                      <div className="ft-diff-row-summary">
-                        <span className="ft-badge">
-                          {u.action === "create" ? "New union" : "Update union"}
-                        </span>{" "}
-                        <span>{unionLabel}</span>
-                        {u.birthOrderKnown && u.childNames.length > 1 ? (
-                          <span className="ft-badge ft-badge-consanguineal">
-                            Ordered
-                          </span>
-                        ) : null}
-                      </div>
-                      {hasExistingVsNewCollision ? (
-                        <p className="ft-diff-collision-hint" role="note">
-                          Same name appears as both existing and new — link
-                          matching people in &apos;Link to Existing Person&apos;
-                          above to avoid duplicates.
-                        </p>
-                      ) : null}
-                      <div className="ft-inline-controls">
-                        <label className="ft-inline-control-label">
-                          <span>Type</span>
-                          <select
-                            aria-label={`Union type for ${unionLabel}`}
-                            value={currentType}
-                            disabled={isRecompiling || isApplying}
-                            onChange={(event) =>
-                              onChangeUnionOverride(u.unionKey, {
-                                unionType: event.target.value as UnionType,
-                              })
-                            }
-                          >
-                            <option value="unknown">Unknown</option>
-                            <option value="marriage">Marriage</option>
-                            <option value="partnership">Partnership</option>
-                          </select>
-                        </label>
-                        <label className="ft-inline-control-label">
-                          <span>Status</span>
-                          <select
-                            aria-label={`Union status for ${unionLabel}`}
-                            value={currentStatus}
-                            disabled={isRecompiling || isApplying}
-                            onChange={(event) =>
-                              onChangeUnionOverride(u.unionKey, {
-                                unionStatus: event.target.value as UnionStatus,
-                              })
-                            }
-                          >
-                            <option value="unknown">Unknown</option>
-                            <option value="active">Active</option>
-                            <option value="divorced">Divorced</option>
-                            <option value="widowed">Widowed</option>
-                            <option value="separated">Separated</option>
-                          </select>
-                        </label>
-                        {showShortcut ? (
-                          <button
-                            type="button"
-                            className="ft-quick-action-btn"
-                            disabled={isRecompiling || isApplying}
-                            onClick={() =>
-                              onChangeUnionOverride(u.unionKey, {
-                                unionType: "marriage",
-                                unionStatus: "active",
-                              })
-                            }
-                          >
-                            Set Married · Active
-                          </button>
-                        ) : null}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-          </div>
+              return (
+                <li
+                  key={row.tempId}
+                  className={`ft-diff-person-row ft-proposal-check-row${!row.isChecked || (summary === null && row.excludedReason) ? " is-skipped" : ""}`}
+                >
+                  <div className="ft-diff-row-summary">
+                    <input
+                      type="checkbox"
+                      aria-label={`Include person ${row.displayName}`}
+                      checked={row.isChecked}
+                      disabled={isRecompiling || isApplying}
+                      onChange={(event) =>
+                        onTogglePerson(row.tempId, event.target.checked)
+                      }
+                    />
+                    {badgeLabel ? (
+                      <span className="ft-badge">{badgeLabel}</span>
+                    ) : null}
+                    <strong>{row.displayName}</strong>
+                    {summary !== null ? (
+                      <span className="ft-candidate-meta">
+                        {" "}
+                        · {GENDER_LABELS[summary.gender]} ·{" "}
+                        {LIVING_LABELS[livingVal]}
+                      </span>
+                    ) : row.hint ? (
+                      <span className="ft-candidate-meta"> · {row.hint}</span>
+                    ) : null}
+                  </div>
+                  {row.isChecked && row.excludedReason ? (
+                    <p className="ft-skip-reason">{row.excludedReason}</p>
+                  ) : null}
+                  {editable ? (
+                    <div className="ft-inline-controls">
+                      <label className="ft-inline-control-label">
+                        <span>Gender</span>
+                        <select
+                          aria-label={`Gender for ${summary.displayName}`}
+                          value={
+                            resolutions.personOverrides?.[row.tempId]?.gender ??
+                            summary.gender
+                          }
+                          disabled={isRecompiling || isApplying}
+                          onChange={(event) => {
+                            onChangePersonOverride(row.tempId, {
+                              gender: event.target.value as Gender,
+                            });
+                          }}
+                        >
+                          <option value="unknown">Unknown</option>
+                          <option value="female">Female</option>
+                          <option value="male">Male</option>
+                          <option value="non_binary">Non-binary</option>
+                        </select>
+                      </label>
+                      <label className="ft-inline-control-label">
+                        <span>Status</span>
+                        <select
+                          aria-label={`Living status for ${summary.displayName}`}
+                          value={
+                            resolutions.personOverrides?.[row.tempId]
+                              ?.isLiving ?? livingVal
+                          }
+                          disabled={isRecompiling || isApplying}
+                          onChange={(event) => {
+                            onChangePersonOverride(row.tempId, {
+                              isLiving: event.target.value as
+                                | "living"
+                                | "deceased"
+                                | "unknown",
+                            });
+                          }}
+                        >
+                          <option value="unknown">Unknown</option>
+                          <option value="living">Living</option>
+                          <option value="deceased">Deceased</option>
+                        </select>
+                      </label>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+            {contextPeople.map((p) => {
+              const livingVal = livingValueFromBool(p.isLiving);
+              return (
+                <li
+                  key={`${p.personId}-${p.action}`}
+                  className="ft-diff-person-row"
+                >
+                  <div className="ft-diff-row-summary">
+                    <span className="ft-badge">
+                      {PERSON_ACTION_LABELS[p.action]}
+                    </span>{" "}
+                    <strong>{p.displayName}</strong>
+                    {p.isPlaceholder ? (
+                      <span className="ft-candidate-meta"> (placeholder)</span>
+                    ) : null}
+                    <span className="ft-candidate-meta">
+                      {" "}
+                      · {GENDER_LABELS[p.gender]} · {LIVING_LABELS[livingVal]}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </section>
 
+      <section
+        className="ft-ingestion-section"
+        data-testid="proposed-relationships-section"
+        aria-label="Proposed Relationships"
+      >
+        <h4>Proposed Relationships</h4>
+        {selectionState.claimRows.length === 0 ? (
+          <p className="ft-helper-text">
+            No relationships extracted from this note.
+          </p>
+        ) : (
+          <ul className="ft-ingestion-list">
+            {selectionState.claimRows.map((row) => (
+              <li
+                key={row.claimId}
+                className={`ft-diff-person-row ft-proposal-check-row${!row.isChecked ? " is-skipped" : ""}`}
+              >
+                <div className="ft-diff-row-summary">
+                  <input
+                    type="checkbox"
+                    aria-label={`Include relationship: ${row.label}`}
+                    checked={row.isChecked}
+                    disabled={isRecompiling || isApplying || row.isDisabled}
+                    onChange={(event) =>
+                      onToggleClaim(row.claimId, event.target.checked)
+                    }
+                  />
+                  <span>{row.label}</span>
+                  {row.isQuarantined ? (
+                    <span className="ft-badge ft-badge-warning">
+                      Safety check
+                    </span>
+                  ) : row.isAmbiguousUnresolved ? (
+                    <span className="ft-badge ft-badge-warning">
+                      Needs review
+                    </span>
+                  ) : row.isManuallySkipped && !row.disabledReason ? (
+                    <span className="ft-badge">Skipped</span>
+                  ) : null}
+                </div>
+                {row.sourceQuote ? (
+                  <blockquote className="ft-source-quote">
+                    &ldquo;{row.sourceQuote}&rdquo;
+                  </blockquote>
+                ) : null}
+                {row.disabledReason ? (
+                  <p className="ft-skip-reason">{row.disabledReason}</p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section
+        className="ft-ingestion-section"
+        data-testid="resulting-unions-section"
+        aria-label="Resulting Unions"
+      >
+        <h4>Resulting Unions</h4>
+        {proposal.diff.unions.length === 0 ? (
+          <p className="ft-helper-text">
+            No unions will be created or updated from the selected changes.
+          </p>
+        ) : (
+          <ul className="ft-ingestion-list">
+            {proposal.diff.unions.map((u) => {
+              const partnersFormatted = formatUnionMemberList(
+                u.partnerIds,
+                u.partnerNames,
+                existingById,
+                proposedPersonById,
+                extractedByTempId,
+              );
+              const childrenFormatted = formatUnionMemberList(
+                u.childIds,
+                u.childNames,
+                existingById,
+                proposedPersonById,
+                extractedByTempId,
+              );
+              const hasExistingVsNewCollision =
+                partnersFormatted.hasExistingVsNewCollision ||
+                childrenFormatted.hasExistingVsNewCollision;
+              const unionLabel = `${partnersFormatted.labels.join(" + ") || "Partners"}${
+                childrenFormatted.labels.length > 0
+                  ? ` → ${childrenFormatted.labels.join(", ")}`
+                  : ""
+              }`;
+              const currentType =
+                resolutions.unionOverrides?.[u.unionKey]?.unionType ??
+                u.unionType;
+              const currentStatus =
+                resolutions.unionOverrides?.[u.unionKey]?.unionStatus ??
+                u.unionStatus;
+              const showShortcut =
+                currentType === "unknown" || currentStatus === "unknown";
+
+              return (
+                <li
+                  key={u.unionKey || `${u.unionId}-${u.action}`}
+                  className="ft-diff-union-row"
+                >
+                  <div className="ft-diff-row-summary">
+                    <span className="ft-badge">
+                      {u.action === "create" ? "New union" : "Update union"}
+                    </span>{" "}
+                    <span>{unionLabel}</span>
+                    {u.birthOrderKnown && u.childNames.length > 1 ? (
+                      <span className="ft-badge ft-badge-consanguineal">
+                        Ordered
+                      </span>
+                    ) : null}
+                  </div>
+                  {hasExistingVsNewCollision ? (
+                    <p className="ft-diff-collision-hint" role="note">
+                      Same name appears as both existing and new — link matching
+                      people in &apos;Link to Existing Person&apos; above to
+                      avoid duplicates.
+                    </p>
+                  ) : null}
+                  <div className="ft-inline-controls">
+                    <label className="ft-inline-control-label">
+                      <span>Type</span>
+                      <select
+                        aria-label={`Union type for ${unionLabel}`}
+                        value={currentType}
+                        disabled={isRecompiling || isApplying}
+                        onChange={(event) =>
+                          onChangeUnionOverride(u.unionKey, {
+                            unionType: event.target.value as UnionType,
+                          })
+                        }
+                      >
+                        <option value="unknown">Unknown</option>
+                        <option value="marriage">Marriage</option>
+                        <option value="partnership">Partnership</option>
+                      </select>
+                    </label>
+                    <label className="ft-inline-control-label">
+                      <span>Status</span>
+                      <select
+                        aria-label={`Union status for ${unionLabel}`}
+                        value={currentStatus}
+                        disabled={isRecompiling || isApplying}
+                        onChange={(event) =>
+                          onChangeUnionOverride(u.unionKey, {
+                            unionStatus: event.target.value as UnionStatus,
+                          })
+                        }
+                      >
+                        <option value="unknown">Unknown</option>
+                        <option value="active">Active</option>
+                        <option value="divorced">Divorced</option>
+                        <option value="widowed">Widowed</option>
+                        <option value="separated">Separated</option>
+                      </select>
+                    </label>
+                    {showShortcut ? (
+                      <button
+                        type="button"
+                        className="ft-quick-action-btn"
+                        disabled={isRecompiling || isApplying}
+                        onClick={() =>
+                          onChangeUnionOverride(u.unionKey, {
+                            unionType: "marriage",
+                            unionStatus: "active",
+                          })
+                        }
+                      >
+                        Set Married · Active
+                      </button>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {showEmptyApplyHint ? (
+        <p className="ft-empty-apply-hint" role="status">
+          Select at least one person or relationship to apply, or click Reject
+          All.
+        </p>
+      ) : null}
+
       <div className="ft-modal-actions">
-        <button
-          type="button"
-          disabled={isApplying}
-          onClick={onRejectAll}
-        >
+        <button type="button" disabled={isApplying} onClick={onRejectAll}>
           Reject All
         </button>
-        <button
-          type="button"
-          disabled={approveDisabled}
-          onClick={onApproveAll}
-        >
-          {isApplying ? "Applying..." : "Approve All"}
+        <button type="button" disabled={approveDisabled} onClick={onApproveAll}>
+          {primaryActionLabel}
         </button>
       </div>
     </div>
