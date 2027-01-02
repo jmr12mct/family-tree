@@ -218,10 +218,22 @@ def test_extract_structured_strips_think_and_fences_and_sends_controls(
         assert sent["stream"] is False
         assert sent["think"] is False
         assert sent["keep_alive"] == "5m"
-        assert sent["options"] == {"temperature": 0, "num_ctx": 4096, "num_predict": 1024}
+        assert sent["options"] == {"temperature": 0, "num_ctx": 4096, "num_predict": 2048}
         assert sent["format"] == _SimpleSchema.model_json_schema()
 
     asyncio.run(_run())
+
+
+def test_sanitize_ollama_format_schema_adds_ref_patterns() -> None:
+    from familytree.ingestion.schemas import Stage1Extraction
+    from familytree.llm.ollama_adapter import _sanitize_ollama_format_schema
+
+    sanitized = _sanitize_ollama_format_schema(Stage1Extraction.model_json_schema())
+    defs = sanitized["$defs"]
+    assert defs["ExtractedPerson"]["properties"]["tempId"]["pattern"] == "^p[1-9][0-9]*$"
+    claim_props = defs["ExtractedClaim"]["properties"]
+    assert claim_props["subjectRef"]["pattern"] == "^(ANCHOR|p[1-9][0-9]*)$"
+    assert claim_props["objectRef"]["pattern"] == "^(ANCHOR|p[1-9][0-9]*)$"
 
 
 def test_extract_structured_same_model_retry_recovery_and_pii_safety(

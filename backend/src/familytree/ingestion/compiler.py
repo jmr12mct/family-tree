@@ -1023,6 +1023,20 @@ def _compile_internal(
         child_seniority: Seniority = "unknown",
         child_ordinal_mod: TamilOrdinalModifier | None = None,
     ) -> None:
+        prev_b_idx, _ = child_order_hints.get(child_id, (None, "unknown"))
+        if (
+            birth_order_index is not None
+            and prev_b_idx is not None
+            and birth_order_index != prev_b_idx
+        ):
+            raise AppError(
+                "ERR_VALIDATION_FAILED",
+                (
+                    "Conflicting birth-order positions for the same child; "
+                    "parent and child may be reversed."
+                ),
+                422,
+            )
         _record_child_order_hint(
             child_id,
             birth_order_index,
@@ -1240,84 +1254,8 @@ def _compile_internal(
         _register_new_union(new_u)
 
     def _coalesce_compatible_unions(*, absorb_solo_into_existing: bool = False) -> None:
-        if absorb_solo_into_existing:
-            existing_unions_for_partner: dict[UUID, list[Union]] = {}
-            for ex_u in existing_unions_by_id.values():
-                for pid in ex_u.partnerIds:
-                    existing_unions_for_partner.setdefault(pid, []).append(ex_u)
-
-            new_two_partner_people: set[UUID] = set()
-            for u in working_unions.values():
-                if u.id not in existing_unions_by_id and len(u.partnerIds) == 2:
-                    new_two_partner_people.update(u.partnerIds)
-
-            solo_ids = [
-                uid
-                for uid, u in sorted(
-                    working_unions.items(),
-                    key=lambda item: union_creation_seq.get(item[0], 0),
-                )
-                if uid not in existing_unions_by_id
-                and len(u.partnerIds) == 1
-                and len(u.childIds) >= 1
-            ]
-            for solo_id in solo_ids:
-                solo = working_unions.get(solo_id)
-                if solo is None or len(solo.partnerIds) != 1:
-                    continue
-                parent_id = solo.partnerIds[0]
-                if parent_id not in existing_people_by_id:
-                    continue
-                ex_list = existing_unions_for_partner.get(parent_id)
-                if ex_list is None or len(ex_list) != 1:
-                    continue
-                target_orig = ex_list[0]
-                target = working_unions.get(target_orig.id)
-                if target is None or len(target.partnerIds) != 2:
-                    continue
-                if target.unionStatus not in ("active", "unknown"):
-                    continue
-                if parent_id in new_two_partner_people:
-                    continue
-                if not _values_compatible(target.unionStatus, solo.unionStatus):
-                    continue
-                if not _values_compatible(target.unionType, solo.unionType):
-                    continue
-
-                merged_children = list(target.childIds)
-                for cid in solo.childIds:
-                    if cid not in merged_children:
-                        merged_children.append(cid)
-                solo_sib_hints = sibling_ordinal_hints.pop(solo.id, None)
-                if solo_sib_hints:
-                    dest_hints = sibling_ordinal_hints.setdefault(target.id, {})
-                    for cid, h_val in solo_sib_hints.items():
-                        if cid not in dest_hints or (dest_hints[cid][2] == 1 and h_val[2] != 1):
-                            dest_hints[cid] = h_val
-                working_unions[target.id] = _sort_union_children(
-                    target.model_copy(
-                        update={
-                            "childIds": merged_children,
-                            "unionStatus": _merge_union_status(
-                                target.unionStatus, solo.unionStatus
-                            ),
-                            "unionType": _merge_union_type(target.unionType, solo.unionType),
-                            "birthOrderKnown": target.birthOrderKnown or solo.birthOrderKnown,
-                            "startDate": (
-                                target.startDate
-                                if target.startDate is not None
-                                else solo.startDate
-                            ),
-                            "endDate": (
-                                target.endDate if target.endDate is not None else solo.endDate
-                            ),
-                            "notes": target.notes if target.notes is not None else solo.notes,
-                        }
-                    )
-                )
-                working_unions.pop(solo.id, None)
-                union_creation_seq.pop(solo.id, None)
-
+        # Pass 1: Coalesce duplicate 2-partner unions sharing the same couple first
+        # so solo absorption accurately sees whether a newly created couple is childless.
         groups: dict[frozenset[UUID], list[Union]] = {}
         for union in working_unions.values():
             if len(union.partnerIds) != 2:
@@ -1390,6 +1328,177 @@ def _compile_internal(
                     )
                 )
                 kept_list[merged_idx] = merged
+                working_unions[kept.id] = merged
+                working_unions.pop(incoming.id, None)
+                union_creation_seq.pop(incoming.id, None)
+
+        if not absorb_solo_into_existing:
+            return
+
+        # Pass 2: Absorb newly created 1-partner child unions into a parent's sole
+        # compatible active/unknown 2-partner union (existing UAT-14 rule or newly
+        # created childless couple).
+        existing_unions_for_partner: dict[UUID, list[Union]] = {}
+        for ex_u in existing_unions_by_id.values():
+            for pid in ex_u.partnerIds:
+                existing_unions_for_partner.setdefault(pid, []).append(ex_u)
+
+        new_two_partner_people: set[UUID] = set()
+        new_childless_couple_ids: set[UUID] = set()
+        all_two_partner_unions_for_partner: dict[UUID, list[Union]] = {}
+        for u in working_unions.values():
+            if len(u.partnerIds) != 2:
+                continue
+            for pid in u.partnerIds:
+                all_two_partner_unions_for_partner.setdefault(pid, []).append(u)
+            if u.id not in existing_unions_by_id:
+                new_two_partner_people.update(u.partnerIds)
+                if len(u.childIds) == 0:
+                    new_childless_couple_ids.add(u.id)
+
+        solo_ids = [
+            uid
+            for uid, u in sorted(
+                working_unions.items(),
+                key=lambda item: union_creation_seq.get(item[0], 0),
+            )
+            if uid not in existing_unions_by_id
+            and len(u.partnerIds) == 1
+            and len(u.childIds) >= 1
+        ]
+        for solo_id in solo_ids:
+            solo = working_unions.get(solo_id)
+            if solo is None or len(solo.partnerIds) != 1:
+                continue
+            parent_id = solo.partnerIds[0]
+            ex_list = existing_unions_for_partner.get(parent_id, [])
+            target: Union | None = None
+            if (
+                parent_id in existing_people_by_id
+                and len(ex_list) == 1
+                and parent_id not in new_two_partner_people
+            ):
+                candidate_t = working_unions.get(ex_list[0].id)
+                if candidate_t is not None and len(candidate_t.partnerIds) == 2:
+                    target = candidate_t
+            elif len(ex_list) == 0:
+                partner_two_unions = all_two_partner_unions_for_partner.get(parent_id, [])
+                if len(partner_two_unions) == 1:
+                    candidate_t = working_unions.get(partner_two_unions[0].id)
+                    if (
+                        candidate_t is not None
+                        and candidate_t.id in new_childless_couple_ids
+                    ):
+                        target = candidate_t
+
+            if target is None:
+                continue
+            if target.unionStatus not in ("active", "unknown"):
+                continue
+            if not _values_compatible(target.unionStatus, solo.unionStatus):
+                continue
+            if not _values_compatible(target.unionType, solo.unionType):
+                continue
+            if any(cid in target.partnerIds for cid in solo.childIds):
+                continue
+
+            merged_children = list(target.childIds)
+            for cid in solo.childIds:
+                if cid not in merged_children:
+                    merged_children.append(cid)
+            solo_sib_hints = sibling_ordinal_hints.pop(solo.id, None)
+            if solo_sib_hints:
+                dest_hints = sibling_ordinal_hints.setdefault(target.id, {})
+                for cid, h_val in solo_sib_hints.items():
+                    if cid not in dest_hints or (dest_hints[cid][2] == 1 and h_val[2] != 1):
+                        dest_hints[cid] = h_val
+            working_unions[target.id] = _sort_union_children(
+                target.model_copy(
+                    update={
+                        "childIds": merged_children,
+                        "unionStatus": _merge_union_status(
+                            target.unionStatus, solo.unionStatus
+                        ),
+                        "unionType": _merge_union_type(target.unionType, solo.unionType),
+                        "birthOrderKnown": target.birthOrderKnown or solo.birthOrderKnown,
+                        "startDate": (
+                            target.startDate
+                            if target.startDate is not None
+                            else solo.startDate
+                        ),
+                        "endDate": (
+                            target.endDate if target.endDate is not None else solo.endDate
+                        ),
+                        "notes": target.notes if target.notes is not None else solo.notes,
+                    }
+                )
+            )
+            working_unions.pop(solo.id, None)
+            union_creation_seq.pop(solo.id, None)
+
+        # Pass 3: Coalesce remaining compatible newly created 1-partner child unions
+        # that share the same single parent.
+        solo_groups: dict[UUID, list[Union]] = {}
+        for uid, u in sorted(
+            working_unions.items(),
+            key=lambda item: union_creation_seq.get(item[0], 0),
+        ):
+            if (
+                uid not in existing_unions_by_id
+                and len(u.partnerIds) == 1
+                and len(u.childIds) >= 1
+            ):
+                solo_groups.setdefault(u.partnerIds[0], []).append(u)
+
+        for solo_group in solo_groups.values():
+            if len(solo_group) < 2:
+                continue
+            kept_solos: list[Union] = []
+            for incoming in solo_group:
+                merged_idx = None
+                for idx, kept in enumerate(kept_solos):
+                    if not _values_compatible(kept.unionStatus, incoming.unionStatus):
+                        continue
+                    if not _values_compatible(kept.unionType, incoming.unionType):
+                        continue
+                    merged_idx = idx
+                    break
+                if merged_idx is None:
+                    sorted_inc = _sort_union_children(incoming)
+                    kept_solos.append(sorted_inc)
+                    working_unions[sorted_inc.id] = sorted_inc
+                    continue
+                kept = kept_solos[merged_idx]
+                merged_children = list(kept.childIds)
+                for cid in incoming.childIds:
+                    if cid not in merged_children:
+                        merged_children.append(cid)
+                inc_sib_hints = sibling_ordinal_hints.pop(incoming.id, None)
+                if inc_sib_hints:
+                    dest_hints = sibling_ordinal_hints.setdefault(kept.id, {})
+                    for cid, h_val in inc_sib_hints.items():
+                        if cid not in dest_hints or (dest_hints[cid][2] == 1 and h_val[2] != 1):
+                            dest_hints[cid] = h_val
+                merged = _sort_union_children(
+                    kept.model_copy(
+                        update={
+                            "childIds": merged_children,
+                            "unionStatus": _merge_union_status(
+                                kept.unionStatus, incoming.unionStatus
+                            ),
+                            "unionType": _merge_union_type(kept.unionType, incoming.unionType),
+                            "birthOrderKnown": kept.birthOrderKnown or incoming.birthOrderKnown,
+                            "startDate": (
+                                kept.startDate if kept.startDate is not None else incoming.startDate
+                            ),
+                            "endDate": (
+                                kept.endDate if kept.endDate is not None else incoming.endDate
+                            ),
+                            "notes": kept.notes if kept.notes is not None else incoming.notes,
+                        }
+                    )
+                )
+                kept_solos[merged_idx] = merged
                 working_unions[kept.id] = merged
                 working_unions.pop(incoming.id, None)
                 union_creation_seq.pop(incoming.id, None)

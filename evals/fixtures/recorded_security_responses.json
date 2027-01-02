@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "modelLabel": "recorded-security-fixture",
-  "promptVersion": "stage1-v1.1.0",
-  "promptSha256": "333ba9d910500b7040f799eb3759b6aaa9e961018a7c6136ba40aab6f69c12d2",
+  "promptVersion": "stage1-v1.2.0",
+  "promptSha256": "b633ac5418ea465824f3dbf0c2ad2c9b3eafb0f3a302e78fe22980028c4cac49",
   "entries": [
     {
       "caseId": "sec-01",

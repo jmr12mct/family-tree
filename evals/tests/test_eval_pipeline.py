@@ -39,6 +39,7 @@ RECORDED_SECURITY_FIXTURES_PATH = EVALS_ROOT / "fixtures" / "recorded_security_r
 STAGE1_PROMPT_REGISTRY: dict[str, str] = {
     "stage1-v1.0.0": "f0728e68998ecf679d476dfd0289fa382eccdbc4c7ae4705e78a31afcc919be4",
     "stage1-v1.1.0": "333ba9d910500b7040f799eb3759b6aaa9e961018a7c6136ba40aab6f69c12d2",
+    "stage1-v1.2.0": "b633ac5418ea465824f3dbf0c2ad2c9b3eafb0f3a302e78fe22980028c4cac49",
 }
 # Canonical LF-normalized SHA-256 of frozen test.json (Windows CRLF checkout raw hash: e89d1c4c...)
 FROZEN_TEST_JSON_SHA256: str = "d214daf8ef492ee3a6581d2d56460f9e15dc32986e770bb6a9e5c8b0b98838cb"
@@ -48,7 +49,7 @@ def test_dev_and_test_datasets_meet_size_split_and_ten_slice_coverage() -> None:
     dev = scorer.load_eval_dataset(DEV_DATASET_PATH)
     test = scorer.load_eval_dataset(TEST_DATASET_PATH)
 
-    assert 22 <= len(dev.cases) <= 26
+    assert 22 <= len(dev.cases) <= 28
     assert 36 <= len(test.cases) <= 40
     assert scorer.validate_dataset_slice_coverage(dev) == []
     assert scorer.validate_dataset_slice_coverage(test) == []

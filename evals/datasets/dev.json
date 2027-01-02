@@ -774,6 +774,43 @@
           }
         ]
       }
+    },
+    {
+      "caseId": "dev-27",
+      "split": "dev",
+      "language": "tanglish",
+      "slice": "core_topologies",
+      "description": "Multi-branch sibling note with back-references, marriages, and ordered children.",
+      "noteText": "My thambi name is Senthil and my thangachi name is Selvi. My brother is married to Deepa and has 2 children: elder daughter Nila and younger son Kavin. My sister is married to Ramesh and they have 2 children who are elder daughter Divya and younger son Arun.",
+      "anchorSummary": { "displayName": "Meena", "gender": "female" },
+      "expectedExtraction": {
+        "people": [
+          { "tempId": "p1", "displayName": "Senthil", "gender": "male" },
+          { "tempId": "p2", "displayName": "Selvi", "gender": "female" },
+          { "tempId": "p3", "displayName": "Deepa", "gender": "unknown" },
+          { "tempId": "p4", "displayName": "Nila", "gender": "female" },
+          { "tempId": "p5", "displayName": "Kavin", "gender": "male" },
+          { "tempId": "p6", "displayName": "Ramesh", "gender": "unknown" },
+          { "tempId": "p7", "displayName": "Divya", "gender": "female" },
+          { "tempId": "p8", "displayName": "Arun", "gender": "male" }
+        ],
+        "claims": [
+          { "claimId": "c1", "subjectRef": "p1", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "thambi", "seniorityHint": "younger" },
+          { "claimId": "c2", "subjectRef": "p2", "objectRef": "ANCHOR", "claimKind": "kinship_term", "relationTerm": "thangachi", "seniorityHint": "younger" },
+          { "claimId": "c3", "subjectRef": "p3", "objectRef": "p1", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" },
+          { "claimId": "c4", "subjectRef": "p1", "objectRef": "p4", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 1 },
+          { "claimId": "c5", "subjectRef": "p3", "objectRef": "p4", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 1 },
+          { "claimId": "c6", "subjectRef": "p1", "objectRef": "p5", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 2 },
+          { "claimId": "c7", "subjectRef": "p3", "objectRef": "p5", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 2 },
+          { "claimId": "c8", "subjectRef": "p6", "objectRef": "p2", "claimKind": "direct", "directRelation": "spouse_of", "unionType": "marriage", "unionStatus": "unknown" },
+          { "claimId": "c9", "subjectRef": "p2", "objectRef": "p7", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 1 },
+          { "claimId": "c10", "subjectRef": "p6", "objectRef": "p7", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 1 },
+          { "claimId": "c11", "subjectRef": "p2", "objectRef": "p8", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 2 },
+          { "claimId": "c12", "subjectRef": "p6", "objectRef": "p8", "claimKind": "direct", "directRelation": "parent_of", "birthOrderIndex": 2 }
+        ],
+        "ambiguityNotes": []
+      },
+      "expectedStage2": {}
     }
   ]
 }
