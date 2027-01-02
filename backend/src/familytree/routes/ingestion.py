@@ -43,6 +43,17 @@ def get_llm_adapter(request: Request) -> ExtractionModelAdapter:
 AdapterDep = Annotated[ExtractionModelAdapter, Depends(get_llm_adapter)]
 
 
+def _has_material_changes(proposal: ProposalResponse) -> bool:
+    diff = proposal.diff
+    return (
+        diff.newPeopleCount
+        + diff.updatedPeopleCount
+        + diff.reusedPlaceholderCount
+        + diff.newUnionsCount
+        + diff.updatedUnionsCount
+    ) > 0
+
+
 @router.get(
     "/status",
     response_model=IngestionStatusResponse,
@@ -208,6 +219,12 @@ def apply_ingestion(
             "Resolve or skip all ambiguous kinship terms before applying.",
             422,
         )
+    if not _has_material_changes(preflight_proposal):
+        raise AppError(
+            "ERR_VALIDATION_FAILED",
+            "Select at least one person or relationship to apply, or reject the proposal.",
+            422,
+        )
 
     committed_proposal: ProposalResponse | None = None
 
@@ -223,6 +240,12 @@ def apply_ingestion(
             raise AppError(
                 "ERR_UNRESOLVED_AMBIGUITIES",
                 "Resolve or skip all ambiguous kinship terms before applying.",
+                422,
+            )
+        if not _has_material_changes(proposal):
+            raise AppError(
+                "ERR_VALIDATION_FAILED",
+                "Select at least one person or relationship to apply, or reject the proposal.",
                 422,
             )
         committed_proposal = proposal

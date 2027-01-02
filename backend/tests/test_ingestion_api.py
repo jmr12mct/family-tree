@@ -1457,3 +1457,134 @@ def test_observability_cli_emits_zero_stderr_and_lazy_exports(tmp_path: Path) ->
     payload = json.loads(proc.stdout)
     assert payload["approvedCount"] == 1
     assert payload["byPromptVersion"]["stage1-v1.0.0"]["approvedCount"] == 1
+
+
+def test_apply_empty_selection_guard_check_order_and_partial_apply_undo(tmp_path: Path) -> None:
+    _, client, db_path, log_dir = _make_app_and_client(tmp_path)
+    with client:
+        anchor_id = _create_person(client, "Anand", "male")
+        head_resp = client.get("/api/graph")
+        assert head_resp.status_code == 200
+        base_snapshot_id = head_resp.json()["snapshotId"]
+        prior_graph = head_resp.json()["graph"]
+        prior_snapshots = _snapshot_rows(db_path)
+
+        extraction = Stage1Extraction(
+            people=[
+                ExtractedPerson(tempId="p_amb", displayName="Ramesh", gender="male"),
+                ExtractedPerson(tempId="p_keep", displayName="Kavitha", gender="female"),
+            ],
+            claims=[
+                ExtractedClaim(
+                    claimId="c_amb",
+                    subjectRef="p_amb",
+                    objectRef="ANCHOR",
+                    claimKind="kinship_term",
+                    relationTerm="chittapa",
+                ),
+                ExtractedClaim(
+                    claimId="c_keep",
+                    subjectRef="p_keep",
+                    objectRef="ANCHOR",
+                    claimKind="direct",
+                    directRelation="sibling_of",
+                    seniorityHint="younger",
+                ),
+            ],
+        ).model_dump(mode="json")
+
+        req_id = str(uuid4())
+        outcome_log = log_dir / "proposal_outcomes.jsonl"
+
+        # 1. Check order: 409 ERR_STALE_SNAPSHOT beats 422 ambiguity and 422 empty apply
+        r_stale = client.post(
+            "/api/ingestion/apply",
+            json={
+                "baseSnapshotId": base_snapshot_id - 1,
+                "requestId": req_id,
+                "promptVersion": STAGE1_PROMPT_VERSION,
+                "extraction": extraction,
+                "resolutions": {
+                    "anchorPersonId": anchor_id,
+                    "skippedPersonTempIds": ["p_amb", "p_keep"],
+                },
+            },
+        )
+        assert r_stale.status_code == 409
+        assert r_stale.json()["error"]["code"] == "ERR_STALE_SNAPSHOT"
+
+        # 2. Check order: 422 ERR_UNRESOLVED_AMBIGUITIES beats 422 empty apply
+        r_amb = client.post(
+            "/api/ingestion/apply",
+            json={
+                "baseSnapshotId": base_snapshot_id,
+                "requestId": req_id,
+                "promptVersion": STAGE1_PROMPT_VERSION,
+                "extraction": extraction,
+                "resolutions": {
+                    "anchorPersonId": anchor_id,
+                    "skippedPersonTempIds": ["p_keep"],
+                },
+            },
+        )
+        assert r_amb.status_code == 422
+        assert r_amb.json()["error"]["code"] == "ERR_UNRESOLVED_AMBIGUITIES"
+
+        # 3. 0-change apply returns 422 ERR_VALIDATION_FAILED with 0 new snapshots & 0 approved logs
+        events_before_empty = _read_jsonl(outcome_log)
+        r_empty = client.post(
+            "/api/ingestion/apply",
+            json={
+                "baseSnapshotId": base_snapshot_id,
+                "requestId": req_id,
+                "promptVersion": STAGE1_PROMPT_VERSION,
+                "extraction": extraction,
+                "resolutions": {
+                    "anchorPersonId": anchor_id,
+                    "skippedPersonTempIds": ["p_amb", "p_keep"],
+                },
+            },
+        )
+        assert r_empty.status_code == 422
+        assert r_empty.json()["error"]["code"] == "ERR_VALIDATION_FAILED"
+        assert (
+            r_empty.json()["error"]["message"]
+            == "Select at least one person or relationship to apply, or reject the proposal."
+        )
+        assert _snapshot_rows(db_path) == prior_snapshots
+        assert _read_jsonl(outcome_log) == events_before_empty
+
+        # 4. Partial apply commits 1 "ingestion_apply" snapshot with only Kavitha
+        r_partial = client.post(
+            "/api/ingestion/apply",
+            json={
+                "baseSnapshotId": base_snapshot_id,
+                "requestId": req_id,
+                "promptVersion": STAGE1_PROMPT_VERSION,
+                "extraction": extraction,
+                "resolutions": {
+                    "anchorPersonId": anchor_id,
+                    "skippedPersonTempIds": ["p_amb"],
+                },
+            },
+        )
+        assert r_partial.status_code == 200
+        snaps_after_apply = _snapshot_rows(db_path)
+        assert len(snaps_after_apply) == len(prior_snapshots) + 1
+        assert snaps_after_apply[-1][1] == "ingestion_apply"
+        applied_names = {p["displayName"] for p in r_partial.json()["graph"]["people"]}
+        assert "Anand" in applied_names
+        assert "Kavitha" in applied_names
+        assert "Ramesh" not in applied_names
+
+        # 5. Undo restores exact prior graph and records undone_after_apply with matching IDs
+        r_undo = client.post("/api/graph/undo", json={})
+        assert r_undo.status_code == 200
+        assert r_undo.json()["graph"] == prior_graph
+
+        events = _read_jsonl(outcome_log)
+        assert [(e["outcome"], e["requestId"], e["promptVersion"]) for e in events] == [
+            ("stale_rejected", req_id, STAGE1_PROMPT_VERSION),
+            ("approved", req_id, STAGE1_PROMPT_VERSION),
+            ("undone_after_apply", req_id, STAGE1_PROMPT_VERSION),
+        ]
