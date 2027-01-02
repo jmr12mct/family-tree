@@ -101,6 +101,19 @@ def _sanitize_ollama_format_schema(schema: dict[str, Any]) -> dict[str, Any]:
                 _walk(item, in_properties=False)
 
     _walk(cleaned)
+    defs = cleaned.get("$defs")
+    if isinstance(defs, dict):
+        person_def = defs.get("ExtractedPerson")
+        if isinstance(person_def, dict) and isinstance(person_def.get("properties"), dict):
+            temp_id_prop = person_def["properties"].get("tempId")
+            if isinstance(temp_id_prop, dict) and temp_id_prop.get("type") == "string":
+                temp_id_prop["pattern"] = "^p[1-9][0-9]*$"
+        claim_def = defs.get("ExtractedClaim")
+        if isinstance(claim_def, dict) and isinstance(claim_def.get("properties"), dict):
+            for ref_field in ("subjectRef", "objectRef"):
+                ref_prop = claim_def["properties"].get(ref_field)
+                if isinstance(ref_prop, dict) and ref_prop.get("type") == "string":
+                    ref_prop["pattern"] = "^(ANCHOR|p[1-9][0-9]*)$"
     return cleaned
 
 

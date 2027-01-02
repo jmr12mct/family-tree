@@ -806,14 +806,28 @@ export function DiffPreviewPanel({
                 proposedPersonById,
                 extractedByTempId,
               );
+              const isSingleParent = u.partnerIds.length === 1;
               const hasExistingVsNewCollision =
                 partnersFormatted.hasExistingVsNewCollision ||
                 childrenFormatted.hasExistingVsNewCollision;
-              const unionLabel = `${partnersFormatted.labels.join(" + ") || "Partners"}${
-                childrenFormatted.labels.length > 0
-                  ? ` → ${childrenFormatted.labels.join(", ")}`
-                  : ""
-              }`;
+              const unionLabel = isSingleParent
+                ? `${partnersFormatted.labels[0] || "Parent"} (parent)${
+                    childrenFormatted.labels.length > 0
+                      ? ` → ${childrenFormatted.labels.join(", ")}`
+                      : ""
+                  }`
+                : `${partnersFormatted.labels.join(" + ") || "Partners"}${
+                    childrenFormatted.labels.length > 0
+                      ? ` → ${childrenFormatted.labels.join(", ")}`
+                      : ""
+                  }`;
+              const unionBadgeLabel = isSingleParent
+                ? u.action === "create"
+                  ? "Single-parent link"
+                  : "Update parent link"
+                : u.action === "create"
+                  ? "New union"
+                  : "Update union";
               const currentType =
                 resolutions.unionOverrides?.[u.unionKey]?.unionType ??
                 u.unionType;
@@ -829,9 +843,7 @@ export function DiffPreviewPanel({
                   className="ft-diff-union-row"
                 >
                   <div className="ft-diff-row-summary">
-                    <span className="ft-badge">
-                      {u.action === "create" ? "New union" : "Update union"}
-                    </span>{" "}
+                    <span className="ft-badge">{unionBadgeLabel}</span>{" "}
                     <span>{unionLabel}</span>
                     {u.birthOrderKnown && u.childNames.length > 1 ? (
                       <span className="ft-badge ft-badge-consanguineal">
@@ -846,59 +858,61 @@ export function DiffPreviewPanel({
                       avoid duplicates.
                     </p>
                   ) : null}
-                  <div className="ft-inline-controls">
-                    <label className="ft-inline-control-label">
-                      <span>Type</span>
-                      <select
-                        aria-label={`Union type for ${unionLabel}`}
-                        value={currentType}
-                        disabled={isRecompiling || isApplying}
-                        onChange={(event) =>
-                          onChangeUnionOverride(u.unionKey, {
-                            unionType: event.target.value as UnionType,
-                          })
-                        }
-                      >
-                        <option value="unknown">Unknown</option>
-                        <option value="marriage">Marriage</option>
-                        <option value="partnership">Partnership</option>
-                      </select>
-                    </label>
-                    <label className="ft-inline-control-label">
-                      <span>Status</span>
-                      <select
-                        aria-label={`Union status for ${unionLabel}`}
-                        value={currentStatus}
-                        disabled={isRecompiling || isApplying}
-                        onChange={(event) =>
-                          onChangeUnionOverride(u.unionKey, {
-                            unionStatus: event.target.value as UnionStatus,
-                          })
-                        }
-                      >
-                        <option value="unknown">Unknown</option>
-                        <option value="active">Active</option>
-                        <option value="divorced">Divorced</option>
-                        <option value="widowed">Widowed</option>
-                        <option value="separated">Separated</option>
-                      </select>
-                    </label>
-                    {showShortcut ? (
-                      <button
-                        type="button"
-                        className="ft-quick-action-btn"
-                        disabled={isRecompiling || isApplying}
-                        onClick={() =>
-                          onChangeUnionOverride(u.unionKey, {
-                            unionType: "marriage",
-                            unionStatus: "active",
-                          })
-                        }
-                      >
-                        Set Married · Active
-                      </button>
-                    ) : null}
-                  </div>
+                  {!isSingleParent ? (
+                    <div className="ft-inline-controls">
+                      <label className="ft-inline-control-label">
+                        <span>Type</span>
+                        <select
+                          aria-label={`Union type for ${unionLabel}`}
+                          value={currentType}
+                          disabled={isRecompiling || isApplying}
+                          onChange={(event) =>
+                            onChangeUnionOverride(u.unionKey, {
+                              unionType: event.target.value as UnionType,
+                            })
+                          }
+                        >
+                          <option value="unknown">Unknown</option>
+                          <option value="marriage">Marriage</option>
+                          <option value="partnership">Partnership</option>
+                        </select>
+                      </label>
+                      <label className="ft-inline-control-label">
+                        <span>Status</span>
+                        <select
+                          aria-label={`Union status for ${unionLabel}`}
+                          value={currentStatus}
+                          disabled={isRecompiling || isApplying}
+                          onChange={(event) =>
+                            onChangeUnionOverride(u.unionKey, {
+                              unionStatus: event.target.value as UnionStatus,
+                            })
+                          }
+                        >
+                          <option value="unknown">Unknown</option>
+                          <option value="active">Active</option>
+                          <option value="divorced">Divorced</option>
+                          <option value="widowed">Widowed</option>
+                          <option value="separated">Separated</option>
+                        </select>
+                      </label>
+                      {showShortcut ? (
+                        <button
+                          type="button"
+                          className="ft-quick-action-btn"
+                          disabled={isRecompiling || isApplying}
+                          onClick={() =>
+                            onChangeUnionOverride(u.unionKey, {
+                              unionType: "marriage",
+                              unionStatus: "active",
+                            })
+                          }
+                        >
+                          Set Married · Active
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </li>
               );
             })}

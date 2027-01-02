@@ -2013,4 +2013,84 @@ describe("NoteImportModal", () => {
     );
     expect(container.querySelectorAll("img")).toHaveLength(0);
   });
+
+  it("labels 1-partner unions as Single-parent link and hides marriage controls", async () => {
+    const client = makeMockIngestionClient();
+    const base = makeProposal({
+      ambiguities: [],
+      unresolvedAmbiguityCount: 0,
+      fuzzyMatches: [],
+      initialConflicts: [],
+      fieldOverwrites: [],
+      quarantinedClaims: [],
+      diff: {
+        newPeopleCount: 1,
+        updatedPeopleCount: 0,
+        reusedPlaceholderCount: 0,
+        newUnionsCount: 1,
+        updatedUnionsCount: 0,
+        people: [
+          {
+            tempId: "p1",
+            personId: KAVITHA_ID,
+            displayName: "Kavitha",
+            gender: "female",
+            isLiving: true,
+            isPlaceholder: false,
+            action: "create",
+          },
+        ],
+        unions: [
+          {
+            unionId: "66666666-6666-4666-8666-666666666699",
+            unionKey: "new:tmp:p1",
+            partnerIds: [KAVITHA_ID],
+            partnerNames: ["Kavitha"],
+            childIds: [ALICE_ID],
+            childNames: ["Alice"],
+            unionType: "unknown",
+            unionStatus: "unknown",
+            birthOrderKnown: false,
+            action: "create",
+          },
+        ],
+      },
+    });
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(base);
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "My mother Kavitha." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("resulting-unions-section")).toBeInTheDocument();
+    });
+
+    const unionsSection = screen.getByTestId("resulting-unions-section");
+    expect(unionsSection).toHaveTextContent("Single-parent link");
+    expect(unionsSection).toHaveTextContent("Kavitha (parent) → Alice");
+    expect(
+      screen.queryByRole("button", { name: "Set Married · Active" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Union type for/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Union status for/i)).not.toBeInTheDocument();
+  });
 });

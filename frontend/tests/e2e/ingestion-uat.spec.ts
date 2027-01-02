@@ -23,7 +23,7 @@ const KAVITHA_ID = "33333333-3333-4333-8333-333333333333";
 const SELVI_ID = "44444444-4444-4444-8444-444444444444";
 const UNION_ID = "55555555-5555-4555-8555-555555555555";
 const REQUEST_ID = "66666666-6666-4666-8666-666666666666";
-const PROMPT_VERSION = "stage1-v1.1.0";
+const PROMPT_VERSION = "stage1-v1.2.0";
 const TANGLISH_NOTE =
   "En chithi Kavitha lives in Madurai. Her daughter Selvi lives in Trichy.";
 const XSS_QUOTE = "En chithi Kavitha <img src=x onerror=alert(1)>";
