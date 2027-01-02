@@ -2910,3 +2910,128 @@ def test_possessive_chain_orphaned_placeholder_cascade_and_guards() -> None:
     assert p_multi.ambiguities[0].isSkipped is True
     assert p_multi.diff.newPeopleCount == 0
     assert p_multi.diff.newUnionsCount == 0
+
+
+def test_case_b_skipped_bridge_cascades_to_downstream_kinship_claims() -> None:
+    anchor = Person(id=uuid4(), displayName="Alice", gender="female")
+    existing_aunt = Person(id=uuid4(), displayName="Revathi", gender="female")
+    graph = FamilyGraph(schemaVersion=1, people=[anchor, existing_aunt], unions=[])
+
+    # Exact repro from spec-verifier #10:
+    # p1 ("Anchor Chithi") unlinked placeholder, p2 ("Karthik"),
+    # c1: p1 kinship_term "chithi" of ANCHOR (skipped in skippedClaimIds),
+    # c2: p2 kinship_term "son" of p1 (NOT in skippedClaimIds).
+    ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Anchor Chithi",
+                gender="female",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p2", displayName="Karthik", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="kinship_term",
+                relationTerm="son",
+            ),
+        ],
+    )
+
+    p_skipped = compile_ingestion_proposal(
+        graph,
+        ext,
+        UserResolutions(anchorPersonId=anchor.id, skippedClaimIds=["c1"]),
+        base_snapshot_id=1,
+    )
+    names = {p.displayName for p in p_skipped.proposedGraph.people}
+    assert "Karthik" not in names
+    assert "Anchor Chithi" not in names
+    assert p_skipped.diff.newUnionsCount == 0
+    assert p_skipped.unresolvedAmbiguityCount == 0
+    assert len(p_skipped.ambiguities) == 1
+    assert p_skipped.ambiguities[0].claimId == "c1"
+    assert p_skipped.ambiguities[0].isSkipped is True
+    assert p_skipped.ambiguities[0].resolved is True
+
+    # Linked check: when p1 IS in entityLinks, c2 is NOT cascaded.
+    p_linked = compile_ingestion_proposal(
+        graph,
+        ext,
+        UserResolutions(
+            anchorPersonId=anchor.id,
+            skippedClaimIds=["c1"],
+            entityLinks={"p1": existing_aunt.id},
+        ),
+        base_snapshot_id=1,
+    )
+    linked_names = {p.displayName for p in p_linked.proposedGraph.people}
+    assert "Karthik" in linked_names
+    assert p_linked.diff.newUnionsCount == 1
+
+    # 2-hop Case B chain: p1 -> p2 -> p3 where only c1 is skipped cascades all the way to p3.
+    two_hop_ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Anchor Chithi",
+                gender="female",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(
+                tempId="p2",
+                displayName="Chithi's Son",
+                gender="male",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p3", displayName="Venu", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="kinship_term",
+                relationTerm="son",
+            ),
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p3",
+                objectRef="p2",
+                claimKind="kinship_term",
+                relationTerm="son",
+            ),
+        ],
+    )
+    p_two_hop = compile_ingestion_proposal(
+        graph,
+        two_hop_ext,
+        UserResolutions(anchorPersonId=anchor.id, skippedClaimIds=["c1"]),
+        base_snapshot_id=1,
+    )
+    two_hop_names = {p.displayName for p in p_two_hop.proposedGraph.people}
+    assert "Venu" not in two_hop_names
+    assert "Chithi's Son" not in two_hop_names
+    assert "Anchor Chithi" not in two_hop_names
+    assert p_two_hop.diff.newUnionsCount == 0
+    assert p_two_hop.unresolvedAmbiguityCount == 0
+    assert p_two_hop.ambiguities[0].isSkipped is True
+    assert p_two_hop.ambiguities[0].resolved is True
