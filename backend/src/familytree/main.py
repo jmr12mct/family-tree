@@ -24,6 +24,7 @@ from familytree.llm import OllamaAdapter
 from familytree.middleware import (
     SecurityAndLoggingMiddleware,
     error_logger,
+    get_scope_request_id,
     mark_scope_error_code,
 )
 from familytree.observability import TelemetryLogger
@@ -53,6 +54,9 @@ def create_app(
             adapter = getattr(app_instance.state, "llm_adapter", None)
             if isinstance(adapter, OllamaAdapter):
                 await adapter.cancel_warmup()
+            telemetry = getattr(app_instance.state, "telemetry", None)
+            if isinstance(telemetry, TelemetryLogger):
+                telemetry.shutdown()
             store = getattr(app_instance.state, "store", None)
             if isinstance(store, SnapshotStore):
                 store.close()
@@ -80,7 +84,8 @@ def create_app(
         allow_origins=list(resolved_settings.allowed_origins),
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "X-Request-ID"],
+        expose_headers=["X-Request-ID"],
     )
 
     @app.exception_handler(AppError)
@@ -109,7 +114,8 @@ def create_app(
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
         mark_scope_error_code(request.scope, "ERR_INTERNAL_ERROR")
         error_logger.error(
-            "unhandled_error path=%s exc_type=%s",
+            "unhandled_error request_id=%s path=%s exc_type=%s",
+            get_scope_request_id(request.scope),
             request.url.path,
             type(exc).__name__,
         )

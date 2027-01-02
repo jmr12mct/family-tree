@@ -26,6 +26,7 @@ from familytree.ingestion import (
     compile_ingestion_proposal,
 )
 from familytree.llm import AdapterCallFailedError, ExtractionModelAdapter
+from familytree.middleware import get_scope_request_id
 from familytree.models import FamilyGraph, GraphMutationResponse
 from familytree.observability import ProposalOutcomeEvent
 from familytree.routes import StoreDep, TelemetryDep
@@ -82,6 +83,7 @@ async def get_ingestion_status(adapter: AdapterDep) -> IngestionStatusResponse:
     },
 )
 async def extract_from_notes(
+    request: Request,
     payload: IngestionExtractRequest,
     store: StoreDep,
     adapter: AdapterDep,
@@ -108,14 +110,28 @@ async def extract_from_notes(
         anchor_summary,
         anchor_context,
     )
+    request_id = get_scope_request_id(request.scope)
+    settings = getattr(request.app.state, "settings", None)
+    configured_model = (
+        settings.ollama_model
+        if settings is not None and isinstance(getattr(settings, "ollama_model", None), str)
+        else "unknown"
+    )
 
     try:
-        extraction_result = await adapter.extract_structured(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            response_model=Stage1Extraction,
+        with telemetry.trace_genai_extraction(
+            request_id=request_id,
+            model=configured_model,
             prompt_version=STAGE1_PROMPT_VERSION,
-        )
+        ) as span_handle:
+            extraction_result = await adapter.extract_structured(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                response_model=Stage1Extraction,
+                prompt_version=STAGE1_PROMPT_VERSION,
+                request_id=request_id,
+            )
+            span_handle.set_metrics(extraction_result.metrics)
     except AdapterCallFailedError as exc:
         telemetry.record_llm_metrics(exc.metrics)
         raise

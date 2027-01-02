@@ -4,6 +4,8 @@ import argparse
 import datetime
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -15,6 +17,7 @@ from familytree.config import (
     Settings,
 )
 from familytree.llm.adapter import ExtractionCallMetrics, LlmErrorType
+from familytree.observability.otel import GenAiExtractionSpanHandle, OtelGenAiRecorder
 
 ProposalOutcome = Literal["approved", "rejected", "stale_rejected", "undone_after_apply"]
 
@@ -192,6 +195,9 @@ class TelemetryLogger:
         self.max_bytes: int = max_bytes
         self.backup_count: int = backup_count
         self._lock: threading.Lock = threading.Lock()
+        self._otel: OtelGenAiRecorder = OtelGenAiRecorder(
+            lambda line: self._append_line(self.otel_log_path, line)
+        )
 
     @property
     def llm_log_path(self) -> Path:
@@ -200,6 +206,10 @@ class TelemetryLogger:
     @property
     def outcome_log_path(self) -> Path:
         return self.log_dir / "proposal_outcomes.jsonl"
+
+    @property
+    def otel_log_path(self) -> Path:
+        return self.log_dir / "otel_genai.jsonl"
 
     def _rotate_file(self, path: Path) -> None:
         oldest = path.with_name(f"{path.name}.{self.backup_count}")
@@ -233,11 +243,39 @@ class TelemetryLogger:
         self.record_llm_call(event)
         return event
 
+    @contextmanager
+    def trace_genai_extraction(
+        self,
+        *,
+        request_id: str,
+        model: str,
+        prompt_version: str,
+    ) -> Iterator[GenAiExtractionSpanHandle]:
+        with self._otel.trace_extraction(
+            request_id=request_id,
+            model=model,
+            prompt_version=prompt_version,
+        ) as handle:
+            yield handle
+
     def record_proposal_outcome(self, event: ProposalOutcomeEvent) -> None:
         self._append_line(self.outcome_log_path, event.model_dump_json())
+        self._otel.record_evaluation_event(
+            outcome=event.outcome,
+            request_id=event.requestId,
+            prompt_version=event.promptVersion,
+            claimed_count=event.claimedCount,
+            materialized_person_count=event.materializedPersonCount,
+            materialized_union_count=event.materializedUnionCount,
+            ambiguity_count=event.ambiguityCount,
+            quarantined_count=event.quarantinedCount,
+        )
 
     def summarize_outcomes(self) -> TelemetryOutcomeSummary:
         return summarize_proposal_outcomes(self.outcome_log_path)
+
+    def shutdown(self) -> None:
+        self._otel.shutdown()
 
 
 def _format_rate(rate: float | None) -> str:

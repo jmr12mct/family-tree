@@ -22,6 +22,7 @@ from familytree.llm.adapter import (
     OllamaStatusInfo,
     TModel,
 )
+from familytree.middleware import resolve_request_id
 from familytree.models import WarningItem
 
 _INNERMOST_THINK_RE = re.compile(
@@ -364,11 +365,14 @@ class OllamaAdapter:
         user_prompt: str,
         response_model: type[TModel],
         prompt_version: str = "unknown",
+        request_id: str | None = None,
     ) -> ExtractionResult[TModel]:
-        request_id = str(uuid4())
+        resolved_request_id = (
+            resolve_request_id(request_id) if request_id is not None else str(uuid4())
+        )
         if self._lock.locked():
             busy_metrics = ExtractionCallMetrics(
-                requestId=request_id,
+                requestId=resolved_request_id,
                 promptVersion=prompt_version,
                 model=self._model,
                 latencyMs=0.0,
@@ -401,7 +405,7 @@ class OllamaAdapter:
             ) -> ExtractionCallMetrics:
                 latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
                 return ExtractionCallMetrics(
-                    requestId=request_id,
+                    requestId=resolved_request_id,
                     promptVersion=prompt_version,
                     model=self._model,
                     latencyMs=latency_ms,
