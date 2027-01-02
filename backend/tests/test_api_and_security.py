@@ -5,13 +5,14 @@ import logging
 from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from familytree.config import CRUD_MAX_BYTES, Settings
 from familytree.main import create_app
+from familytree.middleware import resolve_request_id
 
 
 def _make_client(tmp_path: Path) -> TestClient:
@@ -640,4 +641,171 @@ def test_patch_union_move_existing_children_and_single_step_undo(tmp_path: Path)
         assert r_undo_solo.status_code == 200
         assert r_undo_solo.json()["snapshotId"] == before_solo["snapshotId"]
         assert r_undo_solo.json()["graph"] == before_solo["graph"]
+
+
+def test_x_request_id_validation_echo_cors_and_log_correlation(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    valid_upper = str(uuid4()).upper()
+    valid_lower = valid_upper.lower()
+    assert resolve_request_id(valid_upper) == valid_lower
+    assert resolve_request_id(f"  {valid_upper}  ") == valid_lower
+
+    for bad_id in (
+        None,
+        "",
+        "   ",
+        "CanaryHeaderSecret999",
+        f"{valid_lower}\r\nX-Injected: 1",
+        f"{valid_lower}\n",
+        f"{valid_lower[:12]} {valid_lower[13:]}",
+        "a" * 65,
+        f"{valid_lower}\x00",
+    ):
+        generated = resolve_request_id(bad_id)
+        assert str(UUID(generated)) == generated
+        if bad_id is not None and bad_id.strip():
+            assert bad_id.strip() not in generated
+
+    settings = Settings(db_path=tmp_path / "req_id.db", log_dir=tmp_path / "logs")
+    app = create_app(settings=settings, init_store=True)
+
+    @app.get("/api/test-req-boom")
+    def _boom() -> dict[str, str]:
+        raise RuntimeError("boom canary secret")
+
+    with caplog.at_level(logging.INFO, logger="familytree"):
+        with TestClient(app, raise_server_exceptions=False) as client:
+            # 200 echoes normalized lowercase UUID
+            r_200 = client.get("/api/health", headers={"X-Request-ID": valid_upper})
+            assert r_200.status_code == 200
+            assert r_200.headers.get("x-request-id") == valid_lower
+
+            # 404 echoes valid UUID
+            r_404 = client.get(
+                f"/api/people/{uuid4()}/delete-impact",
+                headers={"X-Request-ID": valid_upper},
+            )
+            assert r_404.status_code == 404
+            assert r_404.headers.get("x-request-id") == valid_lower
+
+            # 409 echoes valid UUID
+            r_409 = client.post(
+                "/api/graph/undo",
+                json={},
+                headers={"X-Request-ID": valid_upper},
+            )
+            assert r_409.status_code == 409
+            assert r_409.headers.get("x-request-id") == valid_lower
+
+            # 422 echoes valid UUID
+            r_422 = client.post(
+                "/api/people",
+                json={"displayName": "Valid", "gender": "bad_gender"},
+                headers={"X-Request-ID": valid_upper},
+            )
+            assert r_422.status_code == 422
+            assert r_422.headers.get("x-request-id") == valid_lower
+
+            # Middleware 403 / 413 / 415 echo valid UUID
+            r_403 = client.post(
+                "/api/people",
+                json={"displayName": "Blocked"},
+                headers={"Origin": "https://evil.example", "X-Request-ID": valid_upper},
+            )
+            assert r_403.status_code == 403
+            assert r_403.headers.get("x-request-id") == valid_lower
+
+            r_413 = client.post(
+                "/api/people",
+                json={"displayName": "TooBig", "notes": "A" * (CRUD_MAX_BYTES + 128)},
+                headers={"X-Request-ID": valid_upper},
+            )
+            assert r_413.status_code == 413
+            assert r_413.headers.get("x-request-id") == valid_lower
+
+            r_415 = client.post(
+                "/api/people",
+                content='{"displayName": "Plain"}',
+                headers={"Content-Type": "text/plain", "X-Request-ID": valid_upper},
+            )
+            assert r_415.status_code == 415
+            assert r_415.headers.get("x-request-id") == valid_lower
+
+            # 500 error log carries matching request_id
+            r_500 = client.get("/api/test-req-boom", headers={"X-Request-ID": valid_upper})
+            assert r_500.status_code == 500
+            assert r_500.headers.get("x-request-id") == valid_lower
+
+            # Invalid canary header is replaced with fresh UUID4
+            canary_hdr = "CanaryHeaderSecret999"
+            r_bad = client.get("/api/health", headers={"X-Request-ID": canary_hdr})
+            assert r_bad.status_code == 200
+            echoed_bad = r_bad.headers.get("x-request-id", "")
+            assert str(UUID(echoed_bad)) == echoed_bad
+            assert canary_hdr not in echoed_bad
+            assert canary_hdr not in r_bad.text
+
+            # CORS preflight allows X-Request-ID; normal CORS response exposes it
+            r_opt = client.options(
+                "/api/health",
+                headers={
+                    "Origin": "http://localhost:5173",
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "Content-Type, X-Request-ID",
+                },
+            )
+            assert r_opt.status_code == 200
+            allow_hdrs = r_opt.headers.get("access-control-allow-headers", "").lower()
+            assert "x-request-id" in allow_hdrs
+
+            r_cors = client.get(
+                "/api/health",
+                headers={"Origin": "http://localhost:5173", "X-Request-ID": valid_upper},
+            )
+            assert r_cors.status_code == 200
+            expose_hdrs = r_cors.headers.get("access-control-expose-headers", "").lower()
+            assert "x-request-id" in expose_hdrs
+            assert r_cors.headers.get("x-request-id") == valid_lower
+
+    # Raw ASGI request with CRLF canary X-Request-ID header must replace cleanly
+    crlf_canary = f"{valid_lower}\r\nCanaryCrlfHeader888"
+
+    async def _raw_asgi_crlf() -> dict[str, str]:
+        resp_headers: dict[str, str] = {}
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: MutableMapping[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                for k, v in message.get("headers", []):
+                    resp_headers[k.decode("latin-1").lower()] = v.decode("latin-1")
+
+        scope: dict[str, Any] = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/api/health",
+            "raw_path": b"/api/health",
+            "query_string": b"",
+            "headers": [(b"x-request-id", crlf_canary.encode("latin-1"))],
+            "client": ("127.0.0.1", 50000),
+            "server": ("127.0.0.1", 8000),
+        }
+        await app(scope, receive, send)
+        return resp_headers
+
+    raw_hdrs = asyncio.run(_raw_asgi_crlf())
+    raw_echo = raw_hdrs.get("x-request-id", "")
+    assert str(UUID(raw_echo)) == raw_echo
+    assert raw_echo != valid_lower
+    assert "CanaryCrlfHeader888" not in raw_echo
+
+    assert f"request_id={valid_lower}" in caplog.text
+    assert f"unhandled_middleware_error request_id={valid_lower}" in caplog.text
+    assert "CanaryHeaderSecret999" not in caplog.text
+    assert "CanaryCrlfHeader888" not in caplog.text
 

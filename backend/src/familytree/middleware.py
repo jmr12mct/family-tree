@@ -4,6 +4,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -42,6 +43,31 @@ def _extract_origin_from_url(raw_url: str) -> str | None:
     return f"{parsed.scheme.lower()}://{host_display}{port_part}"
 
 
+def resolve_request_id(raw_header: str | None) -> str:
+    if raw_header is None:
+        return str(uuid4())
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_header):
+        return str(uuid4())
+    cleaned = raw_header.strip()
+    if not cleaned or len(cleaned) > 64:
+        return str(uuid4())
+    if any(ch.isspace() for ch in cleaned):
+        return str(uuid4())
+    try:
+        return str(UUID(cleaned))
+    except ValueError:
+        return str(uuid4())
+
+
+def get_scope_request_id(scope: Scope) -> str:
+    state = scope.get("state")
+    if isinstance(state, dict):
+        raw = state.get("familytree_request_id")
+        if isinstance(raw, str):
+            return resolve_request_id(raw)
+    return str(uuid4())
+
+
 def _json_error_response(app_err: AppError) -> JSONResponse:
     return JSONResponse(
         status_code=app_err.status_code,
@@ -70,6 +96,10 @@ class SecurityAndLoggingMiddleware:
             k.decode("latin-1").lower(): v.decode("latin-1")
             for k, v in scope.get("headers", [])
         }
+        request_id = resolve_request_id(headers_dict.get("x-request-id"))
+        state = scope.setdefault("state", {})
+        if isinstance(state, dict):
+            state["familytree_request_id"] = request_id
 
         status_code = 500
         error_code: str | None = None
@@ -80,6 +110,13 @@ class SecurityAndLoggingMiddleware:
             if message["type"] == "http.response.start":
                 response_started = True
                 status_code = int(message["status"])
+                raw_headers = [
+                    (k, v)
+                    for k, v in message.get("headers", [])
+                    if k.lower() != b"x-request-id"
+                ]
+                raw_headers.append((b"x-request-id", request_id.encode("ascii")))
+                message = {**message, "headers": raw_headers}
             await send(message)
 
         try:
@@ -207,7 +244,8 @@ class SecurityAndLoggingMiddleware:
             error_code = "ERR_INTERNAL_ERROR"
             status_code = 500
             error_logger.error(
-                "unhandled_middleware_error path=%s exc_type=%s",
+                "unhandled_middleware_error request_id=%s path=%s exc_type=%s",
+                request_id,
                 path,
                 type(exc).__name__,
             )
@@ -223,7 +261,8 @@ class SecurityAndLoggingMiddleware:
         finally:
             latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
             access_logger.info(
-                "method=%s path=%s status=%d error_code=%s latency_ms=%.2f",
+                "request_id=%s method=%s path=%s status=%d error_code=%s latency_ms=%.2f",
+                request_id,
                 method,
                 path,
                 status_code,
