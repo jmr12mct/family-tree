@@ -443,6 +443,7 @@ describe("NoteImportModal", () => {
           termChoices: {},
           entityLinks: {},
           skippedClaimIds: ["c1"],
+          skippedPersonTempIds: [],
           personOverrides: {},
           unionOverrides: {},
         },
@@ -464,13 +465,14 @@ describe("NoteImportModal", () => {
           termChoices: {},
           entityLinks: { p1: KAVITHA_ID },
           skippedClaimIds: ["c1"],
+          skippedPersonTempIds: [],
           personOverrides: {},
           unionOverrides: {},
         },
       });
     });
 
-    const approveBtn = screen.getByRole("button", { name: "Approve All" });
+    const approveBtn = screen.getByRole("button", { name: "Apply Selected" });
     expect(approveBtn).toBeEnabled();
     fireEvent.click(approveBtn);
 
@@ -483,6 +485,7 @@ describe("NoteImportModal", () => {
           termChoices: {},
           entityLinks: { p1: KAVITHA_ID },
           skippedClaimIds: ["c1"],
+          skippedPersonTempIds: [],
           personOverrides: {},
           unionOverrides: {},
         },
@@ -1229,6 +1232,7 @@ describe("NoteImportModal", () => {
           termChoices: {},
           entityLinks: {},
           skippedClaimIds: [],
+          skippedPersonTempIds: [],
           personOverrides: {},
           unionOverrides: {},
         },
@@ -1301,6 +1305,7 @@ describe("NoteImportModal", () => {
           termChoices: { c1: "mother_younger_sister" },
           entityLinks: {},
           skippedClaimIds: [],
+          skippedPersonTempIds: [],
           personOverrides: {},
           unionOverrides: {},
         },
@@ -1447,5 +1452,565 @@ describe("NoteImportModal", () => {
       });
       expect(onClose).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("unchecks a person, cascades to dependent claims and link selector, switches to Apply Selected, and restores state on re-check (#68)", async () => {
+    const client = makeMockIngestionClient();
+    const onApply = vi.fn().mockResolvedValue(undefined);
+    const base = makeProposal({
+      quarantinedClaims: [],
+      fieldOverwrites: [],
+      initialConflicts: [],
+      extraction: {
+        people: [
+          {
+            tempId: "p1",
+            displayName: "Kavitha",
+            aliases: [],
+            gender: "female",
+            isPlaceholderHint: false,
+            birthCirca: false,
+            deathCirca: false,
+          },
+          {
+            tempId: "p2",
+            displayName: "Ramesh",
+            aliases: [],
+            gender: "male",
+            isPlaceholderHint: false,
+            birthCirca: false,
+            deathCirca: false,
+          },
+        ],
+        claims: [
+          {
+            claimId: "c1",
+            subjectRef: "p1",
+            objectRef: "ANCHOR",
+            claimKind: "kinship_term",
+            relationTerm: "chithi",
+            sideHint: "unknown",
+            seniorityHint: "younger",
+            unionType: "unknown",
+            unionStatus: "unknown",
+            sourceQuote: "My chithi Kavitha",
+          },
+          {
+            claimId: "c2",
+            subjectRef: "p2",
+            objectRef: "p1",
+            claimKind: "direct",
+            directRelation: "spouse_of",
+            sideHint: "unknown",
+            seniorityHint: "unknown",
+            unionType: "marriage",
+            unionStatus: "active",
+            sourceQuote: "her husband Ramesh",
+          },
+        ],
+        ambiguityNotes: [],
+      },
+    });
+
+    const afterResolve = makeProposal({
+      ...base,
+      ambiguities: [
+        {
+          ...base.ambiguities[0],
+          selectedPatternKey: "mother_younger_sister",
+          resolved: true,
+        },
+      ],
+      unresolvedAmbiguityCount: 0,
+    });
+    const afterLink = makeProposal({ ...afterResolve, fuzzyMatches: [] });
+    const afterSkipC2 = makeProposal({ ...afterLink });
+    const afterUncheckKavitha = makeProposal({
+      ...afterLink,
+      ambiguities: [
+        {
+          ...base.ambiguities[0],
+          selectedPatternKey: null,
+          isSkipped: true,
+          resolved: true,
+        },
+      ],
+      unresolvedAmbiguityCount: 0,
+      diff: {
+        newPeopleCount: 1,
+        updatedPeopleCount: 0,
+        reusedPlaceholderCount: 0,
+        newUnionsCount: 0,
+        updatedUnionsCount: 0,
+        people: [base.diff.people[0]],
+        unions: [],
+      },
+    });
+    const afterRecheckKavitha = makeProposal({ ...afterSkipC2 });
+
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(base);
+    vi.mocked(client.recompileIngestion)
+      .mockResolvedValueOnce(afterResolve)
+      .mockResolvedValueOnce(afterLink)
+      .mockResolvedValueOnce(afterSkipC2)
+      .mockResolvedValueOnce(afterUncheckKavitha)
+      .mockResolvedValueOnce(afterRecheckKavitha);
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={onApply}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "My chithi Kavitha and her husband Ramesh" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("proposed-people-section")).toBeInTheDocument();
+    });
+
+    // Resolve c1 and link p1 to existing Kavitha, and manually uncheck c2
+    fireEvent.change(screen.getByLabelText(/Meaning for chithi/i), {
+      target: { value: "mother_younger_sister" },
+    });
+    await waitFor(() => {
+      expect(client.recompileIngestion).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.change(
+      screen.getByLabelText("Link to Existing Person for Kavitha"),
+      { target: { value: KAVITHA_ID } },
+    );
+    await waitFor(() => {
+      expect(client.recompileIngestion).toHaveBeenCalledTimes(2);
+    });
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Include relationship: Ramesh — Spouse of Kavitha",
+      }),
+    );
+    await waitFor(() => {
+      expect(client.recompileIngestion).toHaveBeenCalledTimes(3);
+    });
+    expect(screen.getByRole("button", { name: "Apply Selected" })).toBeEnabled();
+
+    // Uncheck Kavitha -> cascades to both claims and disables Link to Existing Person select
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include person Kavitha" }));
+    await waitFor(() => {
+      expect(client.recompileIngestion).toHaveBeenNthCalledWith(4, {
+        baseSnapshotId: 7,
+        extraction: base.extraction,
+        resolutions: {
+          anchorPersonId: ALICE_ID,
+          termChoices: { c1: "mother_younger_sister" },
+          entityLinks: { p1: KAVITHA_ID },
+          skippedClaimIds: ["c2"],
+          skippedPersonTempIds: ["p1"],
+          personOverrides: {},
+          unionOverrides: {},
+        },
+      });
+    });
+
+    const relSection = screen.getByTestId("proposed-relationships-section");
+    const c1Checkbox = within(relSection).getByRole("checkbox", {
+      name: "Include relationship: Kavitha — chithi (younger) of Alice",
+    });
+    const c2Checkbox = within(relSection).getByRole("checkbox", {
+      name: "Include relationship: Ramesh — Spouse of Kavitha",
+    });
+    expect(c1Checkbox).not.toBeChecked();
+    expect(c1Checkbox).toBeDisabled();
+    expect(c2Checkbox).not.toBeChecked();
+    expect(c2Checkbox).toBeDisabled();
+    expect(
+      within(relSection).getAllByText("Skipped because Kavitha is unchecked"),
+    ).toHaveLength(2);
+
+    const entityLinkSelect = screen.getByLabelText(
+      "Link to Existing Person for Kavitha",
+    );
+    expect(entityLinkSelect).toBeDisabled();
+    expect(entityLinkSelect).toHaveValue(KAVITHA_ID);
+    expect(screen.getByTestId("entity-links-section")).toHaveTextContent(
+      "Skipped",
+    );
+    expect(screen.getByRole("button", { name: "Apply Selected" })).toBeEnabled();
+
+    // Re-check Kavitha -> restores prior termChoices, entityLinks, and manually skipped c2
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include person Kavitha" }));
+    await waitFor(() => {
+      expect(client.recompileIngestion).toHaveBeenNthCalledWith(5, {
+        baseSnapshotId: 7,
+        extraction: base.extraction,
+        resolutions: {
+          anchorPersonId: ALICE_ID,
+          termChoices: { c1: "mother_younger_sister" },
+          entityLinks: { p1: KAVITHA_ID },
+          skippedClaimIds: ["c2"],
+          skippedPersonTempIds: [],
+          personOverrides: {},
+          unionOverrides: {},
+        },
+      });
+    });
+    expect(
+      within(relSection).getByRole("checkbox", {
+        name: "Include relationship: Kavitha — chithi (younger) of Alice",
+      }),
+    ).toBeChecked();
+    expect(
+      within(relSection).getByRole("checkbox", {
+        name: "Include relationship: Ramesh — Spouse of Kavitha",
+      }),
+    ).not.toBeChecked();
+    expect(
+      within(relSection).getByRole("checkbox", {
+        name: "Include relationship: Ramesh — Spouse of Kavitha",
+      }),
+    ).toBeEnabled();
+    expect(entityLinkSelect).toBeEnabled();
+    expect(entityLinkSelect).toHaveValue(KAVITHA_ID);
+  });
+
+  it("unchecking an ambiguous person unblocks Apply and disables that ambiguity select with plain-English reason (#68)", async () => {
+    const client = makeMockIngestionClient();
+    const initial = makeProposal({
+      quarantinedClaims: [],
+      initialConflicts: [],
+      fieldOverwrites: [],
+    });
+    const afterUncheck = makeProposal({
+      ...initial,
+      ambiguities: [
+        {
+          ...initial.ambiguities[0],
+          isSkipped: true,
+          resolved: true,
+        },
+      ],
+      unresolvedAmbiguityCount: 0,
+      diff: {
+        newPeopleCount: 1,
+        updatedPeopleCount: 0,
+        reusedPlaceholderCount: 0,
+        newUnionsCount: 0,
+        updatedUnionsCount: 0,
+        people: [initial.diff.people[0]],
+        unions: [],
+      },
+    });
+
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(initial);
+    vi.mocked(client.recompileIngestion).mockResolvedValueOnce(afterUncheck);
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "En chithi Kavitha" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("ambiguities-section")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Approve All" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include person Kavitha" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Apply Selected" })).toBeEnabled();
+    });
+
+    const ambSection = screen.getByTestId("ambiguities-section");
+    const ambSelect = within(ambSection).getByLabelText(/Meaning for chithi/i);
+    expect(ambSelect).toBeDisabled();
+    expect(ambSection).toHaveTextContent("Skipped because Kavitha is unchecked");
+  });
+
+  it("shows A2 no-orphan notice and hides inline Gender/Status overrides when all claims are skipped or quarantined (#68)", async () => {
+    const client = makeMockIngestionClient();
+    const proposal = makeProposal({
+      ambiguities: [],
+      unresolvedAmbiguityCount: 0,
+      fuzzyMatches: [],
+      initialConflicts: [],
+      fieldOverwrites: [],
+      extraction: {
+        people: [
+          {
+            tempId: "p1",
+            displayName: "Malar",
+            aliases: [],
+            gender: "female",
+            isPlaceholderHint: false,
+            birthCirca: false,
+            deathCirca: false,
+          },
+          {
+            tempId: "p2",
+            displayName: "Velu",
+            aliases: [],
+            gender: "male",
+            isPlaceholderHint: false,
+            birthCirca: false,
+            deathCirca: false,
+          },
+          {
+            tempId: "p3",
+            displayName: "Karthik",
+            aliases: [],
+            gender: "male",
+            isPlaceholderHint: false,
+            birthCirca: false,
+            deathCirca: false,
+          },
+        ],
+        claims: [
+          {
+            claimId: "c1",
+            subjectRef: "p1",
+            objectRef: "ANCHOR",
+            claimKind: "direct",
+            directRelation: "parent_of",
+            sideHint: "unknown",
+            seniorityHint: "unknown",
+            unionType: "unknown",
+            unionStatus: "unknown",
+          },
+          {
+            claimId: "c2",
+            subjectRef: "p2",
+            objectRef: "ANCHOR",
+            claimKind: "kinship_term",
+            relationTerm: "mystery_rel",
+            sideHint: "unknown",
+            seniorityHint: "unknown",
+            unionType: "unknown",
+            unionStatus: "unknown",
+          },
+        ],
+        ambiguityNotes: [],
+      },
+      quarantinedClaims: [
+        {
+          claimId: "c2",
+          reasonCode: "WARN_UNMAPPED_KINSHIP_TERM",
+          reason: "Could not map kinship term 'mystery_rel'.",
+          warningCode: "WARN_UNMAPPED_KINSHIP_TERM",
+        },
+      ],
+      diff: {
+        newPeopleCount: 1,
+        updatedPeopleCount: 0,
+        reusedPlaceholderCount: 0,
+        newUnionsCount: 0,
+        updatedUnionsCount: 0,
+        people: [
+          {
+            tempId: "p3",
+            personId: "77777777-7777-4777-8777-777777777777",
+            displayName: "Karthik",
+            gender: "male",
+            isLiving: true,
+            isPlaceholder: false,
+            action: "create",
+          },
+        ],
+        unions: [],
+      },
+    });
+
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(proposal);
+    vi.mocked(client.recompileIngestion).mockResolvedValueOnce(proposal);
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "Malar, Velu, Karthik" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("proposed-people-section")).toBeInTheDocument();
+    });
+
+    // Skip Malar's only claim while keeping Malar checked
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Include relationship: Malar — Parent of Alice",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(client.recompileIngestion).toHaveBeenCalledTimes(1);
+    });
+
+    const peopleSection = screen.getByTestId("proposed-people-section");
+    expect(peopleSection).toHaveTextContent(
+      "Not added because all links are skipped",
+    );
+    expect(peopleSection).toHaveTextContent(
+      "Not added (relationship skipped by safety check)",
+    );
+    expect(
+      within(peopleSection).queryByLabelText("Gender for Malar"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(peopleSection).queryByLabelText("Gender for Velu"),
+    ).not.toBeInTheDocument();
+    // Standalone Karthik (0 claims) remains directly toggleable and editable
+    expect(
+      within(peopleSection).getByRole("checkbox", {
+        name: "Include person Karthik",
+      }),
+    ).toBeChecked();
+    expect(
+      within(peopleSection).getByLabelText("Gender for Karthik"),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Apply and shows empty-selection helper text when 0 diff counts remain (Decision A3, #68)", async () => {
+    const client = makeMockIngestionClient();
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce(
+      makeProposal({
+        ambiguities: [],
+        unresolvedAmbiguityCount: 0,
+        diff: {
+          newPeopleCount: 0,
+          updatedPeopleCount: 0,
+          reusedPlaceholderCount: 0,
+          newUnionsCount: 0,
+          updatedUnionsCount: 0,
+          people: [],
+          unions: [],
+        },
+      }),
+    );
+
+    render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "Nothing to add" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    expect(screen.getByRole("button", { name: "Approve All" })).toBeDisabled();
+    expect(
+      within(screen.getByTestId("diff-preview-panel")).getByRole("status"),
+    ).toHaveTextContent(
+      "Select at least one person or relationship to apply, or click Reject All.",
+    );
+  });
+
+  it("renders sourceQuote inline on Proposed Relationships, Ambiguities, and Quarantined cards and escapes HTML safely (#68)", async () => {
+    const xssQuote = "<img src=x onerror=alert(1)> Kavitha is my chithi";
+    const quarantinedQuote = "mystery_rel note quote";
+    const client = makeMockIngestionClient();
+    const base = makeProposal();
+    const baseClaims = base.extraction.claims ?? [];
+    vi.mocked(client.extractFromNotes).mockResolvedValueOnce({
+      ...base,
+      extraction: {
+        ...base.extraction,
+        claims: [
+          { ...baseClaims[0], sourceQuote: xssQuote },
+          { ...baseClaims[1], sourceQuote: quarantinedQuote },
+        ],
+      },
+    });
+
+    const { container } = render(
+      <NoteImportModal
+        isOpen={true}
+        isDemoMode={false}
+        graph={SAMPLE_GRAPH}
+        defaultAnchorPersonId={ALICE_ID}
+        isApplying={false}
+        client={client}
+        onApplyProposal={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Family Notes"), {
+      target: { value: "Note with quotes" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("diff-preview-panel")).toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId("ambiguities-section")).toHaveTextContent(xssQuote);
+    expect(
+      screen.getByTestId("proposed-relationships-section"),
+    ).toHaveTextContent(xssQuote);
+    expect(
+      screen.getByTestId("proposed-relationships-section"),
+    ).toHaveTextContent(quarantinedQuote);
+    expect(screen.getByTestId("quarantined-claims-section")).toHaveTextContent(
+      quarantinedQuote,
+    );
+    expect(container.querySelectorAll("img")).toHaveLength(0);
   });
 });

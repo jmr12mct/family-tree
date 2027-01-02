@@ -2837,6 +2837,13 @@
             "title": "Skippedclaimids",
             "type": "array"
           },
+          "skippedPersonTempIds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skippedpersontempids",
+            "type": "array"
+          },
           "termChoices": {
             "additionalProperties": {
               "type": "string"

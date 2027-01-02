@@ -1164,4 +1164,195 @@ describe("App black-box integration", () => {
     expect(screen.getByLabelText("Inspector Panel")).toBeInTheDocument();
     expect(screen.getByLabelText("Display Name")).toHaveValue("Bob");
   });
+
+  it("applies a partial selective subset via Apply Selected and restores the prior tree on 1-click Undo (#68)", async () => {
+    const mockClient = createMockApiClient(BASE_GRAPH);
+    const kavithaId = "44444444-4444-4444-8444-444444444444";
+    const rameshId = "55555555-5555-4555-8555-555555555555";
+    const kavithaPerson = makePerson(kavithaId, "Kavitha", { gender: "female" });
+    const graphWithKavithaOnly: FamilyGraph = {
+      schemaVersion: 1,
+      people: [ALICE, BOB, kavithaPerson],
+      unions: BASE_GRAPH.unions,
+    };
+
+    const extraction = {
+      people: [
+        {
+          tempId: "p1",
+          displayName: "Kavitha",
+          aliases: [],
+          gender: "female" as const,
+          isPlaceholderHint: false,
+          birthCirca: false,
+          deathCirca: false,
+        },
+        {
+          tempId: "p2",
+          displayName: "Ramesh",
+          aliases: [],
+          gender: "male" as const,
+          isPlaceholderHint: false,
+          birthCirca: false,
+          deathCirca: false,
+        },
+      ],
+      claims: [
+        {
+          claimId: "c1",
+          subjectRef: "p1",
+          objectRef: "ANCHOR",
+          claimKind: "direct" as const,
+          directRelation: "sibling_of" as const,
+          sideHint: "unknown" as const,
+          seniorityHint: "younger" as const,
+          unionType: "unknown" as const,
+          unionStatus: "unknown" as const,
+          sourceQuote: "My younger sister Kavitha",
+        },
+        {
+          claimId: "c2",
+          subjectRef: "p2",
+          objectRef: "p1",
+          claimKind: "direct" as const,
+          directRelation: "spouse_of" as const,
+          sideHint: "unknown" as const,
+          seniorityHint: "unknown" as const,
+          unionType: "marriage" as const,
+          unionStatus: "active" as const,
+          sourceQuote: "her husband Ramesh",
+        },
+      ],
+      ambiguityNotes: [],
+    };
+
+    const fullProposal: ProposalResponse = {
+      baseSnapshotId: 1,
+      extraction,
+      anchorPersonId: ALICE_ID,
+      ambiguities: [],
+      unresolvedAmbiguityCount: 0,
+      fuzzyMatches: [],
+      initialConflicts: [],
+      fieldOverwrites: [],
+      quarantinedClaims: [],
+      warnings: [],
+      diff: {
+        newPeopleCount: 2,
+        updatedPeopleCount: 0,
+        reusedPlaceholderCount: 0,
+        newUnionsCount: 1,
+        updatedUnionsCount: 0,
+        people: [
+          {
+            tempId: null,
+            personId: ALICE_ID,
+            displayName: "Alice",
+            gender: "female",
+            isPlaceholder: false,
+            action: "anchor",
+          },
+          {
+            tempId: "p1",
+            personId: kavithaId,
+            displayName: "Kavitha",
+            gender: "female",
+            isLiving: true,
+            isPlaceholder: false,
+            action: "create",
+          },
+          {
+            tempId: "p2",
+            personId: rameshId,
+            displayName: "Ramesh",
+            gender: "male",
+            isLiving: true,
+            isPlaceholder: false,
+            action: "create",
+          },
+        ],
+        unions: [],
+      },
+      proposedGraph: graphWithKavithaOnly,
+      metrics: null,
+    };
+
+    const partialProposal: ProposalResponse = {
+      ...fullProposal,
+      diff: {
+        ...fullProposal.diff,
+        newPeopleCount: 1,
+        newUnionsCount: 0,
+        people: fullProposal.diff.people.slice(0, 2),
+      },
+    };
+
+    vi.mocked(mockClient.extractFromNotes).mockResolvedValueOnce(fullProposal);
+    vi.mocked(mockClient.recompileIngestion).mockResolvedValueOnce(partialProposal);
+    vi.mocked(mockClient.applyIngestion).mockResolvedValueOnce(
+      makeMutationResponse(graphWithKavithaOnly, { updatedPersonIds: [kavithaId] }, 2, true),
+    );
+    vi.mocked(mockClient.undoGraph).mockResolvedValueOnce(
+      makeMutationResponse(BASE_GRAPH, {}, 1, false),
+    );
+
+    render(<App client={mockClient} />);
+    await waitFor(() => {
+      expect(screen.getByTestId(`person-card-${ALICE_ID}`)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId(`person-card-${ALICE_ID}`));
+    fireEvent.click(screen.getByRole("button", { name: "Import from Notes (AI)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import from Notes (AI)" });
+
+    await waitFor(() => {
+      expect(within(dialog).getByText("Ready (gemma4:e4b)")).toBeInTheDocument();
+    });
+
+    fireEvent.change(within(dialog).getByLabelText("Family Notes"), {
+      target: { value: "My younger sister Kavitha and her husband Ramesh" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Proposal" }));
+    await waitFor(() => {
+      expect(within(dialog).getByTestId("proposed-people-section")).toBeInTheDocument();
+    });
+
+    expect(within(dialog).getByRole("button", { name: "Approve All" })).toBeEnabled();
+
+    fireEvent.click(
+      within(dialog).getByRole("checkbox", { name: "Include person Ramesh" }),
+    );
+    await waitFor(() => {
+      expect(mockClient.recompileIngestion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resolutions: expect.objectContaining({
+            skippedPersonTempIds: ["p2"],
+          }),
+        }),
+      );
+      expect(within(dialog).getByRole("button", { name: "Apply Selected" })).toBeEnabled();
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply Selected" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.getByTestId(`person-card-${kavithaId}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`person-card-${rameshId}`)).not.toBeInTheDocument();
+    });
+    expect(mockClient.applyIngestion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resolutions: expect.objectContaining({
+          skippedPersonTempIds: ["p2"],
+        }),
+      }),
+    );
+
+    // 1-click Undo restores prior tree
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => {
+      expect(mockClient.undoGraph).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId(`person-card-${kavithaId}`)).not.toBeInTheDocument();
+    });
+  });
 });

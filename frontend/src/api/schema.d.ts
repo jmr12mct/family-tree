@@ -1225,6 +1225,8 @@ export interface components {
             };
             /** Skippedclaimids */
             skippedClaimIds?: string[];
+            /** Skippedpersontempids */
+            skippedPersonTempIds?: string[];
             /** Termchoices */
             termChoices?: {
                 [key: string]: string;

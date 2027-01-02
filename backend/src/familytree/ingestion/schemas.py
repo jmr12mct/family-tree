@@ -510,6 +510,11 @@ class Stage1Extraction(BaseModel):
                     ),
                     "unionType": _merge_unknown(kept.unionType, incoming.unionType),
                     "unionStatus": _merge_unknown(kept.unionStatus, incoming.unionStatus),
+                    "sourceQuote": (
+                        kept.sourceQuote
+                        if kept.sourceQuote is not None
+                        else incoming.sourceQuote
+                    ),
                 }
             )
 
@@ -712,6 +717,7 @@ class Stage1Extraction(BaseModel):
                     relationTerm=base_norm,
                     sideHint=claim.sideHint,
                     seniorityHint=bridge_seniority,
+                    sourceQuote=claim.sourceQuote,
                 )
                 new_claims.append(bridge_claim)
             if bridge_is_subject:
@@ -725,6 +731,7 @@ class Stage1Extraction(BaseModel):
                     birthOrderIndex=effective_birth_order,
                     unionType=effective_union_type,
                     unionStatus=claim.unionStatus,
+                    sourceQuote=claim.sourceQuote,
                 )
             else:
                 direct_claim = ExtractedClaim(
@@ -737,6 +744,7 @@ class Stage1Extraction(BaseModel):
                     birthOrderIndex=effective_birth_order,
                     unionType=effective_union_type,
                     unionStatus=claim.unionStatus,
+                    sourceQuote=claim.sourceQuote,
                 )
             new_claims.append(direct_claim)
 
@@ -913,8 +921,22 @@ class UserResolutions(BaseModel):
     termChoices: dict[str, str] = Field(default_factory=dict)
     entityLinks: dict[str, UUID] = Field(default_factory=dict)
     skippedClaimIds: list[str] = Field(default_factory=list)
+    skippedPersonTempIds: list[str] = Field(default_factory=list)
     personOverrides: dict[str, PersonInlineOverride] = Field(default_factory=dict)
     unionOverrides: dict[str, UnionInlineOverride] = Field(default_factory=dict)
+
+    @field_validator("skippedPersonTempIds", mode="after")
+    @classmethod
+    def _clean_skipped_person_temp_ids(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in value:
+            trimmed = item.strip()
+            if not trimmed or trimmed in seen:
+                continue
+            seen.add(trimmed)
+            cleaned.append(trimmed)
+        return cleaned
 
 
 class AmbiguityCandidate(BaseModel):

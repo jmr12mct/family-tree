@@ -2515,3 +2515,523 @@ def test_slice5_uat13_anchor_context_cap_and_prompt_injection_guards() -> None:
 
     legit_tanglish = "En appa Murugan ah add pannu."
     assert sanitize_untrusted_note(legit_tanglish) == legit_tanglish
+
+
+def test_source_quote_preserved_across_dedup_and_possessive_chain() -> None:
+    # 1. Deduplication preserves non-null sourceQuote when first copy is None
+    deduped_none_first = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Kavitha", gender="female"),
+            ExtractedPerson(tempId="p2", displayName="Suresh", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="p2",
+                claimKind="direct",
+                directRelation="spouse_of",
+                sourceQuote=None,
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="direct",
+                directRelation="spouse_of",
+                sourceQuote="Kavitha married Suresh.",
+            ),
+        ],
+    )
+    assert len(deduped_none_first.claims) == 1
+    assert deduped_none_first.claims[0].sourceQuote == "Kavitha married Suresh."
+
+    # 2. Deduplication keeps first non-null sourceQuote over second
+    deduped_first_kept = Stage1Extraction(
+        people=[
+            ExtractedPerson(tempId="p1", displayName="Kavitha", gender="female"),
+            ExtractedPerson(tempId="p2", displayName="Suresh", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="p2",
+                claimKind="direct",
+                directRelation="spouse_of",
+                sourceQuote="First quote.",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="direct",
+                directRelation="spouse_of",
+                sourceQuote="Second quote.",
+            ),
+        ],
+    )
+    assert len(deduped_first_kept.claims) == 1
+    assert deduped_first_kept.claims[0].sourceQuote == "First quote."
+
+    # 3. Possessive-chain expansion propagates sourceQuote to BOTH bridge and direct claims
+    quote = "my chithi's husband Ramesh"
+    expanded = Stage1Extraction(
+        people=[ExtractedPerson(tempId="p1", displayName="Ramesh", gender="male")],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi's husband",
+                sourceQuote=quote,
+            )
+        ],
+    )
+    assert len(expanded.claims) == 2
+    bridge = next(c for c in expanded.claims if c.claimKind == "kinship_term")
+    direct = next(c for c in expanded.claims if c.claimKind == "direct")
+    assert bridge.sourceQuote == quote
+    assert direct.sourceQuote == quote
+
+
+def test_skipped_person_cascades_suppresses_matches_overwrites_and_quarantines() -> None:
+    anchor = Person(id=uuid4(), displayName="Anand", gender="male")
+    existing_ramesh = Person(
+        id=uuid4(),
+        displayName="Ramesh",
+        gender="male",
+        nativePlace="Madurai",
+    )
+    graph = FamilyGraph(schemaVersion=1, people=[anchor, existing_ramesh], unions=[])
+
+    extraction = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p_ambig",
+                displayName="Ramesh",
+                gender="male",
+                nativePlace="Chennai",
+            ),
+            ExtractedPerson(tempId="p_unmapped", displayName="Saroja", gender="female"),
+            ExtractedPerson(tempId="p_adv_bad", displayName="Mohan", gender="male"),
+            ExtractedPerson(tempId="p_zero", displayName="Lakshmi", gender="female"),
+            ExtractedPerson(tempId="p_keep", displayName="Karthik", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c_ambig",
+                subjectRef="p_ambig",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chittapa",
+            ),
+            ExtractedClaim(
+                claimId="c_unmapped",
+                subjectRef="p_unmapped",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="distant friend uncle",
+            ),
+            ExtractedClaim(
+                claimId="c_adv_bad",
+                subjectRef="p_adv_bad",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="elder cousin brother",
+                patternKey="mothers_younger_sister",  # gender conflict with male Mohan
+            ),
+            ExtractedClaim(
+                claimId="c_zero",
+                subjectRef="p_zero",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chittapa",  # male-only term conflicts with female Lakshmi
+            ),
+            ExtractedClaim(
+                claimId="c_keep",
+                subjectRef="p_keep",
+                objectRef="ANCHOR",
+                claimKind="direct",
+                directRelation="sibling_of",
+                seniorityHint="younger",
+            ),
+        ],
+    )
+
+    # Confirm validator trims, filters empties, and deduplicates preserving order
+    resolutions = UserResolutions(
+        anchorPersonId=anchor.id,
+        skippedPersonTempIds=["  p_ambig ", "", "p_unmapped", "p_ambig", "p_adv_bad", "p_zero"],
+        entityLinks={"p_ambig": existing_ramesh.id},
+        termChoices={"c_ambig": "fathers_younger_brother"},
+    )
+    assert resolutions.skippedPersonTempIds == ["p_ambig", "p_unmapped", "p_adv_bad", "p_zero"]
+
+    proposal = compile_ingestion_proposal(graph, extraction, resolutions, base_snapshot_id=1)
+
+    # Fuzzy matches / initial conflicts / field overwrites / quarantines all suppressed
+    assert proposal.fuzzyMatches == []
+    assert proposal.initialConflicts == []
+    assert proposal.fieldOverwrites == []
+    assert proposal.quarantinedClaims == []
+    assert not any(
+        w.code in ("WARN_UNMAPPED_KINSHIP_TERM", "WARN_CLAIM_QUARANTINED", "WARN_FIELD_OVERWRITE")
+        for w in proposal.warnings
+    )
+
+    # Ambiguous claim on skipped person remains visible as skipped + resolved, non-blocking
+    assert proposal.unresolvedAmbiguityCount == 0
+    assert len(proposal.ambiguities) == 1
+    amb = proposal.ambiguities[0]
+    assert amb.claimId == "c_ambig"
+    assert amb.isSkipped is True
+    assert amb.resolved is True
+
+    # Only Karthik (and anchor + sibling placeholder) appear; skipped people are absent
+    prop_names = {p.displayName for p in proposal.diff.people}
+    assert "Karthik" in prop_names
+    assert "Saroja" not in prop_names
+    assert "Mohan" not in prop_names
+    assert "Lakshmi" not in prop_names
+    assert existing_ramesh.id not in {p.personId for p in proposal.diff.people}
+
+    # Re-checking p_ambig restores prior entityLinks and termChoices seamlessly
+    rechecked = compile_ingestion_proposal(
+        graph,
+        extraction,
+        resolutions.model_copy(
+            update={"skippedPersonTempIds": ["p_unmapped", "p_adv_bad", "p_zero"]}
+        ),
+        base_snapshot_id=1,
+    )
+    rechecked_amb = next(a for a in rechecked.ambiguities if a.claimId == "c_ambig")
+    assert rechecked_amb.isSkipped is False
+    assert rechecked_amb.resolved is True
+    assert rechecked_amb.selectedPatternKey == "fathers_younger_brother"
+    assert any(fo.personId == existing_ramesh.id for fo in rechecked.fieldOverwrites)
+
+
+def test_standalone_skipped_person_and_decision_a2_no_orphan() -> None:
+    anchor = Person(id=uuid4(), displayName="Anand", gender="male")
+    existing_geetha = Person(
+        id=uuid4(),
+        displayName="Geetha",
+        gender="female",
+        nativePlace="Trichy",
+    )
+    graph = FamilyGraph(schemaVersion=1, people=[anchor, existing_geetha], unions=[])
+
+    extraction = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p_standalone",
+                displayName="Geetha",
+                gender="female",
+                nativePlace="Coimbatore",
+            ),
+            ExtractedPerson(tempId="p_claimed", displayName="Prakash", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c_prakash",
+                subjectRef="p_claimed",
+                objectRef="ANCHOR",
+                claimKind="direct",
+                directRelation="sibling_of",
+            ),
+        ],
+    )
+
+    # 1. Standalone 0-claim person excluded even when in entityLinks;
+    #    claimed person whose sole claim is skipped is NOT materialized (Decision A2).
+    res = UserResolutions(
+        anchorPersonId=anchor.id,
+        entityLinks={"p_standalone": existing_geetha.id},
+        skippedPersonTempIds=["p_standalone"],
+        skippedClaimIds=["c_prakash"],
+    )
+    proposal = compile_ingestion_proposal(graph, extraction, res, base_snapshot_id=1)
+    assert proposal.diff.newPeopleCount == 0
+    assert proposal.diff.updatedPeopleCount == 0
+    assert proposal.diff.reusedPlaceholderCount == 0
+    assert proposal.diff.newUnionsCount == 0
+    assert proposal.diff.updatedUnionsCount == 0
+    assert proposal.fieldOverwrites == []
+    assert proposal.fuzzyMatches == []
+
+    # 2. Re-checking p_standalone restores its link + overwrite
+    res_rechecked = res.model_copy(update={"skippedPersonTempIds": []})
+    proposal_rechecked = compile_ingestion_proposal(
+        graph, extraction, res_rechecked, base_snapshot_id=1
+    )
+    assert proposal_rechecked.diff.updatedPeopleCount == 1
+    assert any(fo.personId == existing_geetha.id for fo in proposal_rechecked.fieldOverwrites)
+    assert all(p.displayName != "Prakash" for p in proposal_rechecked.diff.people)
+
+
+def test_possessive_chain_orphaned_placeholder_cascade_and_guards() -> None:
+    anchor = Person(id=uuid4(), displayName="Anand", gender="male")
+    existing_aunt = Person(id=uuid4(), displayName="Revathi", gender="female")
+    graph = FamilyGraph(schemaVersion=1, people=[anchor, existing_aunt], unions=[])
+
+    chain_ext = Stage1Extraction(
+        people=[ExtractedPerson(tempId="p1", displayName="Ramesh", gender="male")],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi's husband",
+                sourceQuote="my chithi's husband Ramesh",
+            )
+        ],
+    )
+    ph_person = next(p for p in chain_ext.people if p.isPlaceholderHint)
+    bridge_claim = next(c for c in chain_ext.claims if c.claimKind == "kinship_term")
+    direct_claim = next(c for c in chain_ext.claims if c.claimKind == "direct")
+
+    # 1. Unchecking Ramesh cascades to c1 and prunes unlinked "Anchor's Chithi" + unblocks chithi
+    p_skip_person = compile_ingestion_proposal(
+        graph,
+        chain_ext,
+        UserResolutions(anchorPersonId=anchor.id, skippedPersonTempIds=["p1"]),
+        base_snapshot_id=1,
+    )
+    assert p_skip_person.unresolvedAmbiguityCount == 0
+    assert len(p_skip_person.ambiguities) == 1
+    assert p_skip_person.ambiguities[0].claimId == bridge_claim.claimId
+    assert p_skip_person.ambiguities[0].isSkipped is True
+    assert p_skip_person.ambiguities[0].resolved is True
+    assert p_skip_person.diff.newPeopleCount == 0
+    assert p_skip_person.diff.newUnionsCount == 0
+
+    # 2. Skipping only Ramesh's spouse_of claim also prunes unlinked placeholder + unblocks chithi
+    p_skip_claim = compile_ingestion_proposal(
+        graph,
+        chain_ext,
+        UserResolutions(anchorPersonId=anchor.id, skippedClaimIds=[direct_claim.claimId]),
+        base_snapshot_id=1,
+    )
+    assert p_skip_claim.unresolvedAmbiguityCount == 0
+    assert p_skip_claim.ambiguities[0].isSkipped is True
+    assert p_skip_claim.ambiguities[0].resolved is True
+    assert p_skip_claim.diff.newPeopleCount == 0
+    assert p_skip_claim.diff.newUnionsCount == 0
+
+    # 3. Explicit entityLinks on the placeholder keeps it linked (NOT auto-skipped)
+    p_linked = compile_ingestion_proposal(
+        graph,
+        chain_ext,
+        UserResolutions(
+            anchorPersonId=anchor.id,
+            skippedPersonTempIds=["p1"],
+            entityLinks={ph_person.tempId: existing_aunt.id},
+        ),
+        base_snapshot_id=1,
+    )
+    assert p_linked.unresolvedAmbiguityCount == 1
+    assert p_linked.ambiguities[0].isSkipped is False
+    assert p_linked.ambiguities[0].resolved is False
+
+    # 4. Placeholder with 0 downstream claims ("My chithi visited") is NOT auto-skipped
+    solo_ph_ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="ph_solo",
+                displayName="Anchor's Chithi",
+                gender="female",
+                isPlaceholderHint=True,
+            )
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c_chithi",
+                subjectRef="ph_solo",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            )
+        ],
+    )
+    p_solo_ph = compile_ingestion_proposal(
+        graph,
+        solo_ph_ext,
+        UserResolutions(anchorPersonId=anchor.id),
+        base_snapshot_id=1,
+    )
+    assert p_solo_ph.unresolvedAmbiguityCount == 1
+    assert p_solo_ph.ambiguities[0].isSkipped is False
+
+    # 5. Multi-hop placeholder cascade reaches fixed point
+    multi_hop_ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="ph1", displayName="Anchor's Chithi", gender="female", isPlaceholderHint=True
+            ),
+            ExtractedPerson(
+                tempId="ph2", displayName="Chithi's Child", gender="unknown", isPlaceholderHint=True
+            ),
+            ExtractedPerson(tempId="p_leaf", displayName="Venu", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c_b1",
+                subjectRef="ph1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c_b2",
+                subjectRef="ph2",
+                objectRef="ph1",
+                claimKind="kinship_term",
+                relationTerm="son",
+            ),
+            ExtractedClaim(
+                claimId="c_leaf",
+                subjectRef="p_leaf",
+                objectRef="ph2",
+                claimKind="direct",
+                directRelation="spouse_of",
+            ),
+        ],
+    )
+    p_multi = compile_ingestion_proposal(
+        graph,
+        multi_hop_ext,
+        UserResolutions(anchorPersonId=anchor.id, skippedPersonTempIds=["p_leaf"]),
+        base_snapshot_id=1,
+    )
+    assert p_multi.unresolvedAmbiguityCount == 0
+    assert p_multi.ambiguities[0].isSkipped is True
+    assert p_multi.diff.newPeopleCount == 0
+    assert p_multi.diff.newUnionsCount == 0
+
+
+def test_case_b_skipped_bridge_cascades_to_downstream_kinship_claims() -> None:
+    anchor = Person(id=uuid4(), displayName="Alice", gender="female")
+    existing_aunt = Person(id=uuid4(), displayName="Revathi", gender="female")
+    graph = FamilyGraph(schemaVersion=1, people=[anchor, existing_aunt], unions=[])
+
+    # Exact repro from spec-verifier #10:
+    # p1 ("Anchor Chithi") unlinked placeholder, p2 ("Karthik"),
+    # c1: p1 kinship_term "chithi" of ANCHOR (skipped in skippedClaimIds),
+    # c2: p2 kinship_term "son" of p1 (NOT in skippedClaimIds).
+    ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Anchor Chithi",
+                gender="female",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p2", displayName="Karthik", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="kinship_term",
+                relationTerm="son",
+            ),
+        ],
+    )
+
+    p_skipped = compile_ingestion_proposal(
+        graph,
+        ext,
+        UserResolutions(anchorPersonId=anchor.id, skippedClaimIds=["c1"]),
+        base_snapshot_id=1,
+    )
+    names = {p.displayName for p in p_skipped.proposedGraph.people}
+    assert "Karthik" not in names
+    assert "Anchor Chithi" not in names
+    assert p_skipped.diff.newUnionsCount == 0
+    assert p_skipped.unresolvedAmbiguityCount == 0
+    assert len(p_skipped.ambiguities) == 1
+    assert p_skipped.ambiguities[0].claimId == "c1"
+    assert p_skipped.ambiguities[0].isSkipped is True
+    assert p_skipped.ambiguities[0].resolved is True
+
+    # Linked check: when p1 IS in entityLinks, c2 is NOT cascaded.
+    p_linked = compile_ingestion_proposal(
+        graph,
+        ext,
+        UserResolutions(
+            anchorPersonId=anchor.id,
+            skippedClaimIds=["c1"],
+            entityLinks={"p1": existing_aunt.id},
+        ),
+        base_snapshot_id=1,
+    )
+    linked_names = {p.displayName for p in p_linked.proposedGraph.people}
+    assert "Karthik" in linked_names
+    assert p_linked.diff.newUnionsCount == 1
+
+    # 2-hop Case B chain: p1 -> p2 -> p3 where only c1 is skipped cascades all the way to p3.
+    two_hop_ext = Stage1Extraction(
+        people=[
+            ExtractedPerson(
+                tempId="p1",
+                displayName="Anchor Chithi",
+                gender="female",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(
+                tempId="p2",
+                displayName="Chithi's Son",
+                gender="male",
+                isPlaceholderHint=True,
+            ),
+            ExtractedPerson(tempId="p3", displayName="Venu", gender="male"),
+        ],
+        claims=[
+            ExtractedClaim(
+                claimId="c1",
+                subjectRef="p1",
+                objectRef="ANCHOR",
+                claimKind="kinship_term",
+                relationTerm="chithi",
+            ),
+            ExtractedClaim(
+                claimId="c2",
+                subjectRef="p2",
+                objectRef="p1",
+                claimKind="kinship_term",
+                relationTerm="son",
+            ),
+            ExtractedClaim(
+                claimId="c3",
+                subjectRef="p3",
+                objectRef="p2",
+                claimKind="kinship_term",
+                relationTerm="son",
+            ),
+        ],
+    )
+    p_two_hop = compile_ingestion_proposal(
+        graph,
+        two_hop_ext,
+        UserResolutions(anchorPersonId=anchor.id, skippedClaimIds=["c1"]),
+        base_snapshot_id=1,
+    )
+    two_hop_names = {p.displayName for p in p_two_hop.proposedGraph.people}
+    assert "Venu" not in two_hop_names
+    assert "Chithi's Son" not in two_hop_names
+    assert "Anchor Chithi" not in two_hop_names
+    assert p_two_hop.diff.newUnionsCount == 0
+    assert p_two_hop.unresolvedAmbiguityCount == 0
+    assert p_two_hop.ambiguities[0].isSkipped is True
+    assert p_two_hop.ambiguities[0].resolved is True
