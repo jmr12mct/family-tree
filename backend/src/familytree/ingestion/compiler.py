@@ -264,11 +264,13 @@ def _compile_internal(
         extracted_by_id[ext_person.tempId] = (
             ext_person.model_copy(update=updates) if updates else ext_person
         )
-    skipped_set: set[str] = set(resolutions.skippedClaimIds)
+    skipped_person_set: set[str] = {
+        tid for tid in resolutions.skippedPersonTempIds if tid in extracted_by_id
+    }
 
     linked_temp_ids = {k for k in resolutions.entityLinks if k != "ANCHOR"}
     fuzzy_matches, initial_conflicts, fuzzy_warnings = find_fuzzy_matches_and_conflicts(
-        list(extracted_by_id.values()),
+        [ext for ext in extracted_by_id.values() if ext.tempId not in skipped_person_set],
         graph.people,
         linked_temp_ids=linked_temp_ids,
     )
@@ -1660,7 +1662,49 @@ def _compile_internal(
         _attach_parent(curr_id, new_child.id)
         return new_child.id
 
-    # Identify unlinked placeholder nodes whose kinship_term claims were ALL explicitly skipped.
+    dependent_skipped_claim_ids: set[str] = {
+        c.claimId
+        for c in extraction.claims
+        if c.subjectRef in skipped_person_set or c.objectRef in skipped_person_set
+    }
+    effective_skipped_claims: set[str] = set(resolutions.skippedClaimIds) | (
+        dependent_skipped_claim_ids
+    )
+
+    # Orphaned intermediate placeholder cascade (fixed-point loop):
+    # prune unlinked bridge placeholders when all downstream claims are skipped.
+    unlinked_placeholders = [
+        ext
+        for ext in extracted_by_id.values()
+        if ext.isPlaceholderHint and ext.tempId not in resolutions.entityLinks
+    ]
+    cascade_changed = True
+    while cascade_changed:
+        cascade_changed = False
+        for ext in unlinked_placeholders:
+            bridge_claims = [
+                c
+                for c in extraction.claims
+                if c.claimKind == "kinship_term" and c.subjectRef == ext.tempId
+            ]
+            if not bridge_claims:
+                continue
+            bridge_claim_ids = {c.claimId for c in bridge_claims}
+            downstream_claims = [
+                c
+                for c in extraction.claims
+                if c.claimId not in bridge_claim_ids
+                and (c.subjectRef == ext.tempId or c.objectRef == ext.tempId)
+            ]
+            if downstream_claims and all(
+                c.claimId in effective_skipped_claims for c in downstream_claims
+            ):
+                for bc in bridge_claims:
+                    if bc.claimId not in effective_skipped_claims:
+                        effective_skipped_claims.add(bc.claimId)
+                        cascade_changed = True
+
+    # Identify unlinked placeholder nodes whose kinship_term claims were ALL skipped.
     kinship_claims_by_placeholder: dict[str, list[str]] = {}
     for c in extraction.claims:
         if c.claimKind != "kinship_term":
@@ -1674,7 +1718,7 @@ def _compile_internal(
     skipped_placeholder_ids: set[str] = {
         tid
         for tid, cids in kinship_claims_by_placeholder.items()
-        if all(cid in skipped_set for cid in cids)
+        if all(cid in effective_skipped_claims for cid in cids)
     }
 
     referenced_temp_ids: set[str] = set()
@@ -1690,6 +1734,8 @@ def _compile_internal(
             norm_term = normalize_relation_term(term)
             subject_gender = _effective_gender_for_ref(claim.subjectRef)
             if norm_term not in REVERSE_KINSHIP_LEXICON:
+                if claim.claimId in effective_skipped_claims:
+                    continue
                 advisory = (
                     KINSHIP_PATTERN_BY_KEY.get(claim.patternKey)
                     if claim.patternKey is not None
@@ -1702,8 +1748,6 @@ def _compile_internal(
                     )
                     side_ok = claim.sideHint == "unknown" or advisory.side == claim.sideHint
                     if gender_ok and side_ok:
-                        if claim.claimId in skipped_set:
-                            continue
                         chosen_candidate = advisory
                     else:
                         quarantined_claims.append(
@@ -1759,6 +1803,8 @@ def _compile_internal(
                     )
 
                 if not candidates:
+                    if claim.claimId in effective_skipped_claims:
+                        continue
                     quarantined_claims.append(
                         QuarantinedClaimItem(
                             claimId=claim.claimId,
@@ -1781,7 +1827,7 @@ def _compile_internal(
                     valid_keys = {c.patternKey for c in candidates}
                     raw_selected = resolutions.termChoices.get(claim.claimId)
                     selected_key = raw_selected if raw_selected in valid_keys else None
-                    is_skipped = claim.claimId in skipped_set
+                    is_skipped = claim.claimId in effective_skipped_claims
                     resolved = is_skipped or (selected_key is not None)
                     ambiguities.append(
                         AmbiguityItem(
@@ -1815,11 +1861,11 @@ def _compile_internal(
                     assert selected_key is not None
                     chosen_candidate = next(c for c in candidates if c.patternKey == selected_key)
                 else:
-                    if claim.claimId in skipped_set:
+                    if claim.claimId in effective_skipped_claims:
                         continue
                     chosen_candidate = candidates[0]
         else:
-            if claim.claimId in skipped_set:
+            if claim.claimId in effective_skipped_claims:
                 continue
             if (
                 claim.subjectRef in skipped_placeholder_ids
@@ -2003,6 +2049,8 @@ def _compile_internal(
 
     # Materialize standalone unclaimed people (0 claims), or explicitly linked people
     for ext in extracted_by_id.values():
+        if ext.tempId in skipped_person_set:
+            continue
         if ext.tempId in referenced_temp_ids:
             continue
         if ext.isPlaceholderHint and ext.tempId not in resolutions.entityLinks:
