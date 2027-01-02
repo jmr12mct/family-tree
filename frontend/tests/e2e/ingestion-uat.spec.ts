@@ -23,7 +23,7 @@ const KAVITHA_ID = "33333333-3333-4333-8333-333333333333";
 const SELVI_ID = "44444444-4444-4444-8444-444444444444";
 const UNION_ID = "55555555-5555-4555-8555-555555555555";
 const REQUEST_ID = "66666666-6666-4666-8666-666666666666";
-const PROMPT_VERSION = "stage1-v1.0.0";
+const PROMPT_VERSION = "stage1-v1.1.0";
 const TANGLISH_NOTE =
   "En chithi Kavitha lives in Madurai. Her daughter Selvi lives in Trichy.";
 const XSS_QUOTE = "En chithi Kavitha <img src=x onerror=alert(1)>";
@@ -218,7 +218,7 @@ function buildProposal(
         objectName: "Anand",
         candidates: [
           {
-            patternKey: "mother_younger_sister",
+            patternKey: "mothers_younger_sister",
             englishLabel: "Mother's Younger Sister",
             taLabel: "Chithi / சித்தி",
             side: "maternal",
@@ -226,7 +226,7 @@ function buildProposal(
             targetGender: "female",
           },
           {
-            patternKey: "father_younger_brother_wife",
+            patternKey: "fathers_younger_brothers_wife",
             englishLabel: "Father's Younger Brother's Wife",
             taLabel: "Chithi / சித்தி",
             side: "paternal",
@@ -605,12 +605,12 @@ test.describe("Mocked AI Ingestion UI UAT", () => {
     // Selecting exact branch triggers recompile (no extra /extract call) and enables Approve All.
     await dialog
       .getByLabel(/Meaning for chithi/i)
-      .selectOption("mother_younger_sister");
+      .selectOption("mothers_younger_sister");
     await expect(approveButton).toBeEnabled();
     expect(recorder.extractCalls).toHaveLength(1);
     expect(recorder.recompileCalls).toHaveLength(1);
     expect(recorder.recompileCalls[0].resolutions?.termChoices).toEqual({
-      c1: "mother_younger_sister",
+      c1: "mothers_younger_sister",
     });
 
     // Uncheck Selvi -> dependent relationship checkbox auto-unchecks & disables with reason,
@@ -682,7 +682,7 @@ test.describe("Mocked AI Ingestion UI UAT", () => {
     const secondDialog = await openAndExtractProposal(page);
     await secondDialog
       .getByLabel(/Meaning for chithi/i)
-      .selectOption("mother_younger_sister");
+      .selectOption("mothers_younger_sister");
     await secondDialog
       .getByRole("checkbox", { name: "Include person Selvi" })
       .uncheck();
@@ -719,13 +719,14 @@ test.describe("Mocked AI Ingestion UI UAT", () => {
     const dialog = await openAndExtractProposal(page);
     await dialog
       .getByLabel(/Meaning for chithi/i)
-      .selectOption("mother_younger_sister");
+      .selectOption("mothers_younger_sister");
     await dialog.getByRole("button", { name: "Approve All" }).click();
 
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("alert")).toContainText(
       STALE_SNAPSHOT_MESSAGE,
     );
+    expect(recorder.applyCalls).toHaveLength(1);
     await expect(page.getByText("2 people")).toBeVisible();
     await expect(canvas.getByRole("button", { name: /Kavitha/i })).toHaveCount(
       0,
@@ -748,7 +749,7 @@ test.describe("Mocked AI Ingestion UI UAT", () => {
     const dialog = await openAndExtractProposal(page);
     await dialog
       .getByLabel(/Meaning for chithi/i)
-      .selectOption("mother_younger_sister");
+      .selectOption("mothers_younger_sister");
     await dialog
       .getByRole("checkbox", { name: "Include person Selvi" })
       .uncheck();

@@ -20,4 +20,4 @@ context: |
 
   Current Baseline:
   - Milestones 1, 2, and 2.1 Waves 1–3 shipped, archived under openspec/changes/archive/, and tagged v2.1.0 on main; canonical capability specs live in openspec/specs/; live milestone status and public-release audit details live in README.md.
-  - Active Frozen Target: Release v2.2.0 (Milestone #6, Slices 0–7: #51, #54, #57–#59, #62–#69, #75). Separate Next Project: v3.0.0 (Milestone #7, Epic #70, Slices #76–#79). Deferred Future Backlog (v3.1+): Milestone #8 (#71, #80–#84).
+  - Active Frozen Target: Release v2.2.0 (Milestone #6, Slices 0–7 code complete; awaiting quick Dependabot #8 PR and owner 15-min manual UAT before closing Milestone #6 and tagging v2.2.0). Separate Next Project: v3.0.0 (Milestone #7, Epic #70, Slices #76–#79). Deferred Future Backlog (v3.1+): Milestone #8 (#71, #80–#84, #97, #99, #101).

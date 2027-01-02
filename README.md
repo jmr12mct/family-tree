@@ -198,10 +198,11 @@ ollama pull gemma4:e4b
    - **Import from Notes (AI) (`US-202`–`US-204`):** Available in Personal Mode only. Checks `GET /api/ingestion/status` (`Warming up...` with auto-poll, `Ready`, `Ollama off` + Retry, or `Model missing` + `ollama pull` command), extracts flat `Stage1Extraction` claims with at most 1 same-model retry, compiles ambiguities/fuzzy matches/initial conflicts/overwrites/quarantines deterministically, resolves choices via stateless re-compile (0 LLM calls), and commits in 1 undoable atomic snapshot.
 
 5. **PII-Safe Local Telemetry (`US-206`):**
-   - Structured JSONL counters are written strictly under gitignored `logs/` (overrideable via `FAMILYTREE_LOG_DIR`):
+   - Structured JSONL counters and allowlisted OpenTelemetry `gen_ai.*` traces are written strictly under gitignored `logs/` (overrideable via `FAMILYTREE_LOG_DIR`, rotated at `5 MiB` × `3` backups):
      - `logs/llm_telemetry.jsonl` — per-call model, latency, token counts, schema validity, retry flag, and closed-enum `errorType`.
-     - `logs/proposal_outcomes.jsonl` — proposal approval, rejection, and stale-snapshot counts.
-   - Zero raw user notes, raw LLM responses, JSON parse snippets, names, places, or query-param PII are logged.
+     - `logs/proposal_outcomes.jsonl` — proposal approval, rejection, stale-snapshot, and `undone_after_apply` counts.
+     - `logs/otel_genai.jsonl` — local-only OpenTelemetry `gen_ai.*` inference spans (`chat <model>`) and `gen_ai.evaluation.result` human-review events (`approved=1.0`, `rejected=0.0`, `undone_after_apply=0.0`, `stale_rejected` label-only), correlated via UUID-validated `X-Request-ID` (`gen_ai.response.id`), zero OTLP network exporters.
+   - Zero raw user notes, raw LLM responses, JSON parse snippets, names, places, invalid `X-Request-ID` headers, or query-param PII are logged.
 
 </details>
 
@@ -260,6 +261,7 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm run test:e2e
 
 # From repo root: confirm zero OpenAPI <-> TypeScript and Demo Kinship drift
 cd ..
@@ -276,7 +278,7 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/
 |---|---|---|
 | **`v1` (Milestone 1)** | Complete & Archived | Deterministic DAG core, SQLite WAL snapshots, 1-click Undo, `d3-dag` pedigree layout, Demo Mode, JSON backup/import |
 | **`v2` / `v2.1.0` (M2 + Waves 1–3)** | Complete & Tagged | Bilingual `ta-IN` kinship, loopback Ollama ingestion, deterministic evals + frontier baselines, public-release security audit, `AGENTS.md` + skills, gender inference & 50p dogfooding |
-| **`v2.2.0` (Milestone `#6`)** | Active Frozen Scope | Slices 0–7 (`#51`, `#54`, `#57`–`#59`, `#62`–`#69`, `#75`): forward-only updated Ollama re-benchmark, injection eval gate, grounded lexicon pre-scan, selective accept/reject, local OpenTelemetry `gen_ai` tracing, mocked Playwright CI, extended Tamil kinship, layout polish |
+| **`v2.2.0` (Milestone `#6`)** | Code Complete (Pre-UAT) | Slices 0–7 shipped (`#51`, `#54`, `#57`–`#59`, `#62`–`#69`, `#75`); awaiting quick Dependabot `#8` PR + 15-min manual UAT sign-off on `main` before closing `#6` and tagging `v2.2.0` |
 | **`v3.0.0` & `v3.1+`** | Planned | `v3.0.0` (`#70`, Slices `#76`–`#79`): local knowledge RAG, grounded graph Q&A, bounded clarification helper, ADR & case-study artifacts · `v3.1+` (`#71`, `#80`–`#84`): `UAT-06`, full Tamil audit, Tamil Unicode/`hi-IN`/`en-IN`, Schema v2, photos, GEDCOM |
 
 <details>
@@ -301,6 +303,7 @@ git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/
 | **`v2.2.0` Slice 4 (Prompt Governance, `requestId` Audit Trail & `security.json` Gate)** | Complete (Verified & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-31-v2-2-slice4-prompt-governance-security`](openspec/changes/archive/2026-12-31-v2-2-slice4-prompt-governance-security/proposal.md))* + [`v2_2_slice4_security_scorecard.md`](evals/reports/v2_2_slice4_security_scorecard.md) *(Issue `#66`)* |
 | **`v2.2.0` Slice 5 (Grounded Extraction, 1-Hop Context, Injection Defense & Guardrails)** | Complete (Verified & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2026-12-31-v2-2-slice5-grounded-extraction-guardrails`](openspec/changes/archive/2026-12-31-v2-2-slice5-grounded-extraction-guardrails/proposal.md))* + [`v2_2_slice5_security_scorecard.md`](evals/reports/v2_2_slice5_security_scorecard.md) + [`v2_2_test_scorecard.md`](evals/reports/v2_2_test_scorecard.md) *(Issues `#67`, `#95`, `#54`; `UAT-11`–`UAT-15`)* |
 | **`v2.2.0` Slice 6 (Selective Proposal Review, Citations UI & Empty-Apply Guard)** | Complete (Verified & Archived) | [`openspec/specs/`](openspec/specs/) *(archived: [`2027-01-02-v2-2-slice6-selective-proposal-review`](openspec/changes/archive/2027-01-02-v2-2-slice6-selective-proposal-review/proposal.md))* *(Issue `#68`; `UAT-07`, `US-204`)* |
+| **`v2.2.0` Slice 7 (Local OTel `gen_ai` JSONL, UUID `X-Request-ID` & Mocked Playwright CI)** | Complete (Verified & Archived; Pre-UAT) | [`openspec/specs/`](openspec/specs/) *(archived: [`2027-01-02-v2-2-slice7-otel-tracing-playwright-ci`](openspec/changes/archive/2027-01-02-v2-2-slice7-otel-tracing-playwright-ci/proposal.md))* *(Issue `#69`; `US-206`; awaiting Dependabot `#8` PR + 15-min manual UAT before `v2.2.0` tag)* |
 
 </details>
 

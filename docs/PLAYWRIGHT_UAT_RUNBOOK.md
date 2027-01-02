@@ -2,7 +2,7 @@
 
 Playwright is connected locally via the Playwright CLI + agent skill (recommended), the built-in `/browser` subagent, or optional local Playwright MCP — because Antigravity 2.0 is a standalone desktop app without a VS Code extensions panel or Marketplace Playwright plugin.
 
-- **Mocked UI UAT suite (`v2.2.0` Slice 7):** Tracked in GitHub Issue `#69` (`tests/e2e/ingestion-uat.spec.ts` wired into `.github/workflows/ci.yml`).
+- **Mocked UI UAT suite (`v2.2.0` Slice 7):** Tracked in GitHub Issue `#69` (`frontend/tests/e2e/ingestion-uat.spec.ts` wired into `.github/workflows/ci.yml`).
 - **Live 3-note smoke test (`v3.0.0` Slice 4):** Tracked in GitHub Issue `#79`.
 
 ---
@@ -72,13 +72,13 @@ Save, restart Antigravity 2.0, and **disable the `playwright` MCP server when id
 ### Prompt A: Generate Mocked UAT Suite (Uses Playwright CLI Skill)
 
 ```text
-Use the playwright-cli skill to inspect the running FamilyTree app at http://localhost:5173 and create a mocked Playwright TypeScript test suite in tests/e2e/ingestion-uat.spec.ts.
+Use the playwright-cli skill to inspect the running FamilyTree app at http://localhost:5173 and create a mocked Playwright TypeScript test suite in frontend/tests/e2e/ingestion-uat.spec.ts.
 
 Rules:
 - Use page.route() to mock backend extraction, apply, reject, and undo responses with deterministic JSON fixtures. Do not call live Ollama.
 - Cover five flows: NoteImportModal submission, DiffPreviewPanel review with sourceQuote and selective accept/reject, apply and reject outcomes, ERR_STALE_SNAPSHOT handling, and 1-click undo.
 - Use getByRole() and getByLabel() locators instead of brittle CSS selectors.
-- Stop after writing the test file and running `npx playwright test tests/e2e/ingestion-uat.spec.ts` once to confirm it passes.
+- Stop after writing the test file and running `cd frontend && npm run test:e2e` once to confirm it passes.
 ```
 
 ### Prompt B: Bounded `/browser` Live Smoke Check
@@ -97,8 +97,10 @@ Stop conditions:
 ## 5. Zero-Quota Local Commands (No AI Used)
 
 ```bash
+cd frontend
+
 # Run mocked UAT suite headless (same command as CI)
-npx playwright test
+npm run test:e2e
 
 # Open Playwright's local visual test runner
 npx playwright test --ui
