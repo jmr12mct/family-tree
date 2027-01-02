@@ -54,6 +54,8 @@ pnpm-debug.log*
 yarn-debug.log*
 tmp/
 temp/
+playwright-report/
+test-results/
 
 # OS & Editor Artifacts
 .DS_Store
