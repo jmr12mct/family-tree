@@ -121,3 +121,18 @@ When a built `frontend/dist/` directory exists, the backend SHALL serve static f
 #### Scenario: Emit undone_after_apply before snapshot deletion
 - **WHEN** a user applies an AI ingestion batch with `requestId` and `promptVersion` and immediately calls `POST /api/graph/undo`
 - **THEN** `proposal_outcomes.jsonl` MUST record `outcome="undone_after_apply"` carrying the exact same `requestId` and `promptVersion` before the snapshot row is deleted, whereas undoing a manual edit or calling undo at baseline (`409`) MUST emit zero `undone_after_apply` events
+
+### Requirement: UUID-Validated `X-Request-ID` Correlation Header
+`SecurityAndLoggingMiddleware` SHALL accept inbound `X-Request-ID` strictly when it parses as a valid UUID (`<= 64` chars, no internal whitespace/control chars, normalized lowercase) and otherwise generate a fresh UUID4. It SHALL echo `X-Request-ID` on every response, expose/allow it in CORS, log `request_id=<uuid>`, and unify it with ingestion `requestId` and OTel `gen_ai.response.id`.
+
+#### Scenario: Echo valid inbound UUID and unify across ingestion audit trail
+- **WHEN** a client sends a valid UUID `X-Request-ID` on `POST /api/ingestion/extract`, then applies and undoes the proposal
+- **THEN** every HTTP response MUST echo that normalized lowercase UUID in `X-Request-ID`, access logs MUST record that `request_id`, and `ProposalResponse.metrics.requestId`, `llm_telemetry.jsonl`, `proposal_outcomes.jsonl`, `graph_snapshots.request_id`, and `otel_genai.jsonl` `gen_ai.response.id` MUST match it identically
+
+#### Scenario: Replace invalid or canary PII `X-Request-ID` header with fresh UUID4
+- **WHEN** a client sends a non-UUID `X-Request-ID` containing canary text (e.g., `CanaryHeaderSecret999`) or control characters
+- **THEN** the backend MUST replace it with a freshly generated UUID4 in the echoed response header, logs, and telemetry files with zero occurrence of the canary value
+
+#### Scenario: Echo `X-Request-ID` on middleware errors and expose in CORS
+- **WHEN** a request triggers a middleware `403`, `413`, or `415` error or a CORS preflight `OPTIONS` request requesting `X-Request-ID`
+- **THEN** the error response MUST include a valid UUID `X-Request-ID` header and CORS MUST allow and expose `X-Request-ID`

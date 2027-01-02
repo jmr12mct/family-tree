@@ -17,7 +17,7 @@ Local-first Tamil/Dravidian family tree app & MIT AI-engineering case study (`ba
 | Backend | `backend/` | `uv run ruff check` · `uv run pyright` · `uv run pytest tests/<file>.py` |
 | Evals | `evals/` | `uv run ruff check` · `uv run pyright` · `uv run pytest` |
 | Replay gate | `evals/` | `uv run python runner.py --mode replay --dataset datasets/test.json --fixtures fixtures/recorded_stage1_responses.json --fail-on-gates` |
-| Frontend | `frontend/` | `npm run typecheck` · `npm run lint` · `npm test` · `npm run build` |
+| Frontend | `frontend/` | `npm run typecheck` · `npm run lint` · `npm test` · `npm run build` · `npm run test:e2e` |
 | Regen API/demo | `backend/` | `uv run python scripts/export_openapi.py` · `uv run python scripts/export_demo_kinship.py` |
 | Regen TS types | `frontend/` | `npx openapi-typescript ../backend/openapi.json -o src/api/schema.d.ts` |
 | Drift check | root | `git diff --exit-code backend/openapi.json frontend/src/api/schema.d.ts frontend/src/demo/kinship.json` |

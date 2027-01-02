@@ -80,4 +80,5 @@ class ExtractionModelAdapter(Protocol):
         user_prompt: str,
         response_model: type[TModel],
         prompt_version: str = "unknown",
+        request_id: str | None = None,
     ) -> ExtractionResult[TModel]: ...

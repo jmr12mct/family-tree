@@ -601,12 +601,14 @@ def test_five_path_canary_pii_negative_suite(
     canary_person = "CanaryPersonSecretSundar333"
     canary_db_param = "CanaryDbParamSecretKaveri444"
     canary_query = "CanaryQuerySecretPoompuhar555"
+    canary_header = "CanaryHeaderSecret999"
     all_canaries = (
         canary_note,
         canary_llm_raw,
         canary_person,
         canary_db_param,
         canary_query,
+        canary_header,
     )
 
     mode = "success"
@@ -666,6 +668,7 @@ def test_five_path_canary_pii_negative_suite(
             anchor_id = _create_person(client, canary_person, "male")
 
             # Path 1: Extraction success + Apply + Undo (logs & telemetry must stay PII-free)
+            bad_req_headers = {"X-Request-ID": f"invalid-{canary_header}"}
             mode = "success"
             r_ok = client.post(
                 f"/api/ingestion/extract?q={canary_query}",
@@ -673,8 +676,11 @@ def test_five_path_canary_pii_negative_suite(
                     "noteText": f"{canary_note} sister of {canary_person}",
                     "anchorPersonId": anchor_id,
                 },
+                headers=bad_req_headers,
             )
             assert r_ok.status_code == 200
+            assert canary_header not in r_ok.headers.get("x-request-id", "")
+            assert str(UUID(r_ok.headers["x-request-id"])) == r_ok.headers["x-request-id"]
             prop = r_ok.json()
             r_apply = client.post(
                 f"/api/ingestion/apply?q={canary_query}",
@@ -682,17 +688,23 @@ def test_five_path_canary_pii_negative_suite(
                     "baseSnapshotId": prop["baseSnapshotId"],
                     "extraction": prop["extraction"],
                     "resolutions": {"anchorPersonId": anchor_id},
+                    "requestId": prop["metrics"]["requestId"],
+                    "promptVersion": prop["metrics"]["promptVersion"],
                 },
+                headers=bad_req_headers,
             )
             assert r_apply.status_code == 200
+            assert canary_header not in r_apply.headers.get("x-request-id", "")
 
             # Path 2: Malformed/schema-invalid LLM raw output -> 502 ERR_LLM_SCHEMA_FAILED
             mode = "malformed_then_schema_fail"
             r_502_schema = client.post(
                 f"/api/ingestion/extract?q={canary_query}",
                 json={"noteText": canary_note, "anchorPersonId": anchor_id},
+                headers=bad_req_headers,
             )
             assert r_502_schema.status_code == 502
+            assert canary_header not in r_502_schema.headers.get("x-request-id", "")
             for c in all_canaries:
                 assert c not in r_502_schema.text
 
@@ -701,8 +713,10 @@ def test_five_path_canary_pii_negative_suite(
             r_502_raw = client.post(
                 f"/api/ingestion/extract?q={canary_query}",
                 json={"noteText": canary_note, "anchorPersonId": anchor_id},
+                headers=bad_req_headers,
             )
             assert r_502_raw.status_code == 502
+            assert canary_header not in r_502_raw.headers.get("x-request-id", "")
             for c in all_canaries:
                 assert c not in r_502_raw.text
 
@@ -711,8 +725,10 @@ def test_five_path_canary_pii_negative_suite(
             r_503 = client.post(
                 f"/api/ingestion/extract?q={canary_query}",
                 json={"noteText": canary_note, "anchorPersonId": anchor_id},
+                headers=bad_req_headers,
             )
             assert r_503.status_code == 503
+            assert canary_header not in r_503.headers.get("x-request-id", "")
             for c in all_canaries:
                 assert c not in r_503.text
 
@@ -822,12 +838,22 @@ def test_five_path_canary_pii_negative_suite(
     for c in all_canaries:
         assert c not in caplog.text
 
-    for jsonl_name in ("llm_telemetry.jsonl", "proposal_outcomes.jsonl"):
+    for jsonl_name in ("llm_telemetry.jsonl", "proposal_outcomes.jsonl", "otel_genai.jsonl"):
         jsonl_path = log_dir / jsonl_name
         assert jsonl_path.exists()
-        raw_jsonl = jsonl_path.read_text(encoding="utf-8")
-        for c in all_canaries:
-            assert c not in raw_jsonl
+        matching_files = list(log_dir.glob(f"{jsonl_name}*"))
+        assert matching_files
+        for candidate in matching_files:
+            raw_jsonl = candidate.read_text(encoding="utf-8")
+            for c in all_canaries:
+                assert c not in raw_jsonl
+
+    otel_rows = _read_jsonl(log_dir / "otel_genai.jsonl")
+    assert any(row["recordType"] == "span" for row in otel_rows)
+    assert any(
+        row["recordType"] == "event" and row["eventName"] == "gen_ai.evaluation.result"
+        for row in otel_rows
+    )
 
 
 def test_ingestion_inline_overrides_recompile_apply_and_undo(tmp_path: Path) -> None:
@@ -1588,3 +1614,371 @@ def test_apply_empty_selection_guard_check_order_and_partial_apply_undo(tmp_path
             ("approved", req_id, STAGE1_PROMPT_VERSION),
             ("undone_after_apply", req_id, STAGE1_PROMPT_VERSION),
         ]
+
+
+def test_otel_genai_spans_eval_events_correlation_and_rotation(tmp_path: Path) -> None:
+    from opentelemetry import trace as otel_trace
+    from opentelemetry.logs import LogRecord
+    from opentelemetry.sdk.logs import ReadableLogRecord
+    from opentelemetry.sdk.resources import Resource
+
+    from familytree.llm.adapter import ExtractionCallMetrics
+    from familytree.observability.otel import (
+        ALLOWED_EVAL_EVENT_ATTRIBUTES,
+        ALLOWED_SPAN_ATTRIBUTES,
+        LocalJsonlLogRecordExporter,
+        OtelGenAiRecorder,
+    )
+
+    global_provider_before = otel_trace.get_tracer_provider()
+
+    extraction_payload = {
+        "people": [{"tempId": "p1", "displayName": "Selvi", "gender": "female"}],
+        "claims": [
+            {
+                "claimId": "c1",
+                "subjectRef": "p1",
+                "objectRef": "ANCHOR",
+                "claimKind": "direct",
+                "directRelation": "sibling_of",
+            }
+        ],
+        "ambiguityNotes": [],
+    }
+
+    # 1. Unified correlation ID (uppercase normalized lowercase) + success span + eval events
+    def ok_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "message": {"content": json.dumps(extraction_payload)},
+                "prompt_eval_count": 111,
+                "eval_count": 29,
+            },
+        )
+
+    inbound_upper = str(uuid4()).upper()
+    inbound_lower = inbound_upper.lower()
+    _, client_ok, db_path_ok, log_dir_ok = _make_app_and_client(tmp_path / "ok", ok_handler)
+    with client_ok:
+        anchor_id = _create_person(client_ok, "Anand", "male")
+
+        # Pre-adapter 404 & 422 emit zero telemetry and zero OTel spans
+        assert (
+            client_ok.post(
+                "/api/ingestion/extract",
+                json={"noteText": "Selvi is my sister.", "anchorPersonId": str(uuid4())},
+                headers={"X-Request-ID": inbound_upper},
+            ).status_code
+            == 404
+        )
+        assert (
+            client_ok.post(
+                "/api/ingestion/extract",
+                json={"noteText": "   "},
+                headers={"X-Request-ID": inbound_upper},
+            ).status_code
+            == 422
+        )
+        assert _read_jsonl(log_dir_ok / "llm_telemetry.jsonl") == []
+        assert _read_jsonl(log_dir_ok / "otel_genai.jsonl") == []
+
+        r_ext = client_ok.post(
+            "/api/ingestion/extract",
+            json={"noteText": "Selvi is my sister.", "anchorPersonId": anchor_id},
+            headers={"X-Request-ID": inbound_upper},
+        )
+        assert r_ext.status_code == 200
+        assert r_ext.headers.get("x-request-id") == inbound_lower
+        proposal = r_ext.json()
+        assert proposal["metrics"]["requestId"] == inbound_lower
+
+        # 422 empty-selection apply guard emits zero outcome rows & zero eval events
+        r_guard = client_ok.post(
+            "/api/ingestion/apply",
+            json={
+                "baseSnapshotId": proposal["baseSnapshotId"],
+                "extraction": proposal["extraction"],
+                "resolutions": {
+                    "anchorPersonId": anchor_id,
+                    "skippedPersonTempIds": ["p1"],
+                },
+                "requestId": inbound_lower,
+                "promptVersion": STAGE1_PROMPT_VERSION,
+            },
+            headers={"X-Request-ID": inbound_upper},
+        )
+        assert r_guard.status_code == 422
+        assert _read_jsonl(log_dir_ok / "proposal_outcomes.jsonl") == []
+        assert [
+            r
+            for r in _read_jsonl(log_dir_ok / "otel_genai.jsonl")
+            if r["recordType"] == "event"
+        ] == []
+
+        # Apply -> approved (1.0)
+        r_apply = client_ok.post(
+            "/api/ingestion/apply",
+            json={
+                "baseSnapshotId": proposal["baseSnapshotId"],
+                "extraction": proposal["extraction"],
+                "resolutions": {"anchorPersonId": anchor_id},
+                "requestId": inbound_lower,
+                "promptVersion": STAGE1_PROMPT_VERSION,
+            },
+            headers={"X-Request-ID": inbound_upper},
+        )
+        assert r_apply.status_code == 200
+        assert r_apply.headers.get("x-request-id") == inbound_lower
+
+        conn = sqlite3.connect(str(db_path_ok))
+        try:
+            snap_req_id = conn.execute(
+                "SELECT request_id FROM graph_snapshots WHERE action_type = 'ingestion_apply' "
+                "ORDER BY id DESC LIMIT 1;"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        assert snap_req_id == inbound_lower
+
+        # Undo -> undone_after_apply (0.0)
+        assert (
+            client_ok.post(
+                "/api/graph/undo",
+                json={},
+                headers={"X-Request-ID": inbound_upper},
+            ).status_code
+            == 200
+        )
+
+        # Reject -> rejected (0.0)
+        assert (
+            client_ok.post(
+                "/api/ingestion/reject",
+                json={
+                    "claimedCount": 1,
+                    "ambiguityCount": 0,
+                    "quarantinedCount": 0,
+                    "requestId": inbound_lower,
+                    "promptVersion": STAGE1_PROMPT_VERSION,
+                },
+                headers={"X-Request-ID": inbound_upper},
+            ).status_code
+            == 200
+        )
+
+        # Stale apply -> stale_rejected (no score.value)
+        assert (
+            client_ok.post(
+                "/api/ingestion/apply",
+                json={
+                    "baseSnapshotId": 99999,
+                    "extraction": proposal["extraction"],
+                    "resolutions": {},
+                    "requestId": inbound_lower,
+                    "promptVersion": STAGE1_PROMPT_VERSION,
+                },
+                headers={"X-Request-ID": inbound_upper},
+            ).status_code
+            == 409
+        )
+
+    assert otel_trace.get_tracer_provider() is global_provider_before
+
+    llm_rows = _read_jsonl(log_dir_ok / "llm_telemetry.jsonl")
+    assert len(llm_rows) == 1
+    assert llm_rows[0]["requestId"] == inbound_lower
+
+    outcome_rows = _read_jsonl(log_dir_ok / "proposal_outcomes.jsonl")
+    assert all(r["requestId"] == inbound_lower for r in outcome_rows)
+
+    otel_rows = _read_jsonl(log_dir_ok / "otel_genai.jsonl")
+    spans = [r for r in otel_rows if r["recordType"] == "span"]
+    events = [r for r in otel_rows if r["recordType"] == "event"]
+    assert len(spans) == 1
+    span = spans[0]
+    assert span["name"] == "chat gemma4:e4b"
+    assert span["statusCode"] == "OK"
+    assert span["traceId"] and len(span["traceId"]) == 32
+    assert span["spanId"] and len(span["spanId"]) == 16
+    assert set(span["attributes"].keys()).issubset(ALLOWED_SPAN_ATTRIBUTES)
+    assert "error.type" not in span["attributes"]
+    assert span["attributes"]["gen_ai.operation.name"] == "chat"
+    assert span["attributes"]["gen_ai.provider.name"] == "ollama"
+    assert span["attributes"]["gen_ai.request.model"] == "gemma4:e4b"
+    assert span["attributes"]["gen_ai.response.id"] == inbound_lower
+    assert span["attributes"]["gen_ai.usage.input_tokens"] == 111
+    assert span["attributes"]["gen_ai.usage.output_tokens"] == 29
+    assert span["attributes"]["familytree.request_id"] == inbound_lower
+    assert span["attributes"]["familytree.prompt_version"] == STAGE1_PROMPT_VERSION
+    assert span["attributes"]["familytree.schema_valid"] is True
+    assert span["attributes"]["familytree.retry_triggered"] is False
+
+    assert len(events) == 4
+    expected_scores: list[tuple[str, float | None]] = [
+        ("approved", 1.0),
+        ("undone_after_apply", 0.0),
+        ("rejected", 0.0),
+        ("stale_rejected", None),
+    ]
+    for ev, (expected_label, expected_score) in zip(events, expected_scores, strict=True):
+        assert ev["eventName"] == "gen_ai.evaluation.result"
+        attrs = ev["attributes"]
+        assert set(attrs.keys()).issubset(ALLOWED_EVAL_EVENT_ATTRIBUTES)
+        assert attrs["gen_ai.evaluation.name"] == "human_proposal_review"
+        assert attrs["gen_ai.evaluation.score.label"] == expected_label
+        assert attrs["gen_ai.response.id"] == inbound_lower
+        assert attrs["familytree.prompt_version"] == STAGE1_PROMPT_VERSION
+        if expected_score is None:
+            assert "gen_ai.evaluation.score.value" not in attrs
+        else:
+            assert attrs["gen_ai.evaluation.score.value"] == expected_score
+
+    # 2. Failure spans for ollama_unavailable, timeout, schema_validation, busy
+    error_cases: list[tuple[str, Any, int, str]] = [
+        (
+            "ollama_unavailable",
+            lambda req: (_ for _ in ()).throw(httpx.ConnectError("down", request=req)),
+            503,
+            "ollama_unavailable",
+        ),
+        (
+            "timeout",
+            lambda req: (_ for _ in ()).throw(httpx.ReadTimeout("slow", request=req)),
+            503,
+            "timeout",
+        ),
+        (
+            "schema_validation",
+            lambda _req: httpx.Response(200, json={"message": {"content": '{"people": 123}'}}),
+            502,
+            "schema_validation",
+        ),
+    ]
+    for case_name, handler, expected_status, expected_err_type in error_cases:
+        _, err_client, _, err_log_dir = _make_app_and_client(tmp_path / case_name, handler)
+        req_id = str(uuid4())
+        with err_client:
+            resp = err_client.post(
+                "/api/ingestion/extract",
+                json={"noteText": "Selvi is my sister."},
+                headers={"X-Request-ID": req_id},
+            )
+            assert resp.status_code == expected_status
+        err_spans = [
+            r for r in _read_jsonl(err_log_dir / "otel_genai.jsonl") if r["recordType"] == "span"
+        ]
+        assert len(err_spans) == 1
+        assert err_spans[0]["statusCode"] == "ERROR"
+        assert err_spans[0]["attributes"]["error.type"] == expected_err_type
+        assert err_spans[0]["attributes"]["gen_ai.response.id"] == req_id
+
+    app_busy, client_busy, _, log_dir_busy = _make_app_and_client(
+        tmp_path / "busy_otel", ok_handler
+    )
+    busy_req_id = str(uuid4())
+
+    async def _run_busy() -> None:
+        lock = app_busy.state.llm_adapter._lock  # noqa: SLF001
+        await lock.acquire()
+        try:
+            r_busy = client_busy.post(
+                "/api/ingestion/extract",
+                json={"noteText": "Selvi is my sister."},
+                headers={"X-Request-ID": busy_req_id},
+            )
+            assert r_busy.status_code == 429
+        finally:
+            lock.release()
+
+    with client_busy:
+        asyncio.run(_run_busy())
+    busy_spans = [
+        r for r in _read_jsonl(log_dir_busy / "otel_genai.jsonl") if r["recordType"] == "span"
+    ]
+    assert len(busy_spans) == 1
+    assert busy_spans[0]["statusCode"] == "ERROR"
+    assert busy_spans[0]["attributes"]["error.type"] == "busy"
+    assert busy_spans[0]["attributes"]["gen_ai.response.id"] == busy_req_id
+
+    # 3. Unexpected non-AdapterCallFailedError emits error.type="unexpected_error" without text leak
+    captured_lines: list[str] = []
+    recorder = OtelGenAiRecorder(captured_lines.append)
+    unexpected_canary = "CanaryUnexpectedException777"
+    with pytest.raises(RuntimeError, match=unexpected_canary):
+        with recorder.trace_extraction(
+            request_id=str(uuid4()),
+            model="gemma4:e4b",
+            prompt_version=STAGE1_PROMPT_VERSION,
+        ):
+            raise RuntimeError(unexpected_canary)
+    assert len(captured_lines) == 1
+    assert unexpected_canary not in captured_lines[0]
+    unexp_span = json.loads(captured_lines[0])
+    assert unexp_span["statusCode"] == "ERROR"
+    assert unexp_span["attributes"]["error.type"] == "unexpected_error"
+    recorder.shutdown()
+
+    # 4. Exporter allowlist drops unknown/PII attributes and omits free-text bodies
+    ev_lines: list[str] = []
+    ev_exporter = LocalJsonlLogRecordExporter(ev_lines.append)
+    ev_exporter.export(
+        [
+            ReadableLogRecord(
+                log_record=LogRecord(
+                    event_name="gen_ai.evaluation.result",
+                    body="CanaryBodyMustBeDropped",
+                    attributes={
+                        "gen_ai.evaluation.name": "human_proposal_review",
+                        "gen_ai.evaluation.score.label": "approved",
+                        "user.secret": "CanaryAttrMustBeDropped",
+                    },
+                ),
+                resource=Resource.create({}),
+            )
+        ]
+    )
+    assert len(ev_lines) == 1
+    assert "CanaryBodyMustBeDropped" not in ev_lines[0]
+    assert "CanaryAttrMustBeDropped" not in ev_lines[0]
+
+    # 5. Rotation of otel_genai.jsonl under small max_bytes
+    rot_dir = tmp_path / "otel_rot"
+    rot_logger = TelemetryLogger(rot_dir, max_bytes=1024, backup_count=2)
+    try:
+        for _ in range(12):
+            rid = str(uuid4())
+            with rot_logger.trace_genai_extraction(
+                request_id=rid,
+                model="gemma4:e4b",
+                prompt_version=STAGE1_PROMPT_VERSION,
+            ) as handle:
+                handle.set_metrics(
+                    ExtractionCallMetrics(
+                        requestId=rid,
+                        promptVersion=STAGE1_PROMPT_VERSION,
+                        model="gemma4:e4b",
+                        latencyMs=10.5,
+                        promptTokens=50,
+                        completionTokens=25,
+                        schemaValid=True,
+                        retryTriggered=False,
+                        errorType="none",
+                    )
+                )
+    finally:
+        rot_logger.shutdown()
+
+    otel_active = rot_logger.otel_log_path
+    assert otel_active.exists()
+    assert otel_active.with_name(f"{otel_active.name}.1").exists()
+    assert otel_active.with_name(f"{otel_active.name}.2").exists()
+    assert not otel_active.with_name(f"{otel_active.name}.3").exists()
+    for candidate in (
+        otel_active,
+        otel_active.with_name(f"{otel_active.name}.1"),
+        otel_active.with_name(f"{otel_active.name}.2"),
+    ):
+        assert candidate.stat().st_size <= 1024
+        for ln in candidate.read_text(encoding="utf-8").splitlines():
+            assert json.loads(ln)["recordType"] == "span"

@@ -124,3 +124,17 @@ jobs:
       - name: Run frontend build
         working-directory: frontend
         run: npm run build
+
+      - name: Install Playwright Chromium (Linux)
+        if: runner.os == 'Linux'
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright Chromium (Windows)
+        if: runner.os == 'Windows'
+        working-directory: frontend
+        run: npx playwright install chromium
+
+      - name: Run mocked Playwright UI UAT suite
+        working-directory: frontend
+        run: npm run test:e2e
