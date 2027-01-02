@@ -1703,6 +1703,13 @@ def _compile_internal(
                     if bc.claimId not in effective_skipped_claims:
                         effective_skipped_claims.add(bc.claimId)
                         cascade_changed = True
+            elif downstream_claims and all(
+                bc.claimId in effective_skipped_claims for bc in bridge_claims
+            ):
+                for dc in downstream_claims:
+                    if dc.claimId not in effective_skipped_claims:
+                        effective_skipped_claims.add(dc.claimId)
+                        cascade_changed = True
 
     # Identify unlinked placeholder nodes whose kinship_term claims were ALL skipped.
     kinship_claims_by_placeholder: dict[str, list[str]] = {}
