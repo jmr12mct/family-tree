@@ -1526,6 +1526,50 @@ button.ft-danger-button:hover:not(:disabled) {
   cursor: not-allowed;
 }
 
+.ft-proposal-check-row input[type="checkbox"] {
+  margin: 0 0.125rem 0 0;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.ft-proposal-check-row input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
+.is-skipped {
+  opacity: 0.62;
+  background: #f1f5f9;
+}
+
+.ft-source-quote {
+  margin: 0.25rem 0 0.125rem;
+  padding: 0.25rem 0.5rem;
+  border-left: 2px solid #94a3b8;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.75rem;
+  font-style: italic;
+  line-height: 1.35;
+}
+
+.ft-skip-reason {
+  margin: 0.125rem 0 0;
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.ft-empty-apply-hint {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.8125rem;
+}
+
 @media (max-width: 900px) {
   .ft-app-shell {
     height: auto;
