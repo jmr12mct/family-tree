@@ -48,7 +48,7 @@ const STORAGE_AND_XSS_RESTRICTED_SYNTAX = [
 ];
 
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "src/api/schema.d.ts"] },
+  { ignores: ["dist", "node_modules", "src/api/schema.d.ts", "playwright-report", "test-results"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx,js}"],
@@ -101,6 +101,15 @@ export default tseslint.config(
         },
       ],
       "no-restricted-syntax": ["error", ...STORAGE_AND_XSS_RESTRICTED_SYNTAX],
+    },
+  },
+  {
+    files: ["playwright.config.ts", "tests/e2e/**/*.ts"],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+        ...globals.node,
+      },
     },
   },
   {
